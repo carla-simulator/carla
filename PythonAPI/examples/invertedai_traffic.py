@@ -39,6 +39,48 @@ from typing import List, Tuple, Any, Optional
 SPAWNED_ACTOR_IDS = []
 CLEANUP_STATE = {"client": None, "recording": False, "traffic_lights": None}
 
+
+class MapFrame:
+    """InvertedAI's x/y frame for the map, relative to CARLA's: the same, or rotated 180 degrees.
+    InvertedAI serves carla:Town15 rotated 180 degrees (x and y negated, headings turned by 180
+    degrees; issue #10389) and the other towns in CARLA's frame. main() detects it from the traffic
+    lights (see detect_map_frame), so this keeps working if InvertedAI fixes the map. The rotation
+    is its own inverse, so each method converts both ways."""
+
+    def __init__(self, rotated=False):
+        self.rotated, self.sign = False, 1.0
+        self.carla_map = None  # CARLA's map, for the height of the road (ground_z)
+        self.set_rotated(rotated)
+
+    def set_rotated(self, rotated):
+        """Choose the frame: rotated 180 degrees from CARLA's, or not."""
+        self.rotated = rotated
+        self.sign = -1.0 if rotated else 1.0
+
+    def xy(self, x, y):
+        """x/y from one frame to the other."""
+        return self.sign * x, self.sign * y
+
+    def yaw_to_carla(self, orientation):
+        """CARLA yaw (degrees) for an InvertedAI orientation (radians)."""
+        return math.degrees(orientation) + (180.0 if self.rotated else 0.0)
+
+    def yaw_to_iai(self, yaw):
+        """InvertedAI orientation (radians) for a CARLA yaw (degrees)."""
+        return math.radians(yaw + (180.0 if self.rotated else 0.0))
+
+    def ground_z(self, x, y):
+        """Height of the road nearest to CARLA's (x, y). InvertedAI gives no height, and roads
+        are far from z = 0 on hilly maps (100 to 160 m on Town15)."""
+        if self.carla_map is None:
+            return 0.0
+        waypoint = self.carla_map.get_waypoint(carla.Location(x, y, 0.0), project_to_road=True)
+        return waypoint.transform.location.z if waypoint else 0.0
+
+
+# Set by main() once the frame is detected
+MAP_FRAME = MapFrame()
+
 #---------
 # CARLA Utils
 #---------
@@ -141,7 +183,7 @@ def argument_parser():
         '--map-center',
         type=int,
         nargs='+',
-        help=f"Center of the area to initialize",
+        help=f"Center of the area to initialize, in CARLA coordinates",
         default=tuple([-50,20]))
     argparser.add_argument(
         '--iai-async',
@@ -528,9 +570,8 @@ def initialize_iai_agent(actor, agent_type):
     speed = math.sqrt(vel.x**2. + vel.y**2. +vel.z**2.)
 
     agent_state = AgentState.fromlist([
-        transf.location.x,
-        transf.location.y,
-        math.radians(transf.rotation.yaw),
+        *MAP_FRAME.xy(transf.location.x, transf.location.y),
+        MAP_FRAME.yaw_to_iai(transf.rotation.yaw),
         speed
     ])
 
@@ -648,14 +689,11 @@ def get_actor_blueprints(
 
 # Get CARLA transform from IAI transform
 def transform_iai_to_carla(agent_state):
+    x, y = MAP_FRAME.xy(agent_state.center.x, agent_state.center.y)
     agent_transform = carla.Transform(
-        carla.Location(
-            agent_state.center.x,
-            agent_state.center.y,
-            0.1
-        ),
+        carla.Location(x, y, MAP_FRAME.ground_z(x, y) + 0.1),
         carla.Rotation(
-            yaw=math.degrees(agent_state.orientation)
+            yaw=MAP_FRAME.yaw_to_carla(agent_state.orientation)
         )
     )
 
@@ -720,7 +758,7 @@ def initialize_simulation(
     
     #################################################################################################
     # Initialize IAI Agents
-    map_center = args.map_center
+    map_center = tuple(MAP_FRAME.xy(*args.map_center))  # InvertedAI's frame
     print(f"Call location info.")
     location_info_response = iai.location_info(
         location = args.location,
@@ -753,6 +791,10 @@ def initialize_simulation(
         agent_properties = existing_agent_properties,
         random_seed = seed
     )
+    if args.traffic_lights == "iai" and not response.traffic_lights_states:
+        # carla:Town15 lists its lights but its server does not run them
+        raise RuntimeError(f"InvertedAI does not run the traffic lights of {args.location} (it returned no "
+                           "light states), use --traffic-lights carla.")
 
     num_sampled_agents = len(response.agent_properties)
     agent_data += [AgentData(
@@ -794,6 +836,7 @@ def convert_ego_states_to_iai_format(
     ego_states: List
 ) -> List[AgentState]:
     agent_states = []
+    # Positions and headings go into InvertedAI's frame: MAP_FRAME.xy() and MAP_FRAME.yaw_to_iai()
 
     pass
 
@@ -853,28 +896,29 @@ TL_YAW_DIFFERENCE = 45.0         # Max heading difference, in degrees
 TL_RESTRICTIVE_ORDER = [carla.TrafficLightState.Red, carla.TrafficLightState.Yellow,
                         carla.TrafficLightState.Green, carla.TrafficLightState.Off]
 
-def get_lane_distance(light, stop_transform):
+def get_lane_distance(light, stop_transform, frame):
     """Distance from a CARLA stop waypoint to an IAI light on the same lane and heading just past
-    it, or None if the light is not there."""
+    it, or None if the light is not there. The light is in InvertedAI's `frame`."""
     forward = stop_transform.get_forward_vector()
-    dx = light.center.x - stop_transform.location.x
-    dy = light.center.y - stop_transform.location.y
+    light_x, light_y = frame.xy(light.center.x, light.center.y)
+    dx = light_x - stop_transform.location.x
+    dy = light_y - stop_transform.location.y
     along = dx * forward.x + dy * forward.y
     lateral = -dx * forward.y + dy * forward.x
-    yaw_difference = (math.degrees(light.orientation) - stop_transform.rotation.yaw + 180.0) % 360.0 - 180.0
+    yaw_difference = (frame.yaw_to_carla(light.orientation) - stop_transform.rotation.yaw + 180.0) % 360.0 - 180.0
     if (abs(lateral) <= TL_LATERAL_DISTANCE and TL_ALONG_DISTANCE[0] <= along <= TL_ALONG_DISTANCE[1]
             and abs(yaw_difference) <= TL_YAW_DIFFERENCE):
         return math.hypot(dx, dy)
     return None
 
-def match_traffic_lights(world, iai_lights):
+def match_traffic_lights(world, iai_lights, frame):
     """CARLA light id -> the IAI light ids on its lanes, plus the unpaired IAI and CARLA lights."""
     stop_waypoints = [(tl.id, wp.transform) for tl in world.get_actors().filter('traffic.traffic_light*')
                       for wp in tl.get_stop_waypoints()]
     carla2iai, unpaired_iai = {}, []
     for light in iai_lights:
         candidates = [(distance, carla_id) for carla_id, transform in stop_waypoints
-                      for distance in [get_lane_distance(light, transform)] if distance is not None]
+                      for distance in [get_lane_distance(light, transform, frame)] if distance is not None]
         if candidates:
             carla2iai.setdefault(min(candidates)[1], set()).add(str(light.actor_id))
         else:
@@ -885,6 +929,32 @@ def match_traffic_lights(world, iai_lights):
     unpaired_iai = sorted(set(unpaired_iai) - paired_iai)
     unpaired_carla = sorted({carla_id for carla_id, _ in stop_waypoints} - set(carla2iai))
     return carla2iai, unpaired_iai, unpaired_carla
+
+def get_iai_traffic_lights(location_info_response):
+    """The traffic lights of a location_info response."""
+    return [actor for actor in (location_info_response.static_actors or [])
+            if str(actor.agent_type).endswith("traffic_light")]
+
+def detect_map_frame(world, location, iai_lights):
+    """The MapFrame in which InvertedAI's lights pair with CARLA's. Raises if neither frame pairs
+    at least half of them: the maps do not line up, and the vehicles would drive off CARLA's roads."""
+    if not iai_lights:
+        print(f"{location} has no InvertedAI traffic lights: its frame is assumed to be CARLA's, unchecked.")
+        return MapFrame()
+    total = len({str(light.actor_id) for light in iai_lights})
+    paired = {}
+    for frame in (MapFrame(), MapFrame(rotated=True)):
+        _, unpaired_iai, _ = match_traffic_lights(world, iai_lights, frame)
+        paired[frame.rotated] = total - len(unpaired_iai)
+    rotated = paired[True] > paired[False]
+    if 2 * paired[rotated] < total:
+        raise RuntimeError(f"{location} does not line up with the loaded CARLA map: at most "
+                           f"{paired[rotated]} of its {total} traffic lights sit on a CARLA lane, as given "
+                           "or rotated 180 degrees.")
+    if rotated:
+        print(f"{location} is served rotated 180 degrees from CARLA's map ({paired[True]}/{total} lights "
+              f"pair rotated, {paired[False]} as given): converting positions both ways (issue #10389).")
+    return MapFrame(rotated)
 
 def get_group_traffic_light_state(carla_states):
     """One CARLA state for the IAI lights of one CARLA light. They only differ where IAI has
@@ -904,14 +974,13 @@ class TrafficLightSync:  # pylint: disable=too-many-instance-attributes
         self.applied = {}
         self.frozen = False
         self.counts = {"checks": 0, "mismatches": 0, "split": 0}
-        iai_lights = [actor for actor in location_info_response.static_actors
-                      if str(actor.agent_type).endswith("traffic_light")]
+        iai_lights = get_iai_traffic_lights(location_info_response)
         if not iai_lights:
             if mode == "iai":
                 raise RuntimeError("This InvertedAI map has no traffic lights, use --traffic-lights carla.")
             print("This InvertedAI map has no traffic lights: the IAI agents will ignore CARLA's lights.")
             return
-        self.carla2iai, self.unpaired_iai, self.unpaired_carla = match_traffic_lights(world, iai_lights)
+        self.carla2iai, self.unpaired_iai, self.unpaired_carla = match_traffic_lights(world, iai_lights, MAP_FRAME)
         if self.unpaired_iai:
             print(f"InvertedAI traffic lights with no CARLA light: {self.unpaired_iai}. "
                   + ("They are sent as off." if mode == "carla" else "CARLA cannot show them."))
@@ -1064,6 +1133,11 @@ def main():
         iai.add_apikey(api_key)
     else:
         print("\n\tYou need to indicate the InvertedAI API key with the argument --iai-key or the IAI_API_KEY environment variable. To obtain one, please go to https://www.inverted.ai \n")
+
+    # InvertedAI's frame for this map, before any position is sent or received
+    MAP_FRAME.carla_map = world.get_map()
+    MAP_FRAME.set_rotated(detect_map_frame(
+        world, args.location, get_iai_traffic_lights(iai.location_info(location=args.location))).rotated)
 
     num_pedestrians = args.number_of_walkers
 
@@ -1299,7 +1373,7 @@ def main():
                 direction_vec = True,
                 velocity_vec = False,
                 plot_frame_number = True,
-                map_center = args.map_center,
+                map_center = tuple(MAP_FRAME.xy(*args.map_center)),
                 left_hand_coordinates = True,
                 agent_ids = list(range(len(agent_properties)))
             )

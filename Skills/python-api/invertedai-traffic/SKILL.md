@@ -104,7 +104,8 @@ Inverted AI show the same states:
 
 Lights are paired along the lane: an Inverted AI light goes to the CARLA stop
 waypoint on its lane, facing the same way, up to 20 m before it. That pairs
-every light on Town01-07 and Town10HD except one CARLA light on Town03. Every
+every light on Town01-07, Town10HD and Town15 except one CARLA light on Town03
+and one Inverted AI light on Town15. Every
 step is checked: the server must echo the states sent (`carla`), or CARLA's
 lights must show the states applied (`iai`). The run ends with a line like
 `traffic lights (carla): 15 CARLA <-> 30 Inverted AI, 0 mismatches in 300 checks`
@@ -120,6 +121,13 @@ and exits non-zero on any mismatch.
   that moves the agents.
 
 `run_example.sh` passes `--traffic-lights iai` through to the example as well.
+
+**Map frame.** Inverted AI serves `carla:Town15` rotated 180 degrees from CARLA's
+Town15 (x and y negated, headings + 180 degrees; issue #10389), and the other
+towns in CARLA's frame. Both scripts detect the frame at start from the traffic
+lights, print `WARN  carla:Town15 is served rotated 180 degrees ...` and convert
+every position both ways. `--center` / `--map-center` stay in CARLA
+coordinates. `ping` prints the frame it found.
 
 `run` puts the world in synchronous mode at 0.1 s (the only step Inverted AI
 supports) and becomes the ticker. If the world is already synchronous, it warns
@@ -174,6 +182,8 @@ error; the scripts filter it out of their own output.
 | `carla not importable` in the venv | The venv was made without `--system-site-packages`, or the wheel is in another user site. Install the wheel into the venv with `install-python-api`. |
 | Few spawned (`spawned 12/30`) | Initial states overlapped existing actors. Clear the area or change `--seed`/`--center`. |
 | NPCs run red lights | The Inverted AI map has no lights (`ping` says so), or a `WARN  Inverted AI lights with no CARLA light: …` / `WARN  CARLA lights with no Inverted AI light: …` line at start (`WARN  unpaired: …` in `ping`): those lights are not synced. Lights are matched by position, never by actor-id order: a sorted-id table was off by two on UE 5.8 and fed every NPC another junction's light. |
+| `FAIL carla:<Town> does not line up with CARLA's map` (example: `RuntimeError: ... does not line up with the loaded CARLA map`) | Fewer than half of Inverted AI's lights sit on a CARLA lane in either frame. Usually the wrong map is loaded for `--location`; check `world.get_map().name`. |
+| `FAIL Inverted AI does not run the traffic lights of carla:Town15` | Inverted AI lists Town15's lights but its server returns no states for them, so it cannot run them. Use `--traffic-lights carla` (the default) there. |
 | Server froze after a crash | The world was left synchronous. Run `iai_client.py clean`. |
 | Example prints `KeyError: '4378'` (a bare `'4378'` in older examples) after "Generating birdview GIF" | It comes from the SDK's GIF renderer, not from the light mapping. The recording, the JSON log and a GIF are still written; the wrapper flags it as WARN. |
 | `AttributeError: Off` from `TrafficLightState` | Older examples used `TrafficLightState.Off`; the SDK's off state is `TrafficLightState.none`. Fixed in the example and in `iai_client.py`. |

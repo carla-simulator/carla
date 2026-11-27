@@ -28,8 +28,18 @@ that Inverted AI vehicles react to.
   Any other rate makes the NPCs move at the wrong speed.
 - **Location strings** are `carla:<Town>`. CARLA on UE 5 ships `Town10HD_Opt`;
   the IAI name is `carla:Town10HD`. The client strips `_Opt`.
-- **Coordinates** are shared: IAI `center.x/y` are CARLA metres; orientation is
-  radians (CARLA yaw is degrees).
+- **Coordinates** are CARLA metres on Town01-07 and Town10HD: IAI `center.x/y`
+  are CARLA's x/y, and orientation is radians (CARLA yaw is degrees).
+  `carla:Town15` is the exception: it is served rotated 180 degrees (IAI x/y =
+  CARLA's negated, orientation = CARLA yaw + 180 degrees), the map centre and
+  regions included. Its map data is right: the OSM map's lat/lon, projected
+  through CARLA's Town15 georeference as x = east, y = -north, land on CARLA's
+  lanes (median 2.6 m). But its local frame is x = -east, y = north, as if the
+  conversion to CARLA's left-handed frame mirrored the wrong axis. A best fit of
+  initialized vehicles onto CARLA's lanes gives rotation 180.00 degrees, scale
+  0.9995 and a shift under 1 m, so the rotation is all there is. Both scripts
+  detect the frame from the lights (`detect_frame` / `detect_map_frame`), so a
+  fixed map needs no change here.
 - **Traffic lights.** IAI numbers its lights (e.g. Town10HD 4364-4378 and
   5364-5378, two per CARLA light) independently of CARLA's actor ids. They are
   paired along the lane: each IAI light from `location_info().static_actors`
@@ -43,12 +53,15 @@ that Inverted AI vehicles react to.
   | Town03 | 38 | 57 | 1 CARLA light |
   | Town04 / Town05 / Town06 / Town07 | 43 / 54 / 19 / 17 | 52 / 109 / 67 / 18 | none |
   | Town10HD | 15 | 30 | none |
+  | Town15 (served rotated 180 degrees, see Coordinates) | 25 | 27 | 1 IAI light (0 pairs as served) |
 
-  Town15 does not pair at all: Inverted AI's `carla:Town15` is rotated 180
-  degrees against CARLA 1.0's Town15 (its lights match CARLA's stop lines only
-  with x and y negated, and no initialized vehicle lines up with a CARLA lane
-  until rotated), so the co-simulation is not usable there. Its light ids also
-  repeat once per signal head; the clients keep each id once.
+  Town15's light ids repeat once per signal head; the clients keep each id once.
+  Its unpaired IAI light (1897) is on lane -2 of road 286, where CARLA has no
+  light (CARLA's light 13 stops lane -3 only). Inverted AI does not run
+  Town15's lights: `large_initialize`/`large_drive` return no
+  `traffic_lights_states` and no `light_recurrent_states` there, with or
+  without a history, so `iai` mode stops after initializing; `carla` mode works
+  (Inverted AI echoes all 27 states sent).
 
   A plain radius does not work: Town01/02 lights sit 10-13.5 m along the lane,
   and Town05/06 ones on the line between two lanes. The old table built from

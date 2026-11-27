@@ -68,6 +68,38 @@ def load_iai():
     return iai
 
 
+# --- map frame -------------------------------------------------------------
+# Inverted AI serves each carla:<Town> map in CARLA's x/y frame, except
+# carla:Town15, whose frame is rotated 180 degrees (issue #10389: x and y
+# negated, headings turned by 180 degrees; no scale or offset). The frame is
+# detected at startup from the traffic lights: the one in which Inverted AI's
+# lights sit on CARLA's lanes wins, so the client keeps working unchanged if
+# Inverted AI fixes the map.
+
+class Frame:
+    """Inverted AI's x/y frame relative to CARLA's: the same, or rotated 180
+    degrees. The rotation is its own inverse, so each method converts both ways."""
+
+    def __init__(self, rotated=False):
+        self.rotated = rotated
+        self.sign = -1.0 if rotated else 1.0
+
+    def __str__(self):
+        return "rotated 180 degrees from CARLA's" if self.rotated else "CARLA's"
+
+    def xy(self, x, y):
+        """x/y from one frame to the other."""
+        return self.sign * x, self.sign * y
+
+    def yaw_to_carla(self, orientation):
+        """CARLA yaw (degrees) for an Inverted AI orientation (radians)."""
+        return math.degrees(orientation) + (180.0 if self.rotated else 0.0)
+
+    def yaw_to_iai(self, yaw):
+        """Inverted AI orientation (radians) for a CARLA yaw (degrees)."""
+        return math.radians(yaw + (180.0 if self.rotated else 0.0))
+
+
 # --- traffic lights --------------------------------------------------------
 # Inverted AI numbers its lights independently of CARLA's actor ids, and the
 # actor ids' order is not stable across builds (a table built from sorted ids
@@ -90,26 +122,27 @@ TL_ALONG_M = (-2.0, 20.0)    # and this far behind/past the stop waypoint, along
 TL_YAW_DEG = 45.0            # and face the same way (curved approaches differ by ~30 degrees)
 
 
-def lane_distance(light, stop):
+def lane_distance(light, stop, frame):
     """Distance from a stop waypoint's transform to an IAI light on the same
     lane and heading just past it, or None if the light is not there."""
     fwd = stop.get_forward_vector()
-    dx, dy = light.center.x - stop.location.x, light.center.y - stop.location.y
+    x, y = frame.xy(light.center.x, light.center.y)
+    dx, dy = x - stop.location.x, y - stop.location.y
     along, lateral = dx * fwd.x + dy * fwd.y, -dx * fwd.y + dy * fwd.x
-    dyaw = (math.degrees(light.orientation) - stop.rotation.yaw + 180.0) % 360.0 - 180.0
+    dyaw = (frame.yaw_to_carla(light.orientation) - stop.rotation.yaw + 180.0) % 360.0 - 180.0
     if abs(lateral) <= TL_LATERAL_M and TL_ALONG_M[0] <= along <= TL_ALONG_M[1] and abs(dyaw) <= TL_YAW_DEG:
         return math.hypot(dx, dy)
     return None
 
 
-def match_lights(world, iai_lights):
+def match_lights(world, iai_lights, frame):
     """CARLA light id -> the IAI light ids on its lanes, plus the IAI lights and
     the CARLA lights with no partner."""
     stops = [(tl.id, wp.transform) for tl in world.get_actors().filter("traffic.traffic_light*")
              for wp in tl.get_stop_waypoints()]
     mapping, lone_iai = {}, []
     for light in iai_lights:
-        found = [(d, cid) for cid, tf in stops for d in [lane_distance(light, tf)] if d is not None]
+        found = [(d, cid) for cid, tf in stops for d in [lane_distance(light, tf, frame)] if d is not None]
         if found:
             mapping.setdefault(min(found)[1], set()).add(str(light.actor_id))
         else:
@@ -120,6 +153,33 @@ def match_lights(world, iai_lights):
     lone_iai = sorted(set(lone_iai) - paired)
     lone_carla = sorted({cid for cid, _ in stops} - set(mapping))
     return mapping, lone_iai, lone_carla
+
+
+def iai_traffic_lights(info):
+    """The traffic lights of a location_info response."""
+    return [a for a in (info.static_actors or []) if str(getattr(a, "agent_type", "")).endswith("traffic_light")]
+
+
+def detect_frame(world, location, iai_lights):
+    """The frame in which Inverted AI's lights pair with CARLA's, and that
+    frame's pairing. Exits if neither frame pairs at least half of them: the
+    maps do not line up, and the NPCs would drive off CARLA's roads."""
+    if not iai_lights:
+        print(f"WARN  {location} has no Inverted AI traffic lights: its frame is assumed to be CARLA's, unchecked")
+        return Frame(), None
+    total = len({str(a.actor_id) for a in iai_lights})
+    tried = []
+    for frame in (Frame(), Frame(rotated=True)):
+        mapping, lone_iai, lone_carla = match_lights(world, iai_lights, frame)
+        tried.append((total - len(lone_iai), frame, (mapping, lone_iai, lone_carla)))
+    paired, frame, pairing = max(tried, key=lambda t: t[0])
+    if 2 * paired < total:
+        sys.exit(f"FAIL {location} does not line up with CARLA's map: at most {paired} of its {total} "
+                 "traffic lights sit on a CARLA lane, as given or rotated 180 degrees; is the right map loaded?")
+    if frame.rotated:
+        print(f"WARN  {location} is served rotated 180 degrees from CARLA's map ({paired}/{total} lights pair "
+              f"rotated, {tried[0][0]} as given); converting positions both ways (issue #10389)")
+    return frame, pairing
 
 
 RESTRICTIVE = [carla.TrafficLightState.Red, carla.TrafficLightState.Yellow,
@@ -145,18 +205,18 @@ class LightSync:  # pylint: disable=too-many-instance-attributes
         self.to_carla = {S.red: carla.TrafficLightState.Red, S.yellow: carla.TrafficLightState.Yellow,
                          S.green: carla.TrafficLightState.Green}
         self.none_iai = S.none
-        info = iai.location_info(location=location)
-        lights = [a for a in (info.static_actors or []) if str(getattr(a, "agent_type", "")).endswith("traffic_light")]
+        lights = iai_traffic_lights(iai.location_info(location=location))
+        self.frame, pairing = detect_frame(world, location, lights)
         self.tls = {tl.id: tl for tl in world.get_actors().filter("traffic.traffic_light*")}
         self.counts = {"checks": 0, "mismatches": 0, "split": 0}
         self.frozen, self.applied, self.lone_iai, self.lone_carla = False, {}, [], []
-        if not lights:
+        if pairing is None:
             self.mapping = None
             if mode == "iai":
                 sys.exit(f"FAIL {location} has no Inverted AI traffic lights; use --traffic-lights carla")
             print(f"WARN  {location} has no Inverted AI traffic lights: NPCs will not see CARLA's lights")
             return
-        self.mapping, self.lone_iai, self.lone_carla = match_lights(world, lights)
+        self.mapping, self.lone_iai, self.lone_carla = pairing
         if self.lone_iai:
             print(f"WARN  Inverted AI lights with no CARLA light: {self.lone_iai}; "
                   + ("sent as off" if mode == "carla" else "CARLA cannot show them"))
@@ -239,13 +299,14 @@ class LightSync:  # pylint: disable=too-many-instance-attributes
 
 # --- geometry --------------------------------------------------------------
 
-def to_carla(state, cmap, z_lift=0.1):
-    """IAI and CARLA share x/y in metres; IAI yaw is radians. Take z from the
-    road under the agent so hilly maps do not bury or float the NPCs."""
-    loc = carla.Location(state.center.x, state.center.y, 0.0)
+def to_carla(state, cmap, frame, z_lift=0.1):
+    """CARLA transform for an IAI state: metres in `frame`, yaw in radians.
+    Take z from the road under the agent so hilly maps do not bury or float
+    the NPCs."""
+    loc = carla.Location(*frame.xy(state.center.x, state.center.y), 0.0)
     wp = cmap.get_waypoint(loc, project_to_road=True)
     loc.z = (wp.transform.location.z if wp else 0.0) + z_lift
-    return carla.Transform(loc, carla.Rotation(yaw=math.degrees(state.orientation)))
+    return carla.Transform(loc, carla.Rotation(yaw=frame.yaw_to_carla(state.orientation)))
 
 
 # --- commands --------------------------------------------------------------
@@ -257,14 +318,16 @@ def cmd_ping(args):
     loc = location_of(world, args.location)
     t0 = time.time()
     r = iai.location_info(location=loc)
-    lights = [a for a in (r.static_actors or []) if str(getattr(a, "agent_type", "")).endswith("traffic_light")]
+    lights = iai_traffic_lights(r)
     print(f"PASS  location_info({loc}) in {time.time() - t0:.2f} s")
     print(f"      map version {r.version}, max agents per call {r.max_agent_number}")
     print(f"      map centre {r.map_center}, fov {r.map_fov} m, static traffic lights {len(lights)}")
-    if not lights:
+    frame, pairing = detect_frame(world, loc, lights)
+    if pairing is None:
         print("WARN  this Inverted AI map has no traffic lights; NPCs ignore CARLA's lights")
         return
-    mapping, lone_iai, lone_carla = match_lights(world, lights)
+    mapping, lone_iai, lone_carla = pairing
+    print(f"      map frame: {frame}")
     print(f"      traffic lights matched along the lanes: {len(mapping)} CARLA lights <-> "
           f"{sum(len(v) for v in mapping.values())} Inverted AI lights")
     if lone_iai or lone_carla:
@@ -296,7 +359,7 @@ def cmd_clean(args):
     print(f"destroyed {len(npcs)} {ROLE} vehicles; world asynchronous")
 
 
-def spawn_npcs(world, resp, actors):
+def spawn_npcs(world, resp, actors, frame):
     """Spawn a CARLA car for each car agent of an initialize response. Spawned
     actors are appended to `actors` as they appear, so the caller can destroy
     a partial set. Returns the states, properties and recurrent states of the
@@ -314,7 +377,7 @@ def spawn_npcs(world, resp, actors):
         bp.set_attribute("role_name", ROLE)
         if bp.has_attribute("color"):
             bp.set_attribute("color", random.choice(bp.get_attribute("color").recommended_values))
-        actor = world.try_spawn_actor(bp, to_carla(st, cmap, z_lift=0.3))
+        actor = world.try_spawn_actor(bp, to_carla(st, cmap, frame, z_lift=0.3))
         if actor is None:
             continue
         actor.set_simulate_physics(False)
@@ -367,7 +430,7 @@ def drive(iai, client, world, sim, args):
         states, recur = resp.agent_states, resp.recurrent_states
         if lights.mode != "iai":
             shown = states
-        client.apply_batch([carla.command.ApplyTransform(a.id, to_carla(st, cmap))
+        client.apply_batch([carla.command.ApplyTransform(a.id, to_carla(st, cmap, lights.frame))
                             for a, st in zip(actors, shown)])
         for a, st in zip(actors, states):
             x0, y0 = start_xy[a.id]
@@ -418,14 +481,18 @@ def cmd_run(args):
         center = tuple(args.center)
         regions = iai.get_regions_default(location=sim["location"], total_num_agents=args.number,
                                           area_shape=(args.size / 2, args.size / 2),
-                                          map_center=center, random_seed=sim["seed"])
+                                          map_center=lights.frame.xy(*center), random_seed=sim["seed"])
         t0 = time.time()
         resp = iai.large_initialize(location=sim["location"], regions=regions,
                                     traffic_light_state_history=history, random_seed=sim["seed"])
         print(f"[iai] large_initialize: {len(resp.agent_states)} agents around {center} "
               f"({args.size} m square) in {time.time() - t0:.1f} s, seed {sim['seed']}")
+        if lights.mode == "iai" and not resp.traffic_lights_states:
+            # carla:Town15 lists its lights but its server does not run them
+            sys.exit(f"FAIL Inverted AI does not run the traffic lights of {sim['location']} (it returned no "
+                     "light states); use --traffic-lights carla")
 
-        sim["states"], sim["props"], sim["recur"] = spawn_npcs(world, resp, sim["actors"])
+        sim["states"], sim["props"], sim["recur"] = spawn_npcs(world, resp, sim["actors"], lights.frame)
         if not sim["actors"]:
             sys.exit("FAIL no Inverted AI agent could be spawned (all overlapped?); try another --center or --seed")
         print(f"[iai] spawned {len(sim['actors'])}/{len(resp.agent_states)} as role_name={ROLE}")
