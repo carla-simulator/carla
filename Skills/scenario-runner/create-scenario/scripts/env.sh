@@ -14,7 +14,7 @@
 #   CARLA_TM_PORT         Traffic Manager port                  (default 8000)
 #   PYTHON                interpreter that imports carla        (default python3)
 
-set -euo pipefail
+# Sets no shell options: this file is sourced.
 
 # Paths the install skills recorded, for keys with no value yet; an exported
 # variable still wins. See Skills/_common/env_common.sh.

@@ -2,7 +2,7 @@
 # Environment for the build-carla-ue58-cpp-client skill; source it first. Resolves CARLA_UE58_ROOT and CARLA_UNREAL_ENGINE_PATH,
 # and sets CARLA_PRESET (Release), CARLA_HOST:CARLA_PORT (127.0.0.1:2000), PYTHON (python3); DLSS_SDK is optional.
 
-set -euo pipefail
+# Sets no shell options: this file is sourced.
 
 # Paths the install skills recorded fill unset keys; an exported variable wins (Skills/_common/env_common.sh).
 . "$(dirname "${BASH_SOURCE[0]}")/../../../_common/env_common.sh"
