@@ -93,7 +93,17 @@ python3 scripts/read_sensor.py save --id <cam> --out ./frames --seconds 20 &
 python3 ../replay-recording/scripts/replay.py play --file /tmp/traffic.log --duration 20 --keep-scene
 ```
 
-`--keep-scene` matters in step 3: without it the replay skill stops holders and
+Prefer `replay-recording`'s `capture`, which does steps 2-3 in one process. It
+takes the clock before the replay starts, spawns the sensors (create-sensor
+`--type` or `--rig`) on the replayed vehicle, and saves them with this skill's
+writer, so the replay cannot run ahead while the sensors spawn and warm up:
+
+```bash
+python3 ../replay-recording/scripts/replay.py capture --file /tmp/traffic.log --follow <id> \
+    --type camera.rgb,camera.semantic_segmentation --seconds 5 --out ./frames
+```
+
+In the manual recipe, `--keep-scene` matters in step 3: without it the replay skill stops holders and
 puts the world back to asynchronous, which takes the clock away from the
 capture.
 

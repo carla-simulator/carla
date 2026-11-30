@@ -153,6 +153,142 @@ include_directories (
 
 
 
+# ==== LIBJPEG-TURBO / LIBTIFF ====
+# Both build through ExternalProject: libjpeg-turbo refuses add_subdirectory().
+# Each one becomes an INTERFACE target that carries its include dir, libraries and build order.
+
+include (ExternalProject)
+
+set (CARLA_IMAGE_LIBRARY_TARGETS)
+set (CARLA_IMAGE_INCLUDE_DIRS)
+set (CARLA_IMAGE_LIBRARIES)
+
+set (
+  CARLA_IMAGE_EXTERNAL_PROJECT_CMAKE_ARGS
+  -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+  -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+  -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
+  -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE}
+  -DCARLA_UNREAL_ENGINE_PATH=${CARLA_UNREAL_ENGINE_PATH}
+  -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+  -DCMAKE_MSVC_RUNTIME_LIBRARY=${CMAKE_MSVC_RUNTIME_LIBRARY}
+  -DCMAKE_POLICY_DEFAULT_CMP0091=NEW
+  -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>
+  -DCMAKE_INSTALL_LIBDIR=lib
+  -DBUILD_SHARED_LIBS=OFF
+)
+
+macro (carla_image_library NAME EXTERNAL_TARGET INSTALL_DIR)
+  file (MAKE_DIRECTORY ${INSTALL_DIR}/include)
+  add_library (${NAME} INTERFACE)
+  target_include_directories (${NAME} SYSTEM INTERFACE ${INSTALL_DIR}/include)
+  target_link_libraries (${NAME} INTERFACE ${ARGN})
+  add_dependencies (${NAME} ${EXTERNAL_TARGET})
+  list (APPEND CARLA_IMAGE_LIBRARY_TARGETS ${NAME})
+  list (APPEND CARLA_IMAGE_INCLUDE_DIRS ${INSTALL_DIR}/include)
+  list (APPEND CARLA_IMAGE_LIBRARIES ${ARGN})
+endmacro ()
+
+if (jpeg IN_LIST LIBCARLA_IMAGE_SUPPORTED_FORMATS)
+  set (CARLA_LIBJPEG_TURBO_INSTALL_DIR ${CMAKE_BINARY_DIR}/_deps/libjpeg-turbo-install)
+  if (WIN32)
+    set (CARLA_LIBJPEG_TURBO_LIBRARY ${CARLA_LIBJPEG_TURBO_INSTALL_DIR}/lib/jpeg-static.lib)
+  else ()
+    set (CARLA_LIBJPEG_TURBO_LIBRARY ${CARLA_LIBJPEG_TURBO_INSTALL_DIR}/lib/libjpeg.a)
+  endif ()
+  if (PREFER_CLONE)
+    set (CARLA_LIBJPEG_TURBO_SOURCE
+      GIT_REPOSITORY https://github.com/libjpeg-turbo/libjpeg-turbo.git
+      GIT_TAG ${CARLA_LIBJPEG_TURBO_TAG}
+      GIT_SHALLOW ON)
+  else ()
+    set (CARLA_LIBJPEG_TURBO_SOURCE
+      URL https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/${CARLA_LIBJPEG_TURBO_TAG}.zip)
+  endif ()
+  carla_message ("Adding libjpeg-turbo...")
+  ExternalProject_Add (
+    libjpeg-turbo-external
+    ${CARLA_LIBJPEG_TURBO_SOURCE}
+    PREFIX ${CMAKE_BINARY_DIR}/_deps/libjpeg-turbo
+    INSTALL_DIR ${CARLA_LIBJPEG_TURBO_INSTALL_DIR}
+    CMAKE_ARGS
+      ${CARLA_IMAGE_EXTERNAL_PROJECT_CMAKE_ARGS}
+      -DENABLE_SHARED=OFF
+      -DENABLE_STATIC=ON
+      -DWITH_TURBOJPEG=OFF
+      -DWITH_TOOLS=OFF
+      -DWITH_TESTS=OFF
+    BUILD_BYPRODUCTS ${CARLA_LIBJPEG_TURBO_LIBRARY}
+    EXCLUDE_FROM_ALL ON
+  )
+  carla_image_library (
+    carla-libjpeg
+    libjpeg-turbo-external
+    ${CARLA_LIBJPEG_TURBO_INSTALL_DIR}
+    ${CARLA_LIBJPEG_TURBO_LIBRARY}
+  )
+endif ()
+
+if (tiff IN_LIST LIBCARLA_IMAGE_SUPPORTED_FORMATS)
+  set (CARLA_LIBTIFF_INSTALL_DIR ${CMAKE_BINARY_DIR}/_deps/libtiff-install)
+  if (WIN32)
+    set (CARLA_LIBTIFF_LIBRARIES
+      ${CARLA_LIBTIFF_INSTALL_DIR}/lib/tiffxx.lib
+      ${CARLA_LIBTIFF_INSTALL_DIR}/lib/tiff.lib)
+  else ()
+    set (CARLA_LIBTIFF_LIBRARIES
+      ${CARLA_LIBTIFF_INSTALL_DIR}/lib/libtiffxx.a
+      ${CARLA_LIBTIFF_INSTALL_DIR}/lib/libtiff.a)
+  endif ()
+  if (PREFER_CLONE)
+    set (CARLA_LIBTIFF_SOURCE
+      GIT_REPOSITORY https://gitlab.com/libtiff/libtiff.git
+      GIT_TAG ${CARLA_LIBTIFF_TAG}
+      GIT_SHALLOW ON)
+  else ()
+    set (CARLA_LIBTIFF_SOURCE
+      URL https://download.osgeo.org/libtiff/tiff-${CARLA_LIBTIFF_VERSION}.tar.gz)
+  endif ()
+  carla_message ("Adding libtiff...")
+  # Every optional codec is off, so the build never picks up a system library.
+  ExternalProject_Add (
+    libtiff-external
+    ${CARLA_LIBTIFF_SOURCE}
+    PREFIX ${CMAKE_BINARY_DIR}/_deps/libtiff
+    INSTALL_DIR ${CARLA_LIBTIFF_INSTALL_DIR}
+    CMAKE_ARGS
+      ${CARLA_IMAGE_EXTERNAL_PROJECT_CMAKE_ARGS}
+      -Dtiff-tools=OFF
+      -Dtiff-tests=OFF
+      -Dtiff-contrib=OFF
+      -Dtiff-docs=OFF
+      -Dtiff-cxx=ON
+      -Dtiff-opengl=OFF
+      -Dsphinx=OFF
+      -Dld-version-script=OFF
+      -Dzlib=OFF
+      -Dlibdeflate=OFF
+      -Dpixarlog=OFF
+      -Djpeg=OFF
+      -Dold-jpeg=OFF
+      -Djbig=OFF
+      -Dlerc=OFF
+      -Dlzma=OFF
+      -Dzstd=OFF
+      -Dwebp=OFF
+    BUILD_BYPRODUCTS ${CARLA_LIBTIFF_LIBRARIES}
+    EXCLUDE_FROM_ALL ON
+  )
+  carla_image_library (
+    carla-libtiff
+    libtiff-external
+    ${CARLA_LIBTIFF_INSTALL_DIR}
+    ${CARLA_LIBTIFF_LIBRARIES}
+  )
+endif ()
+
+
+
 # ==== PUGIXML ====
 # Keep this verified release archive in sync with the parser regression tests. Linking
 # the upstream target avoids compiling a separate embedded copy per LibCarla

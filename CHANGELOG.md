@@ -83,6 +83,7 @@
 * Added **actor introspection** to the Python API: `Actor.get_component_names`, `get_bone_names`, `get_socket_names` and the world/relative transform getters for each.
 * Added **`Vehicle.is_door_open(door)`** to read whether a vehicle's door is open, whoever opened it: another client, a scenario or the replayer. It reads the last tick, like `get_control`, so it costs no call to the simulator. `carla.VehicleDoor` now also exposes `Hood` and `Trunk` (#7701).
 * Added **`base_type` and `subtype` blueprint attributes to the props** and `special_type` to the pedestrians, so the blueprint library says what a blueprint actually is (a bench, a traffic cone, a police officer) and can be filtered on it.
+* **`Image.save_to_disk` writes JPEG, TIFF, BMP, TGA and PPM** as well as PNG, chosen by the path's extension (`.jpg`/`.jpeg`, `.tif`/`.tiff`, `.bmp`, `.tga`, `.ppm`/`.pnm`, any case). Before, a build supported only PNG and saved any other extension as a `.png` file. An extension that matches no format is still saved as PNG under a `.png` name, and the method returns the path it wrote. `LIBCARLA_IMAGE_SUPPORTED_FORMATS` now defaults to `png;jpeg;tiff;bmp;tga;pnm`, and the build fetches libjpeg-turbo and libtiff. An existing build directory keeps its cached value: reconfigure it with `-DLIBCARLA_IMAGE_SUPPORTED_FORMATS="png;jpeg;tiff;bmp;tga;pnm"`.
 
 #### Build and tooling
 

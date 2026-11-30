@@ -41,6 +41,9 @@ TEST(image, support) {
   carla::logging::log("PNG  support =", has_png_support());
   carla::logging::log("JPEG support =", has_jpeg_support());
   carla::logging::log("TIFF support =", has_tiff_support());
+  carla::logging::log("BMP  support =", has_bmp_support());
+  carla::logging::log("TGA  support =", has_tga_support());
+  carla::logging::log("PNM  support =", has_pnm_support());
 }
 #endif // PLATFORM_WINDOWS
 

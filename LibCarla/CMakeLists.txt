@@ -447,6 +447,7 @@ if (BUILD_CARLA_CLIENT)
     zlibstatic
     pugixml::static
     rpc
+    ${CARLA_IMAGE_LIBRARY_TARGETS}
   )
   target_include_directories (
     carla-client PUBLIC

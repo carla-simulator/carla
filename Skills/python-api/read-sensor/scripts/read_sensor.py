@@ -351,14 +351,24 @@ def _release_clock(world, previous):
     print("world settings restored (asynchronous)")
 
 
-def _write_png(data, path, cc):
-    """Encode a camera image to PNG from its raw buffer."""
+def _png_frame(data, cc):
+    """A camera image as an owned BGR array, ready for _imwrite on any thread."""
     data.convert(cc)
     frame = np.frombuffer(data.raw_data, dtype=np.uint8)
-    frame = frame.reshape((data.height, data.width, 4))[:, :, :3]   # BGRA -> BGR
+    return frame.reshape((data.height, data.width, 4))[:, :, :3].copy()   # BGRA -> BGR
+
+
+def _write_png(data, path, cc):
+    """Encode a camera image to PNG from its raw buffer."""
+    _imwrite(path, _png_frame(data, cc))
+
+
+def _imwrite(path, frame):
+    """PNG-encode a BGR array. cv2 releases the GIL, so pool threads run in parallel."""
     try:
         import cv2
-        cv2.imwrite(path, frame)
+        if not cv2.imwrite(path, frame):
+            raise OSError(f"cv2.imwrite failed for {path}")
         return
     except ImportError:
         pass
@@ -484,7 +494,7 @@ def cmd_save(args):
           + (f", {dropped} dropped to keep the queue under {args.queue_max}" if dropped else ""))
 
 
-def _save_many(world, sensors, args):
+def _save_many(world, sensors, args, clock_owned=False):
     """Capture several sensors frame-aligned: one sub-directory each, and frames.jsonl tying a frame to its files.
 
     Every streaming sensor must deliver the frame of each tick; event sensors (collision, lane
@@ -505,18 +515,38 @@ def _save_many(world, sensors, args):
              if not (s.type_id.startswith("sensor.camera") or "lidar" in s.type_id)}
     manifest = open(os.path.join(args.out, "frames.jsonl"), "w")
 
+    # PNG encoding is most of a capture's wall time (two 1280x720 cameras: ~33 s
+    # for 5 s of frames, one image at a time). Encode on a bounded pool instead;
+    # the tick loop only converts and copies the buffer. Bounded, so a slow disk
+    # stalls the loop rather than filling memory.
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+    workers = max(1, min(8, (os.cpu_count() or 2) - 1))
+    pool = ThreadPoolExecutor(max_workers=workers)
+    pending = deque()
+
     def write(s, data):
         stem = os.path.join(dirs[s.id], f"{data.frame:08d}")
         if s.type_id == "sensor.camera.dvs":
             _write_dvs(data, stem); return stem + ".npy"
         if s.type_id.startswith("sensor.camera"):
-            _write_png(data, stem + ".png", _cc(s.type_id)); return stem + ".png"
+            pending.append(pool.submit(_imwrite, stem + ".png", _png_frame(data, _cc(s.type_id))))
+            while len(pending) > 4 * workers:
+                pending.popleft().result()   # re-raises an encoding error here
+            return stem + ".png"
         if "lidar" in s.type_id:
             data.save_to_disk(stem + ".ply"); return stem + ".ply"
         jsonl[s.id].write(json.dumps(_describe(data)) + "\n"); jsonl[s.id].flush()
         return os.path.join(dirs[s.id], "data.jsonl")
 
-    previous = _claim_clock(world, args.delta, allow_sync=not args.no_sync)
+    if clock_owned:
+        # The caller already holds the synchronous clock (replay-recording
+        # `capture`): tick it from here, and leave restoring it to the caller.
+        global _OWNS_CLOCK
+        _OWNS_CLOCK = True
+        previous = None
+    else:
+        previous = _claim_clock(world, args.delta, allow_sync=not args.no_sync)
     for s in sensors:
         s.listen(queues[s.id].put)
 
@@ -567,6 +597,9 @@ def _save_many(world, sensors, args):
                 break
     finally:
         _stop_and_drain(world, sensors)
+        while pending:
+            pending.popleft().result()
+        pool.shutdown()
         for f in list(jsonl.values()) + [manifest]:
             f.close()
         _release_clock(world, previous)

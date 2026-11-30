@@ -38,6 +38,7 @@ set (
   RecastNavigation::Recast
   RecastNavigation::Detour
   RecastNavigation::DetourCrowd
+  ${CARLA_IMAGE_LIBRARY_TARGETS}
 )
 
 get_target_property (

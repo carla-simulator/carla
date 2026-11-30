@@ -1421,10 +1421,11 @@ Converts the image following the `color_converter` pattern.
     - **Parameters:**
         - `color_converter` (_[carla.ColorConverter](#carla.ColorConverter)_)  
 - <a name="carla.Image.save_to_disk"></a>**<font color="#7fb800">save_to_disk</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**path**</font>, <font color="#00a6ed">**color_converter**=Raw</font>)  
-Saves the image to disk using a converter pattern stated as `color_converter`. The default conversion pattern is <b>Raw</b> that will make no changes to the image.  
+Saves the image to disk using a converter pattern stated as `color_converter`. The default conversion pattern is <b>Raw</b> that will make no changes to the image. Returns the path written. A path whose extension matches no supported format is saved as PNG, with its extension changed to `.png`. JPEG is lossy, so use a lossless format for depth or segmentation images you will decode back into values.  
     - **Parameters:**
-        - `path` (_str_) - Path that will contain the image.  
+        - `path` (_str_) - Path that will contain the image. Its extension selects the format: `.png`, `.jpg`/`.jpeg`, `.tif`/`.tiff`, `.bmp`, `.tga` or `.ppm`/`.pnm` (any case).  
         - `color_converter` (_[carla.ColorConverter](#carla.ColorConverter)_) - Default <b>Raw</b> will make no changes.  
+    - **Return:** _str_  
 
 ##### Dunder methods
 - <a name="carla.Image.__getitem__"></a>**<font color="#7fb800">\__getitem__</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**pos**=int</font>)  
@@ -3665,7 +3666,7 @@ The simulator returns the last physics control applied to this vehicle.
     - **Return:** _[carla.VehiclePhysicsControl](#carla.VehiclePhysicsControl)_  
     - **Warning:** <font color="#ED2F2F">_This method does call the simulator to retrieve the value._</font>  
 - <a name="carla.Vehicle.get_speed_limit"></a>**<font color="#7fb800">get_speed_limit</font>**(<font color="#00a6ed">**self**</font>)  
-The client returns the speed limit affecting this vehicle according to last tick (it does not call the simulator). The speed limit is updated when passing by a speed limit signal, so a vehicle might have none right after spawning.  
+The client returns the speed limit affecting this vehicle according to last tick (it does not call the simulator). Where the OpenDRIVE map gives a limit for the vehicle's lane, it is that limit, the same as [carla.Waypoint.speed_limit](#carla.Waypoint.speed_limit): the lane or road `<speed>`, capped by the last maximum speed sign (`274`) passed on the road. Junction roads without a limit keep the previous road's limit. Elsewhere, it is updated when passing by a speed limit signal, and is 30 km/h until then.  
     - **Return:** _float<small> - km/h</small>_  
 - <a name="carla.Vehicle.get_telemetry_data"></a>**<font color="#7fb800">get_telemetry_data</font>**(<font color="#00a6ed">**self**</font>)  
 Returns the vehicle's current telemetry: speed, control inputs, engine state and per-wheel data.  
@@ -4170,6 +4171,8 @@ OpenDRIVE lane's id, this value can be positive or negative which represents the
 OpenDRIVE <b>s</b> value of the current position.  
 - <a name="carla.Waypoint.lane_width"></a>**<font color="#f8805a">lane_width</font>** (_float_)  
 Horizontal size of the road at current <b>s</b>.  
+- <a name="carla.Waypoint.speed_limit"></a>**<font color="#f8805a">speed_limit</font>** (_float_)  
+OpenDRIVE max speed at current <b>s</b>: the lane's `<speed>` record if any, otherwise the road's `<type><speed>`, converted from the unit given in the file. `None` when the map defines neither.  
 - <a name="carla.Waypoint.lane_change"></a>**<font color="#f8805a">lane_change</font>** (_[carla.LaneChange](#carla.LaneChange)_)  
 Lane change definition of the current Waypoint's location, based on the traffic rules defined in the OpenDRIVE file. It states if a lane change can be done and in which direction.  
 - <a name="carla.Waypoint.lane_type"></a>**<font color="#f8805a">lane_type</font>** (_[carla.LaneType](#carla.LaneType)_)  

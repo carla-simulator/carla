@@ -28,6 +28,7 @@ set (
   "$<TARGET_PROPERTY:rpc,INTERFACE_INCLUDE_DIRECTORIES>"
   "@libpng_SOURCE_DIR@" "@libpng_BINARY_DIR@"
   "@zlib_SOURCE_DIR@" "@zlib_BINARY_DIR@"
+  "@CARLA_IMAGE_INCLUDE_DIRS@"
 )
 
 set (
@@ -60,4 +61,5 @@ set (
   "$<TARGET_FILE:zlibstatic>"
   "$<TARGET_FILE:@CARLA_PUGIXML_TARGET@>"
   "$<TARGET_FILE:rpc>"
+  "@CARLA_IMAGE_LIBRARIES@"
 )
