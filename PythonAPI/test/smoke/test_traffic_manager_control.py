@@ -20,8 +20,11 @@ import carla
 # 0.2 s at 0.05 s ticks: smooths suspension blips, still well inside a pull-away.
 ACCELERATION_WINDOW_TICKS = 4
 
-# m/s2. Shaped pull-aways peak near 2.9; unshaped ones reached 8.4.
-MAX_PULL_AWAY_ACCELERATION = 4.5
+# m/s2. Unshaped pull-aways reached 8.4. Shaped ones peaked near 2.9 at the old
+# 30 km/h default; since #9957 the TM targets the OpenDRIVE limits, and on
+# Town10 they peak at 4.5-4.8, as the reference may lead the vehicle by a fixed
+# fraction of the higher target.
+MAX_PULL_AWAY_ACCELERATION = 5.5
 
 # m/s2 at the 99th percentile; the limiter targets 3.0 and measures about 4.0.
 MAX_CORNERING_ACCELERATION = 5.0
