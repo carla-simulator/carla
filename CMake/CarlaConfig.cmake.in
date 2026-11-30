@@ -8,7 +8,7 @@
 #     target_link_libraries(myapp PRIVATE Carla::carla-client)
 #
 # The consumer must also provide the system equivalents of CARLA's
-# vendored static deps (Boost, zlib, libpng) on its own link line —
+# vendored static deps (Boost, zlib, libpng, libjpeg, libtiff) on its own link line —
 # see Examples/CppClient/Standalone/ for a worked example.
 
 @PACKAGE_INIT@

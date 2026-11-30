@@ -131,8 +131,8 @@ carla_option (
 
 carla_string_option (
   LIBCARLA_IMAGE_SUPPORTED_FORMATS
-  "Semicolon-separated list of supported image formats by LibCarla. Available formats: png, jpeg, tiff."
-  "png"
+  "Semicolon-separated list of supported image formats by LibCarla. Available formats: png, jpeg, tiff, bmp, tga, pnm."
+  "png;jpeg;tiff;bmp;tga;pnm"
 )
 
 carla_option (
@@ -392,6 +392,34 @@ carla_string_option (
   CARLA_LIBPNG_TAG
   "Target libpng git tag."
   v${CARLA_LIBPNG_VERSION}
+)
+
+# ==== LIBJPEG-TURBO ====
+
+carla_string_option (
+  CARLA_LIBJPEG_TURBO_VERSION
+  "Target libjpeg-turbo version."
+  3.1.2
+)
+
+carla_string_option (
+  CARLA_LIBJPEG_TURBO_TAG
+  "Target libjpeg-turbo git tag."
+  ${CARLA_LIBJPEG_TURBO_VERSION}
+)
+
+# ==== LIBTIFF ====
+
+carla_string_option (
+  CARLA_LIBTIFF_VERSION
+  "Target libtiff version."
+  4.7.1
+)
+
+carla_string_option (
+  CARLA_LIBTIFF_TAG
+  "Target libtiff git tag."
+  v${CARLA_LIBTIFF_VERSION}
 )
 
 # ==== PROJ ====

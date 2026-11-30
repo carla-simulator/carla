@@ -183,6 +183,7 @@ def _spawn_many(world, types, args):
             if args.no_ros_tf and "ros_publish_tf" in s.attributes:
                 per.applied.add("ros_publish_tf")
             _report_ros(s, parent, per)
+    return [s for _, s in spawned]
 
 
 def cmd_spawn(args):
@@ -272,15 +273,21 @@ def _find_parent(world, args):
     return None
 
 
-def cmd_rig(args):
-    """Spawn several sensors from a JSON list; all of them or none."""
+def rig_path(file=None, preset=None):
+    """A rig file, or the bundled preset's JSON."""
+    return file or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "rigs", f"{preset}.json")
+
+
+def spawn_rig(world, path, parent, ros=False):
+    """Spawn the rig in `path` on `parent` (None = world-fixed); all or none.
+
+    Returns [(name, sensor)]. Needs no tick, so a caller that owns a
+    synchronous clock (replay-recording `capture`) can use it mid-replay.
+    """
     import json
-    path = args.file or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "rigs", f"{args.preset}.json")
     with open(path) as fh:
         spec = json.load(fh)
-    world = _fresh(_client().get_world())
     lib = world.get_blueprint_library()
-    parent = _find_parent(world, args)
     names = [e.get("name", f"s{i}") for i, e in enumerate(spec)]
     if len(set(names)) != len(names):
         raise SystemExit("sensor names in the rig must be unique")
@@ -294,7 +301,7 @@ def cmd_rig(args):
             if not bp.has_attribute(k):
                 raise SystemExit(f"{name}: {bp.id} has no attribute {k!r}")
             bp.set_attribute(k, str(v))
-        if args.ros and bp.has_attribute("ros_name"):
+        if ros and bp.has_attribute("ros_name"):
             bp.set_attribute("ros_name", name)
         tf = carla.Transform(carla.Location(e.get("x", 0.0), e.get("y", 0.0), e.get("z", 0.0)),
                              carla.Rotation(pitch=e.get("pitch", 0.0), yaw=e.get("yaw", 0.0), roll=e.get("roll", 0.0)))
@@ -308,9 +315,18 @@ def cmd_rig(args):
         for _, s in spawned:
             s.destroy()
         raise SystemExit(f"spawning '{name}' failed ({exc}); destroyed the {len(spawned)} already spawned")
-    if args.ros:
+    if ros:
         for _, s in spawned:
             s.enable_for_ros()
+    return spawned
+
+
+def cmd_rig(args):
+    """Spawn several sensors from a JSON list; all of them or none."""
+    import json
+    world = _fresh(_client().get_world())
+    parent = _find_parent(world, args)
+    spawned = spawn_rig(world, rig_path(args.file, args.preset), parent, ros=args.ros)
     where = f"attached to id={parent.id} ({parent.type_id})" if parent else "world-fixed"
     print(f"spawned {len(spawned)} sensors {where}:")
     for name, s in spawned:

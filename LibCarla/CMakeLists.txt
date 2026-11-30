@@ -450,6 +450,7 @@ if (BUILD_CARLA_CLIENT)
     png_static
     zlibstatic
     rpc
+    ${CARLA_IMAGE_LIBRARY_TARGETS}
   )
   target_include_directories (
     carla-client PUBLIC
