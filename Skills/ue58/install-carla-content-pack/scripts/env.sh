@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Environment for install-carla-content-pack: the CARLA package to install into and the carla_pack.py to use.
 # Source before the skill's other scripts: source scripts/env.sh
-set -euo pipefail
+# Sets no shell options: this file is sourced.
 
 # Paths the install skills recorded, for keys with no value yet; an export wins.
 . "$(dirname "${BASH_SOURCE[0]}")/../../../_common/env_common.sh"
