@@ -121,6 +121,7 @@
 * **Optimized the DVS camera** grayscale conversion, about 8x faster in log mode and 4x in linear, with bit-identical output.
 * **Pedestrians are cheaper to move**: a walker no longer refreshes overlaps on every body of its physics asset each time it moves or animates, and a walker teleported by the client-side crowd or the replayer drops its capsule and trigger boxes from scene queries. Keeping AI walkers and replayed actors visible to sensors (#10068) therefore costs about 4% of the tick with 150 walkers and 40 vehicles on Town10HD instead of 25%, and about 6% while replaying them.
 * **Made volumetric clouds cheaper** at the Epic and Cine quality levels, with no visible difference (`r.VolumetricRenderTarget.Mode=2`).
+* **Large maps tick much faster**: Chaos no longer rebuilds an overlap cache of every kinematic body in each physics substep (`p.Chaos.AccelerationStructureCacheOverlappingLeaves=0`); on Town13 those are about 130,000 sign trigger boxes and traffic-light meshes. With a hero on autopilot and 100 walkers, a synchronous `world.tick()` went from 213 to 56 ms on Town13, from 179 to 55 ms on Town12 and from 58 to 50 ms on Town15; Town10HD_Opt barely changes. In packaged builds the default-mode crash of `deterministic_collisions.py` now ends the same way in every run (6 of 32 runs ended differently before). `-ini:Engine:[SystemSettings]:p.Chaos.AccelerationStructureCacheOverlappingLeaves=1` restores the engine default, except in Shipping packages, which ignore `-ini:`.
 
 #### Sensors and content
 
