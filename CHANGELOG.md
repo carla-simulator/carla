@@ -155,6 +155,7 @@
 
 #### Build and internals
 
+* **Shallow-clone Unreal Engine during setup** to reduce the initial Git download on Windows and Linux. Both setup scripts clone the `ue58-dev-carla` branch with a history depth of one.
 * **Added NumPy 2 compatibility** by upgrading Boost to 1.90.0, and migrated LibCarla networking off the deprecated `boost::asio` APIs.
 * **Moved the NVIDIA DLSS SDK handling into CMake** (`CARLA_DLSS_SDK_PATH`, defaulting to `$DLSS_SDK`, then `~/SDKs/DLSS`, then a fetch; `disabled` opts out), so builds work from any shell and a bad path fails at configure time. The SDK is now a required dependency.
 * **Hardened UObject ownership** in the Carla plugin: `TObjectPtr<>` throughout, mesh caches, async heightmap streaming and soft references for catalogue assets.
