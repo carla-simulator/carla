@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Environment for create-carla-content-pack; variables are listed in SKILL.md.
 # Source before the skill's other scripts: source scripts/env.sh
-set -euo pipefail
+# Sets no shell options: this file is sourced.
 
 # Paths the install skills recorded, for keys with no value yet; an export wins.
 . "$(dirname "${BASH_SOURCE[0]}")/../../../_common/env_common.sh"
