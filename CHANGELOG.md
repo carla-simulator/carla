@@ -141,6 +141,7 @@
 * **Improved the Traffic Manager**: lateral control was rebuilt for Chaos's linear steering, with the gains scaled by each vehicle's steering authority so buses and trucks hold their lane through a junction like cars do, and large vehicles take wider turns on top of that (`traffic_manager.vehicle_large_vehicle_wide_turn` and the global toggle). Stuck vehicles recover with a K-turn, parked vehicles are gated, a vehicle that reaches the end of its route holds position, and synchronous mode runs inline without the internal mutex.
 * **Modernized the Python navigation agents** with type hints, typed obstacle and traffic-light detection tuples in `agents/tools/hints.py`, and a `BasicAgent.set_destination` that takes an optional start location and queue-clean flag.
 * Fixed `TrafficManager.get_next_action()` and `get_all_actions()` returning an empty list in every process except the one that created the Traffic Manager. The plan now reaches every client, with its waypoints rebuilt on that client's map.
+* **The Traffic Manager and the navigation agents follow left-hand traffic** on roads whose OpenDRIVE `rule` is `LHT`, read from `Waypoint.is_rht`. To get past a slow vehicle, the Traffic Manager tries the kerb-side lane first: the left under LHT, the right under RHT. A tailgated `BehaviorAgent` moves to the kerb side as well, and `BasicAgent` checks the correct neighbouring lane for vehicles during a lane change, which it got wrong on every LHT road. See [Left-handed traffic](Docs/core_map.md#left-handed-traffic).
 
 #### Python API
 

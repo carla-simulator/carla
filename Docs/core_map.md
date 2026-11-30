@@ -365,6 +365,14 @@ if not waypoint.is_rht:
     ...        # this road drives on the left
 ```
 
+The [Traffic Manager](core_traffic_manager.md) and the [navigation agents](core_agents.md) read `is_rht` themselves, so autopilot vehicles and agents keep to the driving side of each road with no extra setting:
+
+| Behaviour | RHT | LHT |
+| --- | --- | --- |
+| Traffic Manager keep-slow-lane rule | rightmost lane | leftmost lane |
+| Traffic Manager, getting past a slow vehicle | right lane first, then left | left lane first, then right |
+| `BehaviorAgent`, when tailgated | moves right | moves left |
+
 Note that the LHT/RHT convention affects not only the behaviour of traffic but also the traffic signs and signals affecting the road. Therefore, if the map has assets placed manually for right-handed traffic conventions (e.g. road signs or traffic lights), these will need to be adjusted. Traffic lights defined in the OpenDRIVE definition for left-handed traffic are automatically placed by CARLA in the appropriate position upon importing the map.
 
 ---
