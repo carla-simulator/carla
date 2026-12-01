@@ -366,7 +366,20 @@ carla::ros2::GnssFixInfo FGnssSatelliteModel::MakeRos2FixInfo(
   }
   Fix.status = Status::STATUS_FIX;
   Fix.covariance = Data.position_covariance;
-  Fix.covariance_type = bSatellites ? CovarianceKnown : CovarianceDiagonalKnown;
+  if (bSatellites)
+  {
+    Fix.covariance_type = CovarianceKnown;
+    return Fix;
+  }
+  // Noise model: a zero standard deviation is "not modelled", not "exact".
+  // Publishing a known covariance of zero would give fusion nodes an
+  // infinitely trusted fix, so it stays unknown, as before.
+  bool bAllZero = true;
+  for (double Value : Data.position_covariance)
+  {
+    bAllZero = bAllZero && Value == 0.0;
+  }
+  Fix.covariance_type = bAllZero ? CovarianceUnknown : CovarianceDiagonalKnown;
   return Fix;
 }
 

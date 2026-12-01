@@ -198,7 +198,7 @@ for sat in world.get_gnss_satellites():  # seen from the map's geo-reference
 
 Without `set_gnss_epoch()` the epoch is the first clock epoch of the loaded ephemerides. As in RTKLIB, a broadcast ephemeris is used up to 2 hours (GPS, QZSS), 4 hours (Galileo) or 6 hours (BeiDou) from its reference time, and unhealthy satellites are left out, so pick an epoch the file covers. Loading a new map clears the satellites. Daily broadcast files are published by the IGS (for example `BRDC00WRD_S_<yyyy><doy>0000_01D_MN.rnx` from the BKG or CDDIS archives).
 
-On the ROS 2 interface the `NavSatFix` carries the fix status, the constellations used (`service`) and the position covariance (east/north/up): diagonal and known for the noise model, the full covariance of the solution for the satellite model, unknown without a fix.
+On the ROS 2 interface the `NavSatFix` carries the fix status, the constellations used (`service`) and the position covariance (east/north/up): diagonal and known for the noise model when it has a non-zero standard deviation (unknown otherwise, as before), the full covariance of the solution for the satellite model, unknown without a fix.
 
 #### GNSS attributes
 
