@@ -70,7 +70,8 @@ void UTrafficLightComponent::InitializeSign(const carla::road::Map &Map)
         double LaneLength = Map.GetLane(signal_waypoint).GetLength();
         double LaneDistance = Map.GetLane(signal_waypoint).GetDistance();
         float AdditionalDistance = 1.5f;
-        if(lane < 0)
+        // Step back against the lane's direction of travel, which left-hand traffic reverses.
+        if(Map.GetLane(signal_waypoint).IsPositiveDirection())
         {
           signal_waypoint.s = FMath::Clamp(signal_waypoint.s - (BoxLength + AdditionalDistance),
               LaneDistance + epsilon, LaneDistance + LaneLength - epsilon);
