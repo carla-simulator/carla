@@ -465,7 +465,7 @@ void UCarlaEpisode::AttachActors(
   Child->AddActorWorldOffset(FVector(CurrentMapOrigin));
 
   UActorAttacher::AttachActors(Child, Parent, InAttachmentType);
-  FWorldObserver::MarkStaticActorsChanged();
+  FWholeSnapshotBuilder::MarkStaticActorsChanged();
 
   if (bIsPrimaryServer)
   {
