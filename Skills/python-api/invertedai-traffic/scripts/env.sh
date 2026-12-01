@@ -16,7 +16,7 @@
 #
 # The key is never printed. Only its source and its last four characters are.
 
-set -euo pipefail
+# Sets no shell options: this file is sourced.
 
 _IAI_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Paths the install skills recorded, for keys with no value yet; an exported

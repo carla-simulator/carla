@@ -25,6 +25,7 @@ Connection comes from the environment (see env.sh): CARLA_HOST/PORT/TIMEOUT.
 from __future__ import annotations
 
 import argparse
+import re
 import os
 import time
 
@@ -66,7 +67,12 @@ def _stop_holders():
               "any `--hold` spawn with Ctrl+C yourself, or its actors stay in the "
               "replay")
         return []
-    scripts = ("vehicles.py", "walkers.py", "sensors.py")
+    scripts = ("vehicles.py", "walkers.py", "sensors.py", "populate.py")
+    # Resident observers that would spoil a replay: a spectator `follow` fights
+    # the replayer for the camera (and keeps aiming at a destroyed actor), and
+    # the debug overlays draw into the replay -- and into any camera capture.
+    observers = {"spectator.py": "follow", "bounding_boxes.py": "draw",
+                 "traffic_lights.py": "draw"}
     stopped = []
     for entry in os.listdir("/proc"):
         if not entry.isdigit():
@@ -81,9 +87,23 @@ def _stop_holders():
             continue
         if os.path.basename(argv[0]).split(".")[0] not in ("python", "python3"):
             continue
-        if os.path.basename(argv[1]) not in scripts:
+        # Skip interpreter flags (`python3 -u script.py ...`, `-I`, `-X opt`)
+        # so the script is found wherever it sits; matching argv[1] alone
+        # missed every holder started with -u.
+        i = 1
+        while i < len(argv) and argv[i].startswith("-"):
+            i += 2 if argv[i] in ("-X", "-W") else 1
+        argv = [argv[0]] + argv[i:]
+        if len(argv) < 3:
             continue
-        if "spawn" not in argv[2:] or "--hold" not in argv:
+        name = os.path.basename(argv[1])
+        if name in scripts:
+            if "spawn" not in argv[2:] or "--hold" not in argv:
+                continue
+        elif name in observers:
+            if argv[2] != observers[name]:
+                continue
+        else:
             continue
         pid = int(entry)
         if pid == os.getpid():
@@ -188,16 +208,194 @@ def cmd_play(args: argparse.Namespace) -> None:
     if args.ignore_spectator:
         client.set_replayer_ignore_spectator(True)
     client.set_replayer_time_factor(args.time_factor)  # applied before replay starts
+    # The server places the spectator at the followed actor's transform plus
+    # this offset, in the actor's frame (CarlaReplayerHelper::SetCameraPosition).
+    # A zero Transform() puts the camera at the actor's origin -- inside the
+    # car, at road level -- so always pass a real chase offset. The defaults
+    # match the API's own default for replay_file.
+    offset = carla.Transform(
+        carla.Location(x=-args.follow_distance, y=0.0, z=args.follow_height),
+        carla.Rotation(pitch=args.follow_pitch),
+    )
     ret = client.replay_file(
         args.file, args.start, args.duration, args.follow,
         args.replay_sensors, args.replay_weather,
-        carla.Transform(), args.map_override,
+        offset, args.map_override,
     )
+    follow_note = (f" (spectator {args.follow_distance:g} m behind, "
+                   f"{args.follow_height:g} m up, pitch {args.follow_pitch:g})"
+                   if args.follow else "")
     print(f"replaying {args.file}  start={args.start}s duration="
           f"{'all' if args.duration == 0 else str(args.duration)+'s'} "
-          f"follow={args.follow} time_factor={args.time_factor}")
+          f"follow={args.follow}{follow_note} time_factor={args.time_factor}")
     if ret:
         print(ret)  # server's summary (or an error string if the file is bad)
+    if args.follow and not args.no_sync:
+        _tick_followed_replay(client, ret or "", args)
+
+
+def _tick_followed_replay(client, info, args):
+    """Drive a followed replay from a synchronous clock until it ends.
+
+    The replayer runs server-side, so asynchronous mode plays it, but a
+    followed spectator is jerky to watch there: the server steps at a varying
+    rate and the camera is re-placed at a varying delta each frame. Owning a
+    fixed-step synchronous clock gives one replay step, one camera placement
+    and one rendered frame per tick. Already synchronous means another client
+    (a read-sensor capture, a holder) owns the clock: observe, never tick.
+    """
+    world = client.get_world()
+    previous = world.get_settings()
+    if previous.synchronous_mode:
+        print("world is already synchronous — another client owns the clock; not ticking")
+        return
+    m = re.search(r"Replaying from ([\d.]+) s - ([\d.]+) s", info)
+    if not m:
+        return  # no replay started (bad file, map load pending): nothing to drive
+    span = (float(m.group(2)) - float(m.group(1))) / max(args.time_factor, 1e-6)
+    settings = world.get_settings()
+    settings.synchronous_mode = True
+    settings.fixed_delta_seconds = args.delta
+    world.apply_settings(settings)
+    print(f"world was asynchronous -> synchronous, fixed_delta_seconds={args.delta:g} "
+          f"({1.0 / args.delta:g} Hz); ticking the {span:g} s replay (Ctrl-C stops early)")
+    try:
+        start = None
+        while True:
+            world.tick()
+            now = world.get_snapshot().timestamp.elapsed_seconds
+            start = now if start is None else start
+            if now - start >= span:
+                break
+    except KeyboardInterrupt:
+        pass
+    finally:
+        world.apply_settings(previous)
+        print("replay finished; world settings restored (asynchronous)")
+
+
+def _sibling(skill, module):
+    """Import a sibling skill's script (create-sensor, read-sensor) as a module."""
+    import importlib, sys
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", skill, "scripts")
+    if path not in sys.path:
+        sys.path.insert(0, path)
+    return importlib.import_module(module)
+
+
+def _find_replayed(client, world, log, follow_id):
+    """The live actor that replays recorded actor `follow_id`.
+
+    The replayer may give replayed actors new ids (its MappedId table is not
+    exposed), so the recorded id is only a first guess. The log's Create record
+    gives the type and spawn point; fall back to the actor of that type nearest
+    to it.
+    """
+    info = client.show_recorder_file_info(log, False)
+    m = re.search(rf"Create {follow_id}: (\S+) \(\d+\) at \(([-\d.]+), ([-\d.]+), ([-\d.]+)\)", info)
+    if not m:
+        raise SystemExit(f"actor {follow_id} is not created in {log}; pick an id from "
+                         "query-recording info --file LOG")
+    type_id = m.group(1)
+    spawn = carla.Location(*(float(m.group(i)) / 100.0 for i in (2, 3, 4)))  # log is in cm
+    same = world.get_actor(follow_id)
+    if same is not None and same.type_id == type_id:
+        return same
+    candidates = [a for a in world.get_actors() if a.type_id == type_id]
+    if not candidates:
+        raise SystemExit(f"no replayed {type_id} found in the world")
+    return min(candidates, key=lambda a: a.get_location().distance(spawn))
+
+
+def cmd_capture(args: argparse.Namespace) -> None:
+    """Replay a log and record a set of sensors on the followed actor, frame-locked.
+
+    The clock is taken BEFORE replay_file, so the replay advances only on this
+    client's ticks: spawning the sensors, the auto-exposure warm-up and slow
+    writes cost no replay time, and the replay cannot run out while a capture
+    is still saving. Spawning sensors after a free-running replay has started
+    races the replay instead.
+
+    The sensors are spawned by create-sensor (`--type` + mount, or `--rig`) and
+    saved by read-sensor's frame-aligned writer, so the output is the same as
+    `read-sensor save --ids ...`: one directory per sensor and frames.jsonl.
+    """
+    sensors_mod = _sibling("create-sensor", "sensors")
+    reader = _sibling("read-sensor", "read_sensor")
+    if bool(args.type) == bool(args.rig):
+        raise SystemExit("give the sensor set with exactly one of --type or --rig")
+
+    client = _client()
+    world = client.get_world()
+    if args.keep_scene:
+        if world.get_settings().synchronous_mode:
+            raise SystemExit("world is synchronous and owned by another client; capture "
+                             "needs the clock (stop that client, or drop --keep-scene)")
+    else:
+        _stop_holders()
+        _release_clock_if_stalled(client)
+        _clear_scene(client)
+    previous = world.get_settings()
+    settings = world.get_settings()
+    settings.synchronous_mode = True
+    settings.fixed_delta_seconds = args.delta
+    world.apply_settings(settings)
+
+    sensors = []
+    try:
+        follow_offset = carla.Transform(
+            carla.Location(x=-args.follow_distance, y=0.0, z=args.follow_height),
+            carla.Rotation(pitch=args.follow_pitch))
+        client.set_replayer_time_factor(1.0)
+        info = client.replay_file(args.file, args.start, args.duration, args.follow,
+                                  False, False, follow_offset, "")
+        m = re.search(r"Replaying from ([\d.]+) s - ([\d.]+) s", info or "")
+        if not m:
+            raise SystemExit(f"replay did not start:\n{info}")
+        span = float(m.group(2)) - float(m.group(1))
+        world.tick()  # the replayer creates the recorded actors on this frame
+        target = _find_replayed(client, world, args.file, args.follow)
+
+        if args.rig:
+            path = (args.rig if os.path.isfile(args.rig)
+                    else sensors_mod.rig_path(preset=args.rig))
+            sensors = [s for _, s in sensors_mod.spawn_rig(world, path, target)]
+            where = f"rig {args.rig}"
+        else:
+            # Without a mount, the sensors sit where the followed spectator
+            # does, so they see what the window shows.
+            mount = dict(x=-args.follow_distance, y=0.0, z=args.follow_height,
+                         pitch=args.follow_pitch, yaw=0.0, roll=0.0)
+            for k in mount:
+                if getattr(args, k) is not None:
+                    mount[k] = getattr(args, k)
+            ns = argparse.Namespace(
+                ros=False, ros_name=None, ros_topic_name=None, ros_frame_id=None,
+                no_ros_tf=False, attr=args.attr, parent_id=target.id, attach_to=None,
+                attachment=args.attachment, **mount)
+            types = [t.strip() for t in args.type.split(",") if t.strip()]
+            sensors = sensors_mod._spawn_many(world, types, ns)
+            where = "mount ({x:g},{y:g},{z:g}) pitch {pitch:g} yaw {yaw:g}".format(**mount)
+        print(f"replaying {args.file} ({span:g} s), following id={target.id} ({target.type_id}); "
+              f"{len(sensors)} sensor(s) on it, {where}")
+
+        needed = (args.warmup + args.seconds / args.delta + 2) * args.delta
+        if needed > span:
+            print(f"warning: warm-up + capture need {needed:g} s but the replay window is "
+                  f"{span:g} s; the last frames show the scene after the replay ended")
+
+        save_args = argparse.Namespace(out=args.out, delta=args.delta, no_sync=False,
+                                       warmup=args.warmup, frame_timeout=args.frame_timeout,
+                                       frames=args.frames, seconds=args.seconds)
+        reader._save_many(world, sensors, save_args, clock_owned=True)
+    finally:
+        for s in sensors:  # read-sensor has already stopped them
+            try:
+                s.destroy()
+            except RuntimeError:
+                pass
+        world.apply_settings(previous)
+        print("sensors destroyed; world settings restored (the replay carries on asynchronously)")
 
 
 def cmd_speed(args: argparse.Namespace) -> None:
@@ -227,6 +425,16 @@ def main() -> None:
     pp.add_argument("--start", type=float, default=0.0, help="start time s (negative = from end)")
     pp.add_argument("--duration", type=float, default=0.0, help="seconds to replay (0 = all)")
     pp.add_argument("--follow", type=int, default=0, help="actor id for the spectator to follow (0 = none)")
+    pp.add_argument("--follow-distance", type=float, default=10.0,
+                    help="metres the spectator sits behind the followed actor (default 10)")
+    pp.add_argument("--follow-height", type=float, default=5.0,
+                    help="metres the spectator sits above the followed actor (default 5)")
+    pp.add_argument("--follow-pitch", type=float, default=-25.0,
+                    help="spectator pitch in degrees, negative looks down (default -25)")
+    pp.add_argument("--delta", type=float, default=0.05,
+                    help="fixed_delta_seconds when a followed replay takes the clock (default 0.05 = 20 Hz)")
+    pp.add_argument("--no-sync", action="store_true",
+                    help="with --follow, return at once and let the replay run asynchronously (jerky camera)")
     pp.add_argument("--time-factor", type=float, default=1.0, help="playback speed (1.0 = real time)")
     pp.add_argument("--replay-sensors", action="store_true", help="regenerate sensor data")
     pp.add_argument("--replay-weather", action="store_true", help="restore recorded weather")
@@ -239,6 +447,37 @@ def main() -> None:
                          "duplicated — 50 live cars plus a 50-car log is 100 "
                          "vehicles sharing the same road")
     pp.set_defaults(func=cmd_play)
+
+    pc = sub.add_parser("capture", help="replay and record a set of sensors on the followed actor, frame-locked")
+    pc.add_argument("--file", required=True, help="server-side .log path")
+    pc.add_argument("--follow", type=int, required=True,
+                    help="recorded actor id to follow (spectator) and mount the sensors on")
+    pc.add_argument("--out", required=True, help="output directory (read-sensor layout)")
+    src = pc.add_argument_group("sensor set (create-sensor): exactly one of")
+    src.add_argument("--type", help="comma-separated types on one mount, e.g. "
+                     "camera.rgb,camera.semantic_segmentation,lidar.ray_cast")
+    src.add_argument("--rig", help="create-sensor rig: a preset (av, surround) or a JSON rig file")
+    mnt = pc.add_argument_group("mount for --type (default: where the followed spectator sits)")
+    for k in ("x", "y", "z", "pitch", "yaw", "roll"):
+        mnt.add_argument(f"--{k}", type=float)
+    mnt.add_argument("--attachment", choices=("Rigid", "SpringArm", "SpringArmGhost"), default="Rigid")
+    mnt.add_argument("--attr", action="append",
+                     help="blueprint attribute key=value, repeatable; applied to every sensor that has it "
+                          "(e.g. --attr image_size_x=1280 --attr image_size_y=720)")
+    pc.add_argument("--seconds", type=float, default=5.0, help="simulated seconds to save (default 5)")
+    pc.add_argument("--frames", type=int, default=0, help="stop after this many frames instead")
+    pc.add_argument("--start", type=float, default=0.0, help="replay start time s (negative = from end)")
+    pc.add_argument("--duration", type=float, default=0.0, help="seconds to replay (0 = all)")
+    pc.add_argument("--delta", type=float, default=0.05, help="fixed_delta_seconds (default 0.05 = 20 Hz)")
+    pc.add_argument("--warmup", type=int, default=15,
+                    help="frames discarded first so auto exposure settles (default 15)")
+    pc.add_argument("--follow-distance", type=float, default=10.0, help="spectator metres behind (default 10)")
+    pc.add_argument("--follow-height", type=float, default=5.0, help="spectator metres up (default 5)")
+    pc.add_argument("--follow-pitch", type=float, default=-25.0, help="spectator pitch (default -25)")
+    pc.add_argument("--frame-timeout", type=float, default=10.0,
+                    help="seconds to wait for a sensor frame before giving up")
+    pc.add_argument("--keep-scene", action="store_true", help="do not clear the world first")
+    pc.set_defaults(func=cmd_capture)
 
     psp = sub.add_parser("speed", help="change the running replay's speed")
     psp.add_argument("--factor", type=float, required=True, help="time factor (2.0 = 2x, 0.5 = half)")

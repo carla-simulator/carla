@@ -16,12 +16,15 @@
 #include <carla/Buffer.h>
 #include <carla/BufferView.h>
 #include <carla/sensor/SensorRegistry.h>
+#include <carla/multigpu/sensorOwnership.h>
 #include <carla/multigpu/sensorSync.h>
 #include <util/enable-ue4-macros.h>
 
 #include <util/ue-header-guard-begin.h>
 #include "GameFramework/Actor.h"
 #include <util/ue-header-guard-end.h>
+
+#include <atomic>
 
 #include "Sensor.generated.h"
 
@@ -121,10 +124,21 @@ public:
     return Stream.IsStreamReady();
   }
 
+  /// Own-stream clients are always served; ROS 2 alone does not count while another process owns the sensor.
   bool AreClientsListening()
-  { 
-    return Stream.AreClientsListening();
+  {
+    return carla::multigpu::ShouldProduceSensorData(
+        bOwnsSensorStream, Stream.AreSessionsListening(), Stream.AreClientsListening());
   }
+
+  /// True when no client stream, ROS 2 publisher (a stream enabled for ROS
+  /// counts as listened) or in-process reader can consume this tick's output,
+  /// so a ray-cast sensor may skip its traces.
+  bool CanSkipRayCastSimulation();
+
+  /// Seeds the random engine from the sensor seed and the current frame, so
+  /// the random numbers of a frame do not depend on which ticks were skipped.
+  void SeedRandomEngineForFrame();
 
   void Tick(const float DeltaTime) final;
 
@@ -192,6 +206,10 @@ public:
   }
 
   void SetSavingDataToDisk(bool bSavingData) { bSavingDataToDisk = bSavingData; }
+
+  /// Something in this process reads the sensor's output every tick, so a
+  /// ray-cast sensor must not skip its traces.
+  void SetHasInProcessConsumer(bool bHasConsumer) { bHasInProcessConsumer = bHasConsumer; }
 
   /// Call on the game thread right after CaptureScene().
   static FSensorCaptureContext MakeCaptureContext(const ASensor &Sensor)
@@ -286,6 +304,7 @@ protected:
       ROS2->ProcessDataFromCamera(
         SensorTypeId,
         StreamId,
+        CaptureContext.Timestamp,
         Transform,
         W, H,
         Fov,
@@ -312,6 +331,8 @@ protected:
   // Property used when testing with SensorSpawnerActor in editor.
   bool bSavingDataToDisk = false;
 
+  bool bHasInProcessConsumer = false;
+
 private:
 
   FDataStream Stream;
@@ -336,5 +357,10 @@ private:
   float PrimaryTickDeltaSeconds = 0.0f;
 
   bool bClientsListening = false;
+
+  /// Written by the game thread each tick, read by capture and readback threads.
+  std::atomic<bool> bOwnsSensorStream{true};
+
+  void UpdateSensorStreamOwnership();
 
 };
