@@ -305,6 +305,65 @@
         An attachment like the previous one but that does not make the collision test, and that means that it does not expands or retracts the position of the actor. The term **ghost** is because then the camera can cross walls and other geometries. This attachment is only recommended to record videos from the simulation where a smooth movement is needed. SpringArms are an Unreal Engine component so [check the UE docs](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-spring-arm-components-in-unreal-engine) to learn more about them. <br><b style="color:red;">Warning:</b> The <b>SpringArm</b> attachment presents weird behaviors when an actor is spawned with a relative translation in the Z-axis (e.g. <code>child_location = Location(0,0,2)</code>).  
     # --------------------------------------
 
+  - class_name: GnssSatellite
+    # - DESCRIPTION ------------------------
+    doc: >
+      A GNSS satellite. Built to place a satellite directly with carla.World.set_gnss_satellites, either by the direction it is seen in from the map's geo-reference or by its Earth-fixed position, and returned by carla.World.get_gnss_satellites.
+    # - PROPERTIES -------------------------
+    instance_variables:
+    - var_name: id
+      type: str
+      doc: >
+        Satellite id. An id starting with a constellation letter (`G`, `E`, `J`, `C`) counts as that constellation in the ROS 2 `NavSatStatus.service`.
+    - var_name: azimuth
+      type: float
+      var_units: degrees
+      doc: >
+        Azimuth from the map's geo-reference, clockwise from north.
+    - var_name: elevation
+      type: float
+      var_units: degrees
+      doc: >
+        Elevation from the map's geo-reference.
+    - var_name: range
+      type: float
+      var_units: meters
+      doc: >
+        Distance from the map's geo-reference.
+    - var_name: ecef
+      type: tuple(float, float, float)
+      var_units: meters
+      doc: >
+        WGS-84 Earth-centred, Earth-fixed position, in double precision.
+    # - METHODS ----------------------------
+    methods:
+    - def_name: __init__
+      params:
+      - param_name: id
+        type: str
+      - param_name: azimuth
+        type: float
+        default: None
+        param_units: degrees
+      - param_name: elevation
+        type: float
+        default: None
+        param_units: degrees
+      - param_name: ecef
+        type: carla.Vector3D or tuple(float, float, float)
+        default: None
+        param_units: meters
+        doc: >
+          Earth-fixed position, instead of azimuth and elevation. A carla.Vector3D holds single-precision floats; pass a tuple for full precision.
+      - param_name: range
+        type: float
+        default: 20200e3
+        param_units: meters
+        doc: >
+          Distance of a satellite placed by azimuth and elevation. Only the direction matters for occlusion.
+    - def_name: __str__
+    # --------------------------------------
+
   - class_name: LabelledPoint
     # - DESCRIPTION ------------------------
     doc: >
@@ -889,6 +948,48 @@
           The final position of the ray.
       doc: >
         Casts a ray from the specified initial_location to final_location. The function then detects all geometries intersecting the ray and returns a list of carla.LabelledPoint in order.
+    # --------------------------------------
+    - def_name: load_gnss_ephemeris
+      return: int
+      params:
+      - param_name: path
+        type: str or list(str)
+        doc: >
+          RINEX 3.0x/4.0x navigation file(s), on the client's file system.
+      doc: >
+        Reads broadcast ephemerides from RINEX navigation files and adds them to the episode's GNSS satellites, shared by every <b>sensor.other.gnss</b> with `gnss_model` `satellites`. GPS (LNAV), Galileo (I/NAV, F/NAV), QZSS (LNAV) and BeiDou (D1/D2, GEO satellites included) are kept; GLONASS and SBAS are skipped. The satellites move along their broadcast orbits as the simulation time advances. The file is parsed on the client and its orbital elements are sent to the server. Returns the number of ephemeris records sent.
+      note: >
+        The satellites belong to the episode: loading a new map clears them.
+    # --------------------------------------
+    - def_name: clear_gnss_ephemeris
+      doc: >
+        Removes the broadcast ephemerides loaded with carla.World.load_gnss_ephemeris.
+    # --------------------------------------
+    - def_name: set_gnss_satellites
+      params:
+      - param_name: satellites
+        type: list(carla.GnssSatellite)
+      doc: >
+        Replaces the satellites placed directly. They stay at a fixed Earth-fixed position; one placed by azimuth and elevation is seen in that direction from the map's geo-reference (and from anywhere on the map within map size / range). A direct satellite with the id of a broadcast one replaces it. An empty list removes them.
+    # --------------------------------------
+    - def_name: get_gnss_satellites
+      return: list(carla.GnssSatellite)
+      doc: >
+        Returns the episode's satellites at the current simulation time: id, Earth-fixed position, and azimuth and elevation seen from the map's geo-reference (those below the horizon included).
+    # --------------------------------------
+    - def_name: set_gnss_epoch
+      params:
+      - param_name: epoch
+        type: datetime.datetime or float
+        doc: >
+          UTC as a datetime (a naive one is taken as UTC) or as POSIX seconds.
+      doc: >
+        Sets the UTC of simulation time zero for the GNSS satellites: at simulation time t the satellites are where they are at epoch + t. Without it, the epoch is the first clock epoch of the loaded ephemerides.
+    # --------------------------------------
+    - def_name: get_gnss_epoch
+      return: datetime.datetime
+      doc: >
+        Returns the UTC of simulation time zero for the GNSS satellites, as a naive datetime.
     # --------------------------------------
     - def_name: project_point
       return: carla.LabelledPoint

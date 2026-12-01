@@ -7,6 +7,10 @@
 
 #include "carla/geom/GeoLocation.h"
 #include "carla/sensor/SensorData.h"
+#include "carla/sensor/data/GnssData.h"
+
+#include <array>
+#include <vector>
 
 #include "carla/sensor/s11n/GnssSerializer.h"
 
@@ -28,32 +32,62 @@ namespace data {
     explicit GnssMeasurement(const RawData &&data)
       : Super(data){
 
-      geom::GeoLocation gnss_data = Serializer::DeserializeRawData(data);
-      _geo_location = gnss_data;
-
+      _data = Serializer::DeserializeRawData(data);
     }
 
   public:
 
     geom::GeoLocation GetGeoLocation() const {
-      return _geo_location;
+      return _data.geo_location;
     }
 
     double GetLongitude() const {
-      return _geo_location.longitude;
+      return _data.geo_location.longitude;
     }
 
     double GetLatitude() const {
-      return _geo_location.latitude;
+      return _data.geo_location.latitude;
     }
 
     double GetAltitude() const {
-      return _geo_location.altitude;
+      return _data.geo_location.altitude;
+    }
+
+    /// Whether the position is a fix. Without one (too few satellites, or a
+    /// solution failing its checks) latitude, longitude and altitude are NaN.
+    GnssFixStatus GetFixStatus() const {
+      return _data.fix_status;
+    }
+
+    /// Position covariance [m^2] in east/north/up, row major.
+    const std::array<double, 9> &GetPositionCovariance() const {
+      return _data.position_covariance;
+    }
+
+    float GetHorizontalDilution() const {
+      return _data.hdop;
+    }
+
+    float GetVerticalDilution() const {
+      return _data.vdop;
+    }
+
+    float GetPositionDilution() const {
+      return _data.pdop;
+    }
+
+    /// The satellites above the elevation mask; empty for the noise model.
+    const std::vector<GnssSatelliteObservation> &GetSatellites() const {
+      return _data.satellites;
+    }
+
+    const GnssData &GetData() const {
+      return _data;
     }
 
   private:
 
-    geom::GeoLocation _geo_location;
+    GnssData _data;
 
   };
 

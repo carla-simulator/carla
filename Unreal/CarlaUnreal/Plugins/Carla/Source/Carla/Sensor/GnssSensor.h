@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Carla/Sensor/Sensor.h"
+#include "Carla/Sensor/GnssSatelliteModel.h"
 
 #include "Carla/Actor/ActorDefinition.h"
 #include "Carla/Actor/ActorDescription.h"
@@ -18,7 +19,11 @@
 #include "GnssSensor.generated.h"
 
 /// Gnss sensor representation
-/// The actual position calculation is done one server side
+/// The actual position calculation is done one server side.
+///
+/// Two models: "noise" (default) adds Gaussian noise and bias to the true
+/// position; "satellites" traces the episode's satellites through the scene
+/// and solves the position from simulated pseudoranges.
 UCLASS()
 class CARLA_API AGnssSensor : public ASensor
 {
@@ -59,6 +64,13 @@ public:
   double GetLongitudeValue() const;
   double GetAltitudeValue() const;
 
+  void SetSatelliteModelSettings(const FGnssSatelliteModelSettings &Settings);
+
+  const FGnssSatelliteModelSettings &GetSatelliteModelSettings() const
+  {
+    return SatelliteModel.GetSettings();
+  }
+
 protected:
 
   virtual void BeginPlay() override;
@@ -78,4 +90,6 @@ private:
   double LatitudeValue;
   double LongitudeValue;
   double AltitudeValue;
+
+  FGnssSatelliteModel SatelliteModel;
 };

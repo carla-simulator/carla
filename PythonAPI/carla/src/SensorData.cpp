@@ -80,6 +80,22 @@ namespace data {
         << ", lat=" << std::to_string(meas.GetLatitude())
         << ", lon=" << std::to_string(meas.GetLongitude())
         << ", alt=" << std::to_string(meas.GetAltitude())
+        << ", fix=" << (meas.GetFixStatus() == GnssFixStatus::Fix ? "Fix" : "NoFix")
+        << ", satellites=" << std::to_string(meas.GetSatellites().size())
+        << ')';
+    return out;
+  }
+
+  std::ostream &operator<<(std::ostream &out, const GnssSatelliteObservation &sat) {
+    static const char *names[] = {"LineOfSight", "Attenuated", "Reflected", "Blocked"};
+    const auto status = static_cast<size_t>(sat.status);
+    out << "GnssSatelliteObservation(id=" << sat.id
+        << ", azimuth=" << std::to_string(sat.azimuth)
+        << ", elevation=" << std::to_string(sat.elevation)
+        << ", status=" << (status < 4u ? names[status] : "?")
+        << ", pseudorange=" << std::to_string(sat.pseudorange)
+        << ", excess_path=" << std::to_string(sat.excess_path)
+        << ", used=" << (sat.used ? "True" : "False")
         << ')';
     return out;
   }
@@ -544,10 +560,45 @@ void export_sensor_data() {
     .def(self_ns::str(self_ns::self))
   ;
 
+  enum_<csd::GnssSignalStatus>("GnssSignalStatus")
+    .value("LineOfSight", csd::GnssSignalStatus::LineOfSight)
+    .value("Attenuated", csd::GnssSignalStatus::Attenuated)
+    .value("Reflected", csd::GnssSignalStatus::Reflected)
+    .value("Blocked", csd::GnssSignalStatus::Blocked)
+  ;
+
+  enum_<csd::GnssFixStatus>("GnssFixStatus")
+    .value("NoFix", csd::GnssFixStatus::NoFix)
+    .value("Fix", csd::GnssFixStatus::Fix)
+  ;
+
+  class_<csd::GnssSatelliteObservation>("GnssSatelliteObservation", no_init)
+    .def_readonly("id", &csd::GnssSatelliteObservation::id)
+    .def_readonly("azimuth", &csd::GnssSatelliteObservation::azimuth)
+    .def_readonly("elevation", &csd::GnssSatelliteObservation::elevation)
+    .def_readonly("status", &csd::GnssSatelliteObservation::status)
+    .def_readonly("pseudorange", &csd::GnssSatelliteObservation::pseudorange)
+    .def_readonly("excess_path", &csd::GnssSatelliteObservation::excess_path)
+    .def_readonly("used", &csd::GnssSatelliteObservation::used)
+    .def(self_ns::str(self_ns::self))
+  ;
+
   class_<csd::GnssMeasurement, bases<cs::SensorData>, boost::noncopyable, std::shared_ptr<csd::GnssMeasurement>>("GnssMeasurement", no_init)
     .add_property("latitude", &csd::GnssMeasurement::GetLatitude)
     .add_property("longitude", &csd::GnssMeasurement::GetLongitude)
     .add_property("altitude", &csd::GnssMeasurement::GetAltitude)
+    .add_property("fix_status", &csd::GnssMeasurement::GetFixStatus)
+    .add_property("position_covariance", +[](const csd::GnssMeasurement &self) {
+      boost::python::list result;
+      for (double value : self.GetPositionCovariance()) {
+        result.append(value);
+      }
+      return result;
+    })
+    .add_property("hdop", &csd::GnssMeasurement::GetHorizontalDilution)
+    .add_property("vdop", &csd::GnssMeasurement::GetVerticalDilution)
+    .add_property("pdop", &csd::GnssMeasurement::GetPositionDilution)
+    .add_property("satellites", CALL_RETURNING_LIST(csd::GnssMeasurement, GetSatellites))
     .def(self_ns::str(self_ns::self))
   ;
 

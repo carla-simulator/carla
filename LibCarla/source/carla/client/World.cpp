@@ -17,8 +17,11 @@
 #include "carla/road/SignalType.h"
 #include "carla/road/Junction.h"
 #include "carla/client/TrafficLight.h"
+#include "carla/gnss/Rinex.h"
+#include "carla/Exception.h"
 
 #include <exception>
+#include <stdexcept>
 
 namespace carla {
 namespace client {
@@ -288,6 +291,42 @@ namespace client {
   std::vector<rpc::LabelledPoint> World::CastRay(
       geom::Location start_location, geom::Location end_location) const {
     return _episode.Lock()->CastRay(start_location, end_location);
+  }
+
+  size_t World::LoadGnssEphemeris(const std::vector<std::string> &paths) const {
+    rpc::GnssNavigationData data;
+    for (const auto &path : paths) {
+      std::string error;
+      if (!gnss::ReadRinexNavigationFile(path, data, error)) {
+        throw_exception(std::invalid_argument(error));
+      }
+    }
+    if (data.ephemerides.empty()) {
+      throw_exception(std::invalid_argument(
+          "no GPS, Galileo, QZSS or BeiDou ephemeris in the RINEX navigation file(s)"));
+    }
+    _episode.Lock()->LoadGnssNavigationData(data);
+    return data.ephemerides.size();
+  }
+
+  void World::ClearGnssEphemeris() const {
+    _episode.Lock()->ClearGnssNavigationData();
+  }
+
+  void World::SetGnssSatellites(const std::vector<rpc::GnssSatellite> &satellites) const {
+    _episode.Lock()->SetGnssSatellites(satellites);
+  }
+
+  std::vector<rpc::GnssSatellite> World::GetGnssSatellites() const {
+    return _episode.Lock()->GetGnssSatellites();
+  }
+
+  void World::SetGnssEpoch(double utc_posix) const {
+    _episode.Lock()->SetGnssEpoch(utc_posix);
+  }
+
+  double World::GetGnssEpoch() const {
+    return _episode.Lock()->GetGnssEpoch();
   }
 
   std::vector<SharedPtr<Actor>> World::GetTrafficLightsFromWaypoint(

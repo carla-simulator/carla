@@ -1,0 +1,43 @@
+// Copyright (c) 2026 Computer Vision Center (CVC) at the Universitat Autonoma
+// de Barcelona (UAB).
+//
+// This work is licensed under the terms of the MIT license.
+// For a copy, see <https://opensource.org/licenses/MIT>.
+
+#pragma once
+
+#include "carla/rpc/GnssEphemeris.h"
+
+#include <string>
+
+namespace carla {
+namespace gnss {
+
+  /// Read a RINEX 3.0x / 4.0x navigation file's text.
+  ///
+  /// Keeps the Keplerian records of GPS (LNAV), Galileo (I/NAV, F/NAV), QZSS
+  /// (LNAV) and BeiDou (D1, D2), the leap seconds and the GPS Klobuchar
+  /// coefficients (RINEX 3 header or RINEX 4 ION record). GLONASS and SBAS
+  /// broadcast state vectors, not Keplerian elements, and are skipped, as are
+  /// CNAV/CNV records and RINEX 4 STO/EOP records.
+  ///
+  /// The records are appended to @a out. Returns false and sets @a error
+  /// when the text is not a usable RINEX 3/4 navigation file.
+  bool ParseRinexNavigation(
+      const std::string &text,
+      rpc::GnssNavigationData &out,
+      std::string &error);
+
+  /// ParseRinexNavigation on the content of the file at @a path.
+  bool ReadRinexNavigationFile(
+      const std::string &path,
+      rpc::GnssNavigationData &out,
+      std::string &error);
+
+  /// Merge @a from into @a into: the ephemerides are appended (an identical
+  /// record, same satellite, toe and IODE, is kept once) and the header
+  /// fields of @a from win when it has them.
+  void MergeNavigationData(rpc::GnssNavigationData &into, const rpc::GnssNavigationData &from);
+
+} // namespace gnss
+} // namespace carla

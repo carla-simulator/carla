@@ -36,6 +36,7 @@
 #include <carla/rpc/CommandResponse.h>
 #include <carla/rpc/WeatherParameters.h>
 #include <carla/rpc/EnvironmentObject.h>
+#include <carla/rpc/GnssSatellite.h>
 #include <carla/rpc/ObjectLabel.h>
 
 #include <carla/client/Actor.h>
@@ -78,6 +79,7 @@
 #include <carla/sensor/data/LidarMeasurement.h>
 #include <carla/sensor/data/SemanticLidarMeasurement.h>
 #include <carla/sensor/data/GnssMeasurement.h>
+#include <carla/sensor/data/GnssData.h>
 #include <carla/sensor/data/RadarMeasurement.h>
 #include <carla/sensor/data/DVSEventArray.h>
 #include <carla/sensor/data/RadarData.h>

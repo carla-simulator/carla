@@ -928,6 +928,31 @@ namespace detail {
     return _pimpl->CallAndWait<return_t>("cast_ray", start_location, end_location);
   }
 
+  void Client::LoadGnssNavigationData(const rpc::GnssNavigationData &data) const {
+    _pimpl->CallAndWait<void>("load_gnss_navigation_data", data);
+  }
+
+  void Client::ClearGnssNavigationData() const {
+    _pimpl->CallAndWait<void>("clear_gnss_navigation_data");
+  }
+
+  void Client::SetGnssSatellites(const std::vector<rpc::GnssSatellite> &satellites) const {
+    _pimpl->CallAndWait<void>("set_gnss_satellites", satellites);
+  }
+
+  std::vector<rpc::GnssSatellite> Client::GetGnssSatellites() const {
+    using return_t = std::vector<rpc::GnssSatellite>;
+    return _pimpl->CallAndWait<return_t>("get_gnss_satellites");
+  }
+
+  void Client::SetGnssEpoch(double utc_posix) const {
+    _pimpl->CallAndWait<void>("set_gnss_epoch", utc_posix);
+  }
+
+  double Client::GetGnssEpoch() const {
+    return _pimpl->CallAndWait<double>("get_gnss_epoch");
+  }
+
   std::string Client::GetActorName(rpc::ActorId actor) const
   {
     return _pimpl->CallAndWait<std::string>("get_actor_name", actor);

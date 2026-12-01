@@ -154,6 +154,7 @@ if (BUILD_CARLA_SERVER)
     ${LIBCARLA_SOURCE_PATH}/carla/Buffer.cpp
     ${LIBCARLA_SOURCE_PATH}/carla/Exception.cpp
     ${LIBCARLA_SOURCE_PATH}/carla/geom/*.cpp
+    ${LIBCARLA_SOURCE_PATH}/carla/gnss/*.cpp
     ${LIBCARLA_SOURCE_PATH}/carla/opendrive/*.cpp
     ${LIBCARLA_SOURCE_PATH}/carla/opendrive/parser/*.cpp
     ${LIBCARLA_SOURCE_PATH}/carla/road/*.cpp
@@ -199,6 +200,7 @@ if (BUILD_CARLA_SERVER)
     LIBCARLA_SERVER_HEADERS
     ${LIBCARLA_SOURCE_PATH}/carla/*.h
     ${LIBCARLA_SOURCE_PATH}/carla/geom/*.h
+    ${LIBCARLA_SOURCE_PATH}/carla/gnss/*.h
     ${LIBCARLA_SOURCE_PATH}/carla/opendrive/*.h
     ${LIBCARLA_SOURCE_PATH}/carla/opendrive/parser/*.h
     ${LIBCARLA_SOURCE_PATH}/carla/road/*.h
@@ -281,6 +283,7 @@ if (BUILD_CARLA_SERVER)
     zlibstatic
     pugixml::static
     rpc
+    rtklib
   )
   
   target_include_directories (
@@ -313,6 +316,7 @@ if (BUILD_CARLA_CLIENT)
     ${LIBCARLA_SOURCE_PATH}/carla/client/*.h
     ${LIBCARLA_SOURCE_PATH}/carla/client/detail/*.h
     ${LIBCARLA_SOURCE_PATH}/carla/geom/*.h
+    ${LIBCARLA_SOURCE_PATH}/carla/gnss/*.h
     ${LIBCARLA_SOURCE_PATH}/carla/image/*.h
     ${LIBCARLA_SOURCE_PATH}/carla/nav/*.h
     ${LIBCARLA_SOURCE_PATH}/carla/opendrive/*.h
@@ -371,6 +375,7 @@ if (BUILD_CARLA_CLIENT)
     ${LIBCARLA_SOURCE_PATH}/carla/client/*.cpp
     ${LIBCARLA_SOURCE_PATH}/carla/client/detail/*.cpp
     ${LIBCARLA_SOURCE_PATH}/carla/geom/*.cpp
+    ${LIBCARLA_SOURCE_PATH}/carla/gnss/*.cpp
     ${LIBCARLA_SOURCE_PATH}/carla/image/*.cpp
     ${LIBCARLA_SOURCE_PATH}/carla/nav/*.cpp
     ${LIBCARLA_SOURCE_PATH}/carla/opendrive/*.cpp
@@ -447,6 +452,7 @@ if (BUILD_CARLA_CLIENT)
     zlibstatic
     pugixml::static
     rpc
+    rtklib
     ${CARLA_IMAGE_LIBRARY_TARGETS}
   )
   target_include_directories (
@@ -482,6 +488,14 @@ if (BUILD_CARLA_CLIENT)
 
   install (
     TARGETS ${CARLA_PUGIXML_TARGET}
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  )
+
+  # The GNSS code links RTKLIB; its header stays private to LibCarla's
+  # sources, so only the archive is installed.
+  install (
+    TARGETS rtklib
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
   )

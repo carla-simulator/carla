@@ -1,0 +1,457 @@
+// Copyright (c) 2026 Computer Vision Center (CVC) at the Universitat Autonoma
+// de Barcelona (UAB).
+//
+// This work is licensed under the terms of the MIT license.
+// For a copy, see <https://opensource.org/licenses/MIT>.
+
+#include "test.h"
+
+#include <carla/MsgPack.h>
+#include <carla/geom/GeoLocation.h>
+#include <carla/geom/GeoProjection.h>
+#include <carla/geom/Location.h>
+#include <carla/gnss/Constellation.h>
+#include <carla/gnss/Geodesy.h>
+#include <carla/gnss/LocalFrame.h>
+#include <carla/gnss/Ephemerides.h>
+#include <carla/gnss/Receiver.h>
+#include <carla/gnss/Reflection.h>
+#include <carla/gnss/Rinex.h>
+#include <carla/gnss/Time.h>
+#include <carla/sensor/data/GnssData.h>
+
+#include <algorithm>
+#include <cmath>
+#include <random>
+#include <string>
+
+namespace cg = carla::gnss;
+namespace csd = carla::sensor::data;
+
+namespace {
+
+  /// The one-hour multi-GNSS broadcast ephemeris bundled with the GNSS
+  /// examples (IGS/BKG, CC BY 4.0).
+  std::string SampleRinex() {
+    std::string file = __FILE__;
+    const auto slash = file.find_last_of("/\\");
+    file = file.substr(0, slash);  // .../LibCarla/source/test/common
+    return file + "/../../../../PythonAPI/examples/gnss/data/BRDC00WRD_S_20260901200_01H_MN.rnx";
+  }
+
+  /// 2026-03-31T14:30:00Z.
+  double SampleUtc() {
+    return cg::CalendarToGnssSeconds(2026, 3, 31, 14, 30, 0.0) + cg::kGpsEpochPosix;
+  }
+
+  const cg::Geodetic kTokyo{35.681, 139.767, 40.0};
+
+  cg::Constellation SampleConstellation() {
+    carla::rpc::GnssNavigationData data;
+    std::string error;
+    EXPECT_TRUE(cg::ReadRinexNavigationFile(SampleRinex(), data, error)) << error;
+    cg::Constellation constellation;
+    constellation.LoadNavigationData(data);
+    constellation.SetEpoch(SampleUtc());
+    return constellation;
+  }
+
+  void ExpectNear(const cg::Vec3 &a, const cg::Vec3 &b, double tolerance) {
+    EXPECT_NEAR(a.x, b.x, tolerance);
+    EXPECT_NEAR(a.y, b.y, tolerance);
+    EXPECT_NEAR(a.z, b.z, tolerance);
+  }
+
+} // namespace
+
+TEST(gnss, calendar_and_gps_time) {
+  EXPECT_DOUBLE_EQ(cg::CalendarToGnssSeconds(1980, 1, 6, 0, 0, 0.0), 0.0);
+  // 2026-03-31T14:30:00Z with 18 leap seconds, as the prototype computes it.
+  EXPECT_DOUBLE_EQ(cg::UtcToGpst(SampleUtc(), 18), 1459002618.0);
+  EXPECT_DOUBLE_EQ(cg::WrapWeek(cg::kSecondsInWeek - 10.0), -10.0);
+  EXPECT_DOUBLE_EQ(cg::WrapWeek(-cg::kSecondsInWeek + 10.0), 10.0);
+}
+
+TEST(gnss, geodetic_round_trip) {
+  for (const cg::Geodetic geo : {cg::Geodetic{35.681, 139.767, 40.0},
+                                 cg::Geodetic{-33.9, 18.4, 1200.0},
+                                 cg::Geodetic{89.9, -45.0, 10.0},
+                                 cg::Geodetic{0.0, 0.0, -50.0}}) {
+    const cg::Geodetic back = cg::EcefToGeodetic(cg::GeodeticToEcef(geo));
+    EXPECT_NEAR(back.latitude, geo.latitude, 1e-9);
+    EXPECT_NEAR(back.longitude, geo.longitude, 1e-9);
+    EXPECT_NEAR(back.height, geo.height, 1e-4);
+  }
+  double azimuth = 0.0, elevation = 0.0;
+  cg::AzimuthElevation(cg::EnuUnit(123.0, 34.0), azimuth, elevation);
+  EXPECT_NEAR(azimuth, 123.0, 1e-9);
+  EXPECT_NEAR(elevation, 34.0, 1e-9);
+}
+
+TEST(gnss, rinex_navigation_file) {
+  carla::rpc::GnssNavigationData data;
+  std::string error;
+  ASSERT_TRUE(cg::ReadRinexNavigationFile(SampleRinex(), data, error)) << error;
+  EXPECT_EQ(data.leap_seconds, 18);
+  EXPECT_FALSE(data.has_klobuchar);
+  // GPS 32, Galileo 44, QZSS 5, BeiDou 49 Keplerian records; GLONASS and
+  // SBAS are skipped.
+  EXPECT_EQ(data.ephemerides.size(), 130u);
+  for (const auto &eph : data.ephemerides) {
+    EXPECT_NE(eph.System(), 'R');
+    EXPECT_NE(eph.System(), 'S');
+  }
+  const auto g01 = std::find_if(data.ephemerides.begin(), data.ephemerides.end(),
+      [](const auto &eph) { return eph.sat == "G01"; });
+  ASSERT_NE(g01, data.ephemerides.end());
+  EXPECT_DOUBLE_EQ(g01->toc, cg::CalendarToGnssSeconds(2026, 3, 31, 14, 0, 0.0));
+  EXPECT_DOUBLE_EQ(g01->af0, 3.072498366237e-04);
+  EXPECT_DOUBLE_EQ(g01->sqrt_a, 5.153623828888e+03);
+  EXPECT_DOUBLE_EQ(g01->toe, 2.232000000000e+05);
+  EXPECT_DOUBLE_EQ(g01->week, 2412.0);
+  EXPECT_DOUBLE_EQ(g01->tgd, -9.313225746155e-09);
+  EXPECT_DOUBLE_EQ(g01->iodc, 205.0);
+  EXPECT_DOUBLE_EQ(g01->accuracy, 2.0);
+
+  // Loading twice does not duplicate records.
+  carla::rpc::GnssNavigationData merged = data;
+  cg::MergeNavigationData(merged, data);
+  EXPECT_EQ(merged.ephemerides.size(), data.ephemerides.size());
+
+  carla::rpc::GnssNavigationData bad;
+  EXPECT_FALSE(cg::ParseRinexNavigation("not a rinex file\n", bad, error));
+  EXPECT_FALSE(error.empty());
+}
+
+TEST(gnss, rinex_klobuchar) {
+  const std::string rinex3 =
+      "     3.04           N: GNSS NAV DATA    G: GPS              RINEX VERSION / TYPE\n"
+      "GPSA   1.1176E-08  1.4901E-08 -5.9605E-08 -1.1921E-07       IONOSPHERIC CORR\n"
+      "GPSB   9.0112E+04  1.3107E+05 -6.5536E+04 -5.2429E+05       IONOSPHERIC CORR\n"
+      "    18                                                      LEAP SECONDS\n"
+      "                                                            END OF HEADER\n";
+  carla::rpc::GnssNavigationData data;
+  std::string error;
+  ASSERT_TRUE(cg::ParseRinexNavigation(rinex3, data, error)) << error;
+  ASSERT_TRUE(data.has_klobuchar);
+  EXPECT_DOUBLE_EQ(data.klobuchar_alpha[0], 1.1176e-08);
+  EXPECT_DOUBLE_EQ(data.klobuchar_beta[3], -5.2429e+05);
+
+  const std::string rinex4 =
+      "     4.01           N: GNSS NAV DATA    M: Mixed            RINEX VERSION / TYPE\n"
+      "                                                            END OF HEADER\n"
+      "> ION G LNAV\n"
+      "    2026 03 31 00 00 00 2.142041921616e-08 7.450580596924e-09-1.192092895508e-07\n"
+      "     1.192092895508e-07 1.269760000000e+05 0.000000000000e+00-2.621440000000e+05\n"
+      "     1.966080000000e+05 0.000000000000e+00\n";
+  carla::rpc::GnssNavigationData data4;
+  ASSERT_TRUE(cg::ParseRinexNavigation(rinex4, data4, error)) << error;
+  ASSERT_TRUE(data4.has_klobuchar);
+  EXPECT_DOUBLE_EQ(data4.klobuchar_alpha[0], 2.142041921616e-08);
+  EXPECT_DOUBLE_EQ(data4.klobuchar_alpha[3], 1.192092895508e-07);
+  EXPECT_DOUBLE_EQ(data4.klobuchar_beta[0], 1.269760000000e+05);
+  EXPECT_DOUBLE_EQ(data4.klobuchar_beta[3], 1.966080000000e+05);
+}
+
+TEST(gnss, orbits_match_the_prototype) {
+  // Positions from RTKLIB (broadcast orbits sampled into precise tables and
+  // interpolated). Reference: PythonAPI/examples/gnss/gnss_orbit.py, itself
+  // checked against gnss_lib_py (GPS within 5 mm).
+  const cg::Constellation constellation = SampleConstellation();
+  const double gpst = constellation.GpsTime(0.0);
+  EXPECT_DOUBLE_EQ(gpst, 1459002618.0);
+  cg::Ephemerides ephemerides;
+  ephemerides.Update(constellation, gpst);
+  const auto states = ephemerides.At(gpst);
+  auto position = [&](const std::string &id) {
+    for (const auto &state : states) {
+      if (state.id == id) {
+        return state.position;
+      }
+    }
+    ADD_FAILURE() << "no " << id;
+    return cg::Vec3{};
+  };
+  ExpectNear(position("G01"), {15067966.558393426, -19253350.372502, 10270514.136830173}, 0.01);
+  ExpectNear(position("E02"), {23907934.151788734, -10722447.118439533, 13774936.463588255}, 0.01);
+  ExpectNear(position("J03"), {-25664823.414316185, 31512278.339608446, -6625928.931283596}, 0.01);
+  // QZSS health: RTKLIB tolerates only the LSB (health 1 is routine), so
+  // J04 (health 16) is left out.
+  for (const auto &state : states) {
+    EXPECT_NE(state.id, "J04");
+  }
+  // BeiDou GEO and MEO.
+  ExpectNear(position("C59"), {-32245808.453570947, 27081024.03245648, 2110468.882794454}, 0.01);
+  ExpectNear(position("C20"), {1387719.6518432219, -15623369.96120839, -23077619.720605362}, 0.01);
+
+  cg::Receiver receiver;
+  const auto sky = receiver.Sky(constellation, gpst, kTokyo);
+  EXPECT_GE(sky.size(), 35u);
+  for (const auto &sat : sky) {
+    EXPECT_GE(sat.elevation, 5.0);
+  }
+}
+
+TEST(gnss, direct_satellites) {
+  cg::Constellation constellation;
+  const cg::Geodetic reference{35.0, 139.0, 0.0};
+  constellation.SetDirectSatellites({
+      carla::rpc::GnssSatellite::FromDirection("X01", 90.0, 15.0),
+      carla::rpc::GnssSatellite::FromEcef("G99", -14657587.6, 18534937.6, 11217467.7)},
+      reference);
+  const auto described = constellation.Describe(0.0, reference);
+  ASSERT_EQ(described.size(), 2u);
+  // In id order.
+  EXPECT_EQ(described[0].id, "G99");
+  EXPECT_NEAR(described[0].ecef_x, -14657587.6, 1e-3);
+  EXPECT_EQ(described[1].id, "X01");
+  EXPECT_NEAR(described[1].azimuth, 90.0, 1e-6);
+  EXPECT_NEAR(described[1].elevation, 15.0, 1e-6);
+  EXPECT_NEAR(described[1].range, 20200e3, 1e-2);
+
+  // A direct satellite replaces the broadcast one with the same id.
+  cg::Constellation mixed = SampleConstellation();
+  mixed.SetDirectSatellites({carla::rpc::GnssSatellite::FromDirection("G01", 0.0, 90.0)}, kTokyo);
+  size_t count = 0u;
+  for (const auto &sat : mixed.Describe(mixed.GpsTime(0.0), kTokyo)) {
+    if (sat.id == "G01") {
+      ++count;
+      EXPECT_NEAR(sat.elevation, 90.0, 1e-6);
+    }
+  }
+  EXPECT_EQ(count, 1u);
+}
+
+TEST(gnss, epoch_defaults_to_the_ephemerides) {
+  carla::rpc::GnssNavigationData data;
+  std::string error;
+  ASSERT_TRUE(cg::ReadRinexNavigationFile(SampleRinex(), data, error)) << error;
+  cg::Constellation constellation;
+  constellation.LoadNavigationData(data);
+  // First toc of the file: 2026-03-31T11:40:00 GPST.
+  EXPECT_DOUBLE_EQ(constellation.GetEpoch(),
+      cg::CalendarToGnssSeconds(2026, 3, 31, 11, 40, 0.0) + cg::kGpsEpochPosix - 18.0);
+  constellation.SetEpoch(SampleUtc());
+  EXPECT_DOUBLE_EQ(constellation.GetEpoch(), SampleUtc());
+}
+
+TEST(gnss, specular_reflection_on_a_wall) {
+  // A wall 10 m west of the antenna (x east, y north, z up), facing east.
+  const cg::ReflectorPlane wall{{-10.0, 0.0, 0.0}, {1.0, 0.0, 0.0}};
+  const cg::Vec3 antenna{0.0, 0.0, 1.5};
+  // Satellite to the east at 30 degrees: in front of the wall.
+  const cg::Vec3 to_satellite{std::cos(30.0 * cg::kDeg), 0.0, std::sin(30.0 * cg::kDeg)};
+  const cg::SpecularPath path = cg::Specular(antenna, to_satellite, wall, 200.0);
+  ASSERT_TRUE(path.valid);
+  // Classic result: 2 d cos(el) for a satellite across from the wall.
+  EXPECT_NEAR(path.excess_path, 2.0 * 10.0 * std::cos(30.0 * cg::kDeg), 1e-9);
+  EXPECT_NEAR(path.point.x, -10.0, 1e-9);
+  EXPECT_GT(path.point.z, antenna.z);
+
+  // A satellite behind the wall cannot reflect on it.
+  const cg::Vec3 behind{-std::cos(30.0 * cg::kDeg), 0.0, std::sin(30.0 * cg::kDeg)};
+  EXPECT_FALSE(cg::Specular(antenna, behind, wall, 200.0).valid);
+  // Too far.
+  EXPECT_FALSE(cg::Specular(antenna, to_satellite, wall, 5.0).valid);
+
+  const auto planes = cg::UniquePlanes(
+      {wall, {{-10.2, 3.0, 0.0}, {1.0, 0.0, 0.0}}, {{0.0, 8.0, 0.0}, {0.0, -1.0, 0.0}}},
+      antenna, 0.5, 16u);
+  EXPECT_EQ(planes.size(), 2u);
+}
+
+TEST(gnss, local_frame_follows_the_projection) {
+  // CARLA: x east, y south (left-handed) for a transverse Mercator map.
+  const auto projection = carla::geom::GeoProjection::Make(carla::geom::TransverseMercatorParams(
+      35.0, 139.0, 1.0, 0.0, 0.0, carla::geom::Ellipsoid(6378137.0, 298.257223563)));
+  const cg::LocalFrame frame = cg::LocalFrame::At(projection, carla::geom::Location(0.0f, 0.0f, 0.0f));
+  ExpectNear(frame.EnuToWorld({1.0, 0.0, 0.0}), {1.0, 0.0, 0.0}, 1e-3);
+  ExpectNear(frame.EnuToWorld({0.0, 1.0, 0.0}), {0.0, -1.0, 0.0}, 1e-3);
+  ExpectNear(frame.EnuToWorld({0.0, 0.0, 1.0}), {0.0, 0.0, 1.0}, 1e-9);
+}
+
+namespace {
+
+  /// Satellites spread over the sky of @a reference, placed directly.
+  cg::Constellation SpreadConstellation(const cg::Geodetic &reference) {
+    std::vector<carla::rpc::GnssSatellite> sats;
+    const double layout[][2] = {
+        {0.0, 80.0}, {45.0, 30.0}, {135.0, 40.0}, {225.0, 25.0},
+        {315.0, 50.0}, {90.0, 15.0}, {180.0, 60.0}, {270.0, 20.0}};
+    int id = 1;
+    for (const auto &entry : layout) {
+      sats.push_back(carla::rpc::GnssSatellite::FromDirection(
+          "X0" + std::to_string(id++), entry[0], entry[1]));
+    }
+    cg::Constellation constellation;
+    constellation.SetDirectSatellites(sats, reference);
+    constellation.SetEpoch(SampleUtc());
+    return constellation;
+  }
+
+  cg::ReceiverSettings Noiseless() {
+    cg::ReceiverSettings settings;
+    settings.errors.pseudorange_noise = 0.0;
+    settings.errors.sisre = 0.0;
+    settings.errors.iono_residual = 0.0;
+    settings.errors.tropo_residual = 0.0;
+    return settings;
+  }
+
+} // namespace
+
+TEST(gnss, receiver_solves_its_position_without_errors) {
+  const cg::Constellation constellation = SampleConstellation();
+  const double gpst = constellation.GpsTime(0.0);
+  cg::Receiver receiver(Noiseless());
+  const auto sky = receiver.Sky(constellation, gpst, kTokyo);
+  std::vector<cg::SignalPath> paths(sky.size());
+  std::mt19937 engine(42);
+  std::normal_distribution<double> unit;
+  const csd::GnssData data = receiver.Measure(
+      constellation, gpst, 0.0, kTokyo, sky, paths, [&]() { return unit(engine); });
+  ASSERT_EQ(data.fix_status, csd::GnssFixStatus::Fix);
+  // Only the receiver clock is random here; the solver estimates it away.
+  const cg::Vec3 error = cg::GeodeticToEcef(
+      {data.geo_location.latitude, data.geo_location.longitude, data.geo_location.altitude}) -
+      cg::GeodeticToEcef(kTokyo);
+  EXPECT_LT(error.Length(), 0.01);
+  EXPECT_EQ(data.satellites.size(), sky.size());
+  for (const auto &sat : data.satellites) {
+    EXPECT_TRUE(sat.used);
+    EXPECT_GT(sat.pseudorange, 1.9e7);
+    EXPECT_LT(sat.pseudorange, 4.5e7);
+  }
+  EXPECT_GT(data.hdop, 0.3f);
+  EXPECT_LT(data.hdop, 2.0f);
+  EXPECT_GT(data.position_covariance[0], 0.0);
+}
+
+namespace {
+
+  /// Norm [m] of the mean east/north/up error of 300 fixes at 10 Hz over
+  /// Tokyo.
+  double MeanErrorNorm(const cg::ReceiverSettings &settings, unsigned seed) {
+    const cg::Constellation constellation = SampleConstellation();
+    std::mt19937 engine(seed);
+    std::normal_distribution<double> unit;
+    cg::Receiver receiver(settings);
+    const cg::EnuRotation rotation(kTokyo);
+    cg::Vec3 sum;
+    const int steps = 300;
+    for (int step = 0; step < steps; ++step) {
+      const double gpst = constellation.GpsTime(step * 0.1);
+      const auto sky = receiver.Sky(constellation, gpst, kTokyo);
+      const auto data = receiver.Measure(constellation, gpst, step == 0 ? 0.0 : 0.1, kTokyo, sky,
+          std::vector<cg::SignalPath>(sky.size()), [&]() { return unit(engine); });
+      EXPECT_EQ(data.fix_status, csd::GnssFixStatus::Fix);
+      const cg::Vec3 enu = rotation.ToEnu(cg::GeodeticToEcef(
+          {data.geo_location.latitude, data.geo_location.longitude, data.geo_location.altitude}) -
+          cg::GeodeticToEcef(kTokyo));
+      EXPECT_LT(std::hypot(enu.x, enu.y), 10.0);
+      sum = sum + enu;
+    }
+    return (sum * (1.0 / steps)).Length();
+  }
+
+} // namespace
+
+TEST(gnss, receiver_errors_are_time_correlated) {
+  // Defaults: 0.5 m code noise, 0.5 m orbit/clock, 30 % of the ionosphere
+  // left, drifting with a 600 s correlation time: over 30 s the error keeps
+  // a bias. With the same magnitudes white, it averages out.
+  cg::ReceiverSettings white;
+  white.correlation_time = 0.0;
+  double correlated = 0.0, uncorrelated = 0.0;
+  for (unsigned seed : {1u, 2u, 3u}) {
+    correlated += MeanErrorNorm(cg::ReceiverSettings{}, seed);
+    uncorrelated += MeanErrorNorm(white, seed);
+  }
+  EXPECT_GT(correlated, 5.0 * uncorrelated);
+}
+
+TEST(gnss, blocked_and_reflected_satellites) {
+  const cg::Constellation constellation = SpreadConstellation(kTokyo);
+  const double gpst = constellation.GpsTime(0.0);
+  std::mt19937 engine(1);
+  std::normal_distribution<double> unit;
+  auto normal = [&]() { return unit(engine); };
+  auto error_of = [](const csd::GnssData &data) {
+    return (cg::GeodeticToEcef(
+        {data.geo_location.latitude, data.geo_location.longitude, data.geo_location.altitude}) -
+        cg::GeodeticToEcef(kTokyo)).Length();
+  };
+  cg::Receiver probe(Noiseless());
+  const auto sky = probe.Sky(constellation, gpst, kTokyo);
+  ASSERT_EQ(sky.size(), 8u);
+
+  // Four blocked: four left, a fix without redundancy.
+  {
+    std::vector<cg::SignalPath> paths(sky.size());
+    for (size_t i = 4; i < 8; ++i) {
+      paths[i].status = csd::GnssSignalStatus::Blocked;
+    }
+    cg::Receiver receiver(Noiseless());
+    const auto data = receiver.Measure(constellation, gpst, 0.0, kTokyo, sky, paths, normal);
+    ASSERT_EQ(data.fix_status, csd::GnssFixStatus::Fix);
+    EXPECT_LT(error_of(data), 0.05);
+    for (size_t i = 4; i < 8; ++i) {
+      EXPECT_TRUE(std::isnan(data.satellites[i].pseudorange));
+      EXPECT_FALSE(data.satellites[i].used);
+    }
+  }
+  // Five blocked: no fix, NaN position.
+  {
+    std::vector<cg::SignalPath> paths(sky.size());
+    for (size_t i = 3; i < 8; ++i) {
+      paths[i].status = csd::GnssSignalStatus::Blocked;
+    }
+    cg::Receiver receiver(Noiseless());
+    const auto data = receiver.Measure(constellation, gpst, 0.0, kTokyo, sky, paths, normal);
+    EXPECT_EQ(data.fix_status, csd::GnssFixStatus::NoFix);
+    EXPECT_TRUE(std::isnan(data.geo_location.latitude));
+    for (const auto &sat : data.satellites) {
+      EXPECT_FALSE(sat.used);
+    }
+  }
+  // Reflected signals stay in the solution and pull the fix away, as in a
+  // real receiver: the urban canyon error.
+  {
+    std::vector<cg::SignalPath> paths(sky.size());
+    for (size_t i : {2u, 5u}) {
+      paths[i].status = csd::GnssSignalStatus::Reflected;
+      paths[i].excess_path = 40.0;
+    }
+    cg::Receiver receiver(Noiseless());
+    const auto data = receiver.Measure(constellation, gpst, 0.0, kTokyo, sky, paths, normal);
+    ASSERT_EQ(data.fix_status, csd::GnssFixStatus::Fix);
+    EXPECT_FLOAT_EQ(data.satellites[5].excess_path, 40.0f);
+    EXPECT_GT(error_of(data), 5.0);
+  }
+}
+
+TEST(gnss, measurement_serialization) {
+  csd::GnssData data;
+  data.geo_location = carla::geom::GeoLocation{35.0, 139.0, 40.0};
+  data.fix_status = csd::GnssFixStatus::NoFix;
+  data.position_covariance[4] = 2.5;
+  data.hdop = 1.25f;
+  csd::GnssSatelliteObservation sat;
+  sat.id = "C59";
+  sat.status = csd::GnssSignalStatus::Reflected;
+  sat.pseudorange = 37123456.789;
+  sat.excess_path = 12.5f;
+  sat.used = true;
+  data.satellites.push_back(sat);
+  const carla::Buffer buffer = carla::MsgPack::Pack(data);
+  const auto back = carla::MsgPack::UnPack<csd::GnssData>(buffer);
+  EXPECT_EQ(back.geo_location, data.geo_location);
+  EXPECT_EQ(back.fix_status, csd::GnssFixStatus::NoFix);
+  EXPECT_DOUBLE_EQ(back.position_covariance[4], 2.5);
+  EXPECT_FLOAT_EQ(back.hdop, 1.25f);
+  ASSERT_EQ(back.satellites.size(), 1u);
+  EXPECT_EQ(back.satellites[0].id, "C59");
+  EXPECT_EQ(back.satellites[0].status, csd::GnssSignalStatus::Reflected);
+  EXPECT_DOUBLE_EQ(back.satellites[0].pseudorange, 37123456.789);
+  EXPECT_TRUE(back.satellites[0].used);
+}

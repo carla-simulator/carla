@@ -289,6 +289,52 @@ endif ()
 
 
 
+# ==== RTKLIB ====
+# The GNSS sensor's satellite model computes satellite positions and solves
+# the receiver position (single point positioning) with RTKLIB (BSD 2-clause).
+# Only the sources pntpos() needs are built; RTKLIB's own CMake project (a
+# shared library and its applications) is not used.
+
+carla_message ("Downloading rtklib...")
+FetchContent_Declare (
+  rtklib
+  URL https://github.com/rtklibexplorer/RTKLIB/archive/refs/tags/${CARLA_RTKLIB_TAG}.zip
+  SOURCE_SUBDIR carla-unused
+  PATCH_COMMAND
+    ${CMAKE_COMMAND}
+      -DRTKLIB_SOURCE_DIR=<SOURCE_DIR>
+      -P${CMAKE_CURRENT_LIST_DIR}/PatchRtklib.cmake
+  SYSTEM OVERRIDE_FIND_PACKAGE EXCLUDE_FROM_ALL
+)
+FetchContent_MakeAvailable (rtklib)
+
+add_library (
+  rtklib STATIC
+  ${rtklib_SOURCE_DIR}/src/rtklib.h
+  ${rtklib_SOURCE_DIR}/src/rtkcmn.c
+  ${rtklib_SOURCE_DIR}/src/pntpos.c
+  ${rtklib_SOURCE_DIR}/src/ephemeris.c
+  ${rtklib_SOURCE_DIR}/src/preceph.c
+  ${rtklib_SOURCE_DIR}/src/sbas.c
+  ${rtklib_SOURCE_DIR}/src/ionex.c
+  ${rtklib_SOURCE_DIR}/src/trace.c
+)
+set_target_properties (rtklib PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
+target_include_directories (rtklib SYSTEM PUBLIC ${rtklib_SOURCE_DIR}/src)
+# The constellations are compiled in: the definitions change MAXSAT and the
+# layout of RTKLIB's structures, so every user of rtklib.h needs them.
+target_compile_definitions (rtklib PUBLIC ENAGAL ENAQZS ENACMP)
+if (WIN32)
+  # Static library: without WIN_STATIC rtklib.h declares dllimport.
+  target_compile_definitions (rtklib PUBLIC WIN32 WIN_STATIC)
+  target_compile_definitions (rtklib PRIVATE _CRT_SECURE_NO_WARNINGS)
+  target_link_libraries (rtklib PUBLIC ws2_32 winmm)
+else ()
+  target_compile_options (rtklib PRIVATE -w)
+  find_library (RTKLIB_MATH_LIB m)
+  target_link_libraries (rtklib PUBLIC ${RTKLIB_MATH_LIB} Threads::Threads)
+endif ()
+
 # ==== PUGIXML ====
 # Keep this verified release archive in sync with the parser regression tests. Linking
 # the upstream target avoids compiling a separate embedded copy per LibCarla

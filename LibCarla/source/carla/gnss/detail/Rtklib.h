@@ -1,0 +1,63 @@
+// Copyright (c) 2026 Computer Vision Center (CVC) at the Universitat Autonoma
+// de Barcelona (UAB).
+//
+// This work is licensed under the terms of the MIT license.
+// For a copy, see <https://opensource.org/licenses/MIT>.
+
+/// Private to LibCarla's GNSS sources: RTKLIB's header defines short macros
+/// (PI, SQR, MIN, MAX...) and must not leak into public headers.
+
+#pragma once
+
+#include "carla/gnss/Ephemerides.h"
+#include "carla/rpc/GnssEphemeris.h"
+
+#include <rtklib.h>
+
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace carla {
+namespace gnss {
+namespace detail {
+
+  /// RTKLIB time of continuous GPS seconds.
+  gtime_t ToGtime(double gpst);
+
+  /// Continuous GPS seconds of an RTKLIB time.
+  double FromGtime(gtime_t time);
+
+  /// The eph_t of a broadcast record, decoded as RTKLIB's RINEX reader does
+  /// (rinex.c decode_eph). False for a satellite RTKLIB does not know.
+  bool ToRtklib(const rpc::GnssEphemeris &record, eph_t &eph);
+
+  /// The code a single-frequency receiver tracks: L1 C/A, E1, QZSS L1 C/A,
+  /// BeiDou B1I.
+  uint8_t TrackedCode(int sat);
+
+} // namespace detail
+
+  /// The satellites of a constellation as RTKLIB precise-ephemeris tables
+  /// (the form SP3 orbit and clock products take). Broadcast satellites are
+  /// sampled from their broadcast orbits with RTKLIB's satpos(); directly
+  /// placed ones sit at their fixed position. One form for both lets RTKLIB
+  /// position every satellite, and lets the pseudoranges be generated with
+  /// the very model the solver uses.
+  struct Ephemerides::Impl {
+    nav_t nav{};
+    std::vector<peph_t> tables;
+    /// RTKLIB satellite number -> id ("G05", or the id a direct satellite
+    /// was placed with).
+    std::unordered_map<int, std::string> ids;
+    /// Satellite numbers in the tables, in id order.
+    std::vector<int> satellites;
+    bool built = false;
+    uint64_t revision = 0u;
+    /// GPS seconds of the middle table epoch.
+    double center = 0.0;
+  };
+
+} // namespace gnss
+} // namespace carla

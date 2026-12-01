@@ -1756,7 +1756,73 @@ void UActorBlueprintFunctionLibrary::MakeGnssDefinition(
                                 StdDevAlt,
                                 BiasAlt});
 
+  // - Satellite model -----------------------------
+  // "noise" (default): the true position plus the Gaussian noise above.
+  // "satellites": the episode's satellites traced through the scene, the
+  // position solved from simulated pseudoranges (the noise_* attributes
+  // other than noise_seed do not apply).
+  auto MakeGnssVariation = [](const TCHAR *Id, EActorAttributeType Type, const TCHAR *Value)
+  {
+    FActorVariation Variation;
+    Variation.Id = Id;
+    Variation.Type = Type;
+    Variation.RecommendedValues = {Value};
+    Variation.bRestrictToRecommended = false;
+    return Variation;
+  };
+  FActorVariation GnssModel;
+  GnssModel.Id = TEXT("gnss_model");
+  GnssModel.Type = EActorAttributeType::String;
+  GnssModel.RecommendedValues = {TEXT("noise"), TEXT("satellites")};
+  GnssModel.bRestrictToRecommended = true;
+  FActorVariation NlosModel;
+  NlosModel.Id = TEXT("nlos_model");
+  NlosModel.Type = EActorAttributeType::String;
+  NlosModel.RecommendedValues = {TEXT("reflection"), TEXT("drop")};
+  NlosModel.bRestrictToRecommended = true;
+
+  Definition.Variations.Append({
+      GnssModel,
+      NlosModel,
+      MakeGnssVariation(TEXT("elevation_mask"), EActorAttributeType::Float, TEXT("5.0")),
+      MakeGnssVariation(TEXT("pseudorange_noise_stddev"), EActorAttributeType::Float, TEXT("0.5")),
+      MakeGnssVariation(TEXT("sisre_stddev"), EActorAttributeType::Float, TEXT("0.5")),
+      MakeGnssVariation(TEXT("iono_residual"), EActorAttributeType::Float, TEXT("0.3")),
+      MakeGnssVariation(TEXT("tropo_residual_stddev"), EActorAttributeType::Float, TEXT("0.05")),
+      MakeGnssVariation(TEXT("error_correlation_time"), EActorAttributeType::Float, TEXT("600.0")),
+      MakeGnssVariation(TEXT("attenuation_noise_factor"), EActorAttributeType::Float, TEXT("3.0")),
+      MakeGnssVariation(TEXT("occlusion_distance"), EActorAttributeType::Float, TEXT("1000.0")),
+      MakeGnssVariation(TEXT("reflection_distance"), EActorAttributeType::Float, TEXT("200.0"))});
+
   Success = CheckActorDefinition(Definition);
+}
+
+static FGnssSatelliteModelSettings RetrieveGnssSatelliteSettings(
+    const FActorDescription &Description)
+{
+  using L = UActorBlueprintFunctionLibrary;
+  const auto &V = Description.Variations;
+  FGnssSatelliteModelSettings Settings;
+  Settings.bEnabled =
+      L::RetrieveActorAttributeToString("gnss_model", V, TEXT("noise")) == TEXT("satellites");
+  Settings.bReflections =
+      L::RetrieveActorAttributeToString("nlos_model", V, TEXT("reflection")) != TEXT("drop");
+  Settings.OcclusionDistance = FMath::Max(
+      1.0f, L::RetrieveActorAttributeToFloat("occlusion_distance", V, 1000.0f));
+  Settings.ReflectionDistance = FMath::Max(
+      0.0f, L::RetrieveActorAttributeToFloat("reflection_distance", V, 200.0f));
+  auto &Receiver = Settings.Receiver;
+  Receiver.elevation_mask_deg = L::RetrieveActorAttributeToFloat("elevation_mask", V, 5.0f);
+  Receiver.correlation_time = L::RetrieveActorAttributeToFloat("error_correlation_time", V, 600.0f);
+  Receiver.attenuation_noise_scale = FMath::Max(
+      1.0f, L::RetrieveActorAttributeToFloat("attenuation_noise_factor", V, 3.0f));
+  Receiver.errors.pseudorange_noise = FMath::Max(
+      0.01f, L::RetrieveActorAttributeToFloat("pseudorange_noise_stddev", V, 0.5f));
+  Receiver.errors.sisre = FMath::Max(0.0f, L::RetrieveActorAttributeToFloat("sisre_stddev", V, 0.5f));
+  Receiver.errors.iono_residual = FMath::Max(0.0f, L::RetrieveActorAttributeToFloat("iono_residual", V, 0.3f));
+  Receiver.errors.tropo_residual = FMath::Max(
+      0.0f, L::RetrieveActorAttributeToFloat("tropo_residual_stddev", V, 0.05f));
+  return Settings;
 }
 
 void UActorBlueprintFunctionLibrary::MakeVehicleDefinition(
@@ -2676,6 +2742,7 @@ void UActorBlueprintFunctionLibrary::SetGnss(
       RetrieveActorAttributeToFloat("noise_lon_bias", Description.Variations, 0.0f));
   Gnss->SetAltitudeBias(
       RetrieveActorAttributeToFloat("noise_alt_bias", Description.Variations, 0.0f));
+  Gnss->SetSatelliteModelSettings(RetrieveGnssSatelliteSettings(Description));
 }
 
 void UActorBlueprintFunctionLibrary::SetAutowareGnss(
@@ -2705,6 +2772,7 @@ void UActorBlueprintFunctionLibrary::SetAutowareGnss(
       RetrieveActorAttributeToFloat("noise_lon_bias", Description.Variations, 0.0f));
   Gnss->SetAltitudeBias(
       RetrieveActorAttributeToFloat("noise_alt_bias", Description.Variations, 0.0f));
+  Gnss->SetSatelliteModelSettings(RetrieveGnssSatelliteSettings(Description));
 }
 
 void UActorBlueprintFunctionLibrary::SetIMU(

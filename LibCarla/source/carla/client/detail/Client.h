@@ -21,6 +21,8 @@
 #include "carla/rpc/EnvironmentObject.h"
 #include "carla/rpc/EpisodeInfo.h"
 #include "carla/rpc/EpisodeSettings.h"
+#include "carla/rpc/GnssEphemeris.h"
+#include "carla/rpc/GnssSatellite.h"
 #include "carla/rpc/LabelledPoint.h"
 #include "carla/rpc/LightState.h"
 #include "carla/rpc/MapInfo.h"
@@ -571,6 +573,18 @@ namespace detail {
 
     std::vector<rpc::LabelledPoint> CastRay(
         geom::Location start_location, geom::Location end_location) const;
+
+    void LoadGnssNavigationData(const rpc::GnssNavigationData &data) const;
+
+    void ClearGnssNavigationData() const;
+
+    void SetGnssSatellites(const std::vector<rpc::GnssSatellite> &satellites) const;
+
+    std::vector<rpc::GnssSatellite> GetGnssSatellites() const;
+
+    void SetGnssEpoch(double utc_posix) const;
+
+    double GetGnssEpoch() const;
 
     std::string GetActorName(rpc::ActorId actor) const;
 

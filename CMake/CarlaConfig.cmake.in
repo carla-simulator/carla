@@ -31,6 +31,17 @@ if (NOT TARGET Carla::carla-client)
     INTERFACE_COMPILE_FEATURES    cxx_std_20
   )
 
+  find_library (Carla_RTKLIB_LIBRARY
+    NAMES rtklib
+    PATHS "${Carla_LIBRARY_DIR}"
+    NO_DEFAULT_PATH
+    REQUIRED
+  )
+  add_library (Carla::rtklib STATIC IMPORTED)
+  set_target_properties (Carla::rtklib PROPERTIES
+    IMPORTED_LOCATION             "${Carla_RTKLIB_LIBRARY}"
+  )
+
   find_library (Carla_CLIENT_LIBRARY
     NAMES carla-client
     PATHS "${Carla_LIBRARY_DIR}"
@@ -45,7 +56,7 @@ if (NOT TARGET Carla::carla-client)
     INTERFACE_INCLUDE_DIRECTORIES "${Carla_INCLUDE_DIR}"
     INTERFACE_COMPILE_DEFINITIONS "${Carla_INTERFACE_DEFINITIONS}"
     INTERFACE_COMPILE_FEATURES    cxx_std_20
-    INTERFACE_LINK_LIBRARIES      Carla::pugixml
+    INTERFACE_LINK_LIBRARIES      "Carla::pugixml;Carla::rtklib"
   )
 endif ()
 
