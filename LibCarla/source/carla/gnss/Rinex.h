@@ -13,16 +13,16 @@
 namespace carla {
 namespace gnss {
 
-  /// Read a RINEX 3.0x / 4.0x navigation file's text.
+  /// Read a RINEX 3.0x / 4.0x navigation file's text with RTKLIB's reader.
   ///
   /// Keeps the Keplerian records of GPS (LNAV), Galileo (I/NAV, F/NAV), QZSS
   /// (LNAV) and BeiDou (D1, D2), the leap seconds and the GPS Klobuchar
   /// coefficients (RINEX 3 header or RINEX 4 ION record). GLONASS and SBAS
   /// broadcast state vectors, not Keplerian elements, and are skipped, as are
-  /// CNAV/CNV records and RINEX 4 STO/EOP records.
+  /// the RINEX 4 CNAV/CNV records, which RTKLIB does not read.
   ///
-  /// The records are appended to @a out. Returns false and sets @a error
-  /// when the text is not a usable RINEX 3/4 navigation file.
+  /// The records are merged into @a out. Returns false and sets @a error
+  /// when the text is not a RINEX navigation file.
   bool ParseRinexNavigation(
       const std::string &text,
       rpc::GnssNavigationData &out,
@@ -34,9 +34,9 @@ namespace gnss {
       rpc::GnssNavigationData &out,
       std::string &error);
 
-  /// Merge @a from into @a into: the ephemerides are appended (an identical
-  /// record, same satellite, toe and IODE, is kept once) and the header
-  /// fields of @a from win when it has them.
+  /// Merge @a from into @a into: the ephemerides are put together (a record
+  /// of the same satellite, toe and IODE is kept once, as RTKLIB's uniqnav()
+  /// does) and the header fields of @a from win when it has them.
   void MergeNavigationData(rpc::GnssNavigationData &into, const rpc::GnssNavigationData &from);
 
 } // namespace gnss

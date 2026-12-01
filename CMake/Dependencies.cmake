@@ -290,10 +290,11 @@ endif ()
 
 
 # ==== RTKLIB ====
-# The GNSS sensor's satellite model computes satellite positions and solves
-# the receiver position (single point positioning) with RTKLIB (BSD 2-clause).
-# Only the sources pntpos() needs are built; RTKLIB's own CMake project (a
-# shared library and its applications) is not used.
+# The GNSS sensor's satellite model reads RINEX navigation files, computes
+# satellite positions and solves the receiver position (single point
+# positioning) with RTKLIB (BSD 2-clause). Only the sources readrnx() and
+# pntpos() need are built; RTKLIB's own CMake project (a shared library and
+# its applications) is not used.
 
 carla_message ("Downloading rtklib...")
 FetchContent_Declare (
@@ -313,6 +314,7 @@ add_library (
   ${rtklib_SOURCE_DIR}/src/rtklib.h
   ${rtklib_SOURCE_DIR}/src/rtkcmn.c
   ${rtklib_SOURCE_DIR}/src/pntpos.c
+  ${rtklib_SOURCE_DIR}/src/rinex.c
   ${rtklib_SOURCE_DIR}/src/ephemeris.c
   ${rtklib_SOURCE_DIR}/src/preceph.c
   ${rtklib_SOURCE_DIR}/src/sbas.c

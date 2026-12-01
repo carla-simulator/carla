@@ -6,16 +6,15 @@
 
 #include "carla/gnss/Rinex.h"
 
-#include "carla/gnss/Time.h"
+#include "carla/gnss/detail/Rtklib.h"
 
-#include <cctype>
-#include <cmath>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
-#include <limits>
-#include <set>
+#include <memory>
+#include <random>
 #include <sstream>
-#include <tuple>
 #include <vector>
 
 namespace carla {
@@ -23,51 +22,54 @@ namespace gnss {
 
   namespace {
 
-    constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+    /// Constellations kept: the ones with Keplerian broadcast orbits.
+    constexpr const char *kSystems = "-SYS=GEJC";
 
-    std::string Field(const std::string &line, size_t begin, size_t width) {
+    /// A nav_t on the heap (RTKLIB sizes its correction tables per
+    /// satellite: megabytes), with the records RTKLIB allocated freed with it.
+    struct NavDeleter {
+      void operator()(nav_t *nav) const {
+        freenav(nav, 0xFF);
+        delete nav;
+      }
+    };
+    using NavPtr = std::unique_ptr<nav_t, NavDeleter>;
+
+    std::vector<std::string> Lines(const std::string &text) {
+      std::vector<std::string> lines;
+      std::istringstream stream(text);
+      std::string line;
+      while (std::getline(stream, line)) {
+        if (!line.empty() && line.back() == '\r') {
+          line.pop_back();
+        }
+        lines.push_back(std::move(line));
+      }
+      return lines;
+    }
+
+    bool HasLabel(const std::string &line, const char *label) {
+      return line.size() > 60u && line.compare(60u, std::strlen(label), label) == 0;
+    }
+
+    /// A Fortran D19.12 field; false when blank or unreadable.
+    bool Number(const std::string &line, size_t begin, double &value) {
       if (begin >= line.size()) {
-        return {};
+        return false;
       }
-      return line.substr(begin, width);
-    }
-
-    std::string Trim(const std::string &text) {
-      size_t b = 0, e = text.size();
-      while (b < e && std::isspace(static_cast<unsigned char>(text[b]))) ++b;
-      while (e > b && std::isspace(static_cast<unsigned char>(text[e - 1]))) --e;
-      return text.substr(b, e - b);
-    }
-
-    /// A Fortran D19.12 / D12.4 field; NaN when blank or unreadable.
-    double RinexFloat(const std::string &field) {
-      std::string text = Trim(field);
-      if (text.empty()) {
-        return kNaN;
-      }
-      for (char &c : text) {
+      std::string field = line.substr(begin, 19u);
+      for (char &c : field) {
         if (c == 'D' || c == 'd') {
           c = 'E';
         }
       }
       char *end = nullptr;
-      const double value = std::strtod(text.c_str(), &end);
-      return (end == text.c_str()) ? kNaN : value;
+      value = std::strtod(field.c_str(), &end);
+      return end != field.c_str();
     }
 
-    bool IsRecordStart(const std::string &line) {
-      return line.size() >= 3 &&
-          std::isupper(static_cast<unsigned char>(line[0])) &&
-          (line[1] == ' ' || std::isdigit(static_cast<unsigned char>(line[1]))) &&
-          std::isdigit(static_cast<unsigned char>(line[2]));
-    }
-
-    bool IsKeplerSystem(char system) {
-      return system == 'G' || system == 'E' || system == 'J' || system == 'C';
-    }
-
-    /// RINEX 4 message types carrying the legacy Keplerian record layout.
-    bool IsKeplerMessage(char system, const std::string &message) {
+    /// Whether a RINEX 4 message type has the legacy record layout.
+    bool IsLegacyMessage(char system, const std::string &message) {
       switch (system) {
         case 'G':
         case 'J':
@@ -81,122 +83,101 @@ namespace gnss {
       }
     }
 
-    /// "yyyy mm dd hh mm ss" starting at @a begin.
-    bool ParseEpoch(const std::string &line, size_t begin, double &seconds) {
-      std::istringstream stream(Field(line, begin, 19));
-      double y, mo, d, h, mi, s;
-      if (!(stream >> y >> mo >> d >> h >> mi >> s)) {
-        return false;
+    /// RINEX 4 wraps every record of a navigation file in a "> EPH", "> STO",
+    /// "> ION" or "> EOP" line, which RTKLIB's reader (2.5.1, and its master
+    /// so far) does not know. The legacy messages keep the record lines of
+    /// RINEX 3, so the text RTKLIB reads keeps those (GPS/QZSS LNAV, Galileo
+    /// I/NAV and F/NAV, BeiDou D1/D2) untouched and drops every other record.
+    /// The GPS Klobuchar coefficients, in "> ION G LNAV" records RTKLIB
+    /// cannot see, are read into @a out.
+    std::string LegacyRecords(
+        const std::vector<std::string> &lines,
+        size_t body,
+        rpc::GnssNavigationData &out) {
+      std::string text;
+      for (size_t i = 0; i < body; ++i) {
+        text += lines[i];
+        text += '\n';
       }
-      seconds = CalendarToGnssSeconds(
-          static_cast<int>(y), static_cast<int>(mo), static_cast<int>(d),
-          static_cast<int>(h), static_cast<int>(mi), s);
-      return true;
+      bool keep = false;
+      for (size_t i = body; i < lines.size(); ++i) {
+        const std::string &line = lines[i];
+        if (line.empty() || line[0] != '>') {
+          if (keep) {
+            text += line;
+            text += '\n';
+          }
+          continue;
+        }
+        std::istringstream fields(line.substr(1u));
+        std::string record, id, message;
+        fields >> record >> id >> message;
+        keep = record == "EPH" && !id.empty() && IsLegacyMessage(id[0], message);
+        if (record == "ION" && id == "G" && message == "LNAV" && i + 3u < lines.size()) {
+          // alpha0-2 after the epoch; alpha3, beta0-2; beta3.
+          double v[8];
+          const bool ok =
+              Number(lines[i + 1], 23u, v[0]) && Number(lines[i + 1], 42u, v[1]) &&
+              Number(lines[i + 1], 61u, v[2]) && Number(lines[i + 2], 4u, v[3]) &&
+              Number(lines[i + 2], 23u, v[4]) && Number(lines[i + 2], 42u, v[5]) &&
+              Number(lines[i + 2], 61u, v[6]) && Number(lines[i + 3], 4u, v[7]);
+          if (ok) {
+            out.has_klobuchar = true;
+            for (size_t k = 0; k < 4u; ++k) {
+              out.klobuchar_alpha[k] = v[k];
+              out.klobuchar_beta[k] = v[4u + k];
+            }
+          }
+        }
+      }
+      return text;
     }
 
-    bool ParseEphemeris(
-        const std::string &first,
-        const std::vector<std::string> &continuation,
-        rpc::GnssEphemeris &eph) {
-      if (continuation.size() < 6) {
-        return false;
-      }
-      eph.sat = first.substr(0, 3);
-      if (eph.sat[1] == ' ') {
-        eph.sat[1] = '0';
-      }
-      if (!ParseEpoch(first, 4, eph.toc)) {
-        return false;
-      }
-      eph.af0 = RinexFloat(Field(first, 23, 19));
-      eph.af1 = RinexFloat(Field(first, 42, 19));
-      eph.af2 = RinexFloat(Field(first, 61, 19));
-      std::vector<double> orbit;
-      for (size_t i = 0; i < 7; ++i) {
-        for (size_t j = 0; j < 4; ++j) {
-          orbit.push_back(i < continuation.size()
-              ? RinexFloat(Field(continuation[i], 4 + 19 * j, 19))
-              : kNaN);
-        }
-      }
-      double *fields[] = {
-          &eph.iode, &eph.crs, &eph.delta_n, &eph.m0,
-          &eph.cuc, &eph.ecc, &eph.cus, &eph.sqrt_a,
-          &eph.toe, &eph.cic, &eph.omega0, &eph.cis,
-          &eph.i0, &eph.crc, &eph.omega, &eph.omega_dot,
-          &eph.idot};
-      for (size_t i = 0; i < 17; ++i) {
-        *fields[i] = orbit[i];
-      }
-      auto value = [](double v) { return std::isnan(v) ? 0.0 : v; };
-      // Line 5: IDOT, codes on L2 / data sources, week. Line 6: accuracy,
-      // health, then GPS/QZSS TGD and IODC, Galileo BGD E5a/E1 and E5b/E1,
-      // BeiDou TGD1 and TGD2. Line 7: transmission time, then the BeiDou
-      // AODC.
-      eph.codes = value(orbit[17]);
-      eph.week = orbit[18];
-      eph.accuracy = value(orbit[20]);
-      eph.health = value(orbit[21]);
-      eph.tgd = value(orbit[22]);
-      const char system = eph.System();
-      if (system == 'G' || system == 'J') {
-        eph.iodc = value(orbit[23]);
-      } else {
-        eph.tgd2 = value(orbit[23]);
-        if (system == 'C') {
-          eph.iodc = value(orbit[25]);
-        }
-      }
-      if (std::isnan(eph.af0)) eph.af0 = 0.0;
-      if (std::isnan(eph.af1)) eph.af1 = 0.0;
-      if (std::isnan(eph.af2)) eph.af2 = 0.0;
-      for (size_t i = 0; i < 17; ++i) {
-        if (std::isnan(*fields[i])) {
-          return false;
-        }
-      }
-      return !std::isnan(eph.week) && eph.sqrt_a > 0.0;
-    }
+    /// A file in the temporary directory, removed with the object: RTKLIB
+    /// reads files only.
+    class TemporaryFile {
+    public:
 
-    /// Klobuchar alpha/beta from a RINEX 4 "> ION G LNAV" record.
-    bool ParseIonRecord(const std::vector<std::string> &lines, rpc::GnssNavigationData &out) {
-      if (lines.size() < 3) {
-        return false;
-      }
-      std::vector<double> values;
-      for (size_t j = 0; j < 3; ++j) {
-        values.push_back(RinexFloat(Field(lines[0], 23 + 19 * j, 19)));
-      }
-      for (size_t i = 1; i < 3; ++i) {
-        for (size_t j = 0; j < 4; ++j) {
-          values.push_back(RinexFloat(Field(lines[i], 4 + 19 * j, 19)));
+      explicit TemporaryFile(const std::string &content) {
+        std::error_code ec;
+        const auto directory = std::filesystem::temp_directory_path(ec);
+        if (ec) {
+          return;
         }
+        std::random_device random;
+        std::ostringstream name;
+        name << "carla-rinex-" << std::hex << random() << random() << ".rnx";
+        _path = directory / name.str();
+        std::ofstream file(_path, std::ios::binary);
+        file << content;
+        file.close();
+        _ok = !file.fail();
       }
-      for (size_t i = 0; i < 8; ++i) {
-        if (std::isnan(values[i])) {
-          return false;
-        }
-      }
-      for (size_t i = 0; i < 4; ++i) {
-        out.klobuchar_alpha[i] = values[i];
-        out.klobuchar_beta[i] = values[4 + i];
-      }
-      out.has_klobuchar = true;
-      return true;
-    }
 
-    std::vector<std::string> SplitLines(const std::string &text) {
-      std::vector<std::string> lines;
-      std::string line;
-      std::istringstream stream(text);
-      while (std::getline(stream, line)) {
-        if (!line.empty() && line.back() == '\r') {
-          line.pop_back();
+      ~TemporaryFile() {
+        if (!_path.empty()) {
+          std::error_code ec;
+          std::filesystem::remove(_path, ec);
         }
-        lines.push_back(line);
       }
-      return lines;
-    }
+
+      TemporaryFile(const TemporaryFile &) = delete;
+      TemporaryFile &operator=(const TemporaryFile &) = delete;
+
+      bool Ok() const {
+        return _ok;
+      }
+
+      std::string Path() const {
+        return _path.string();
+      }
+
+    private:
+
+      std::filesystem::path _path;
+
+      bool _ok = false;
+    };
 
   } // namespace
 
@@ -204,137 +185,58 @@ namespace gnss {
       const std::string &text,
       rpc::GnssNavigationData &out,
       std::string &error) {
-    const std::vector<std::string> lines = SplitLines(text);
-
-    // -- Header ---------------------------------------------------------------
+    const std::vector<std::string> lines = Lines(text);
     double version = 0.0;
-    bool header_done = false;
-    size_t body = 0;
-    bool has_gps_alpha = false, has_gps_beta = false;
-    bool has_qzs_alpha = false, has_qzs_beta = false;
-    std::array<double, 4> gps_alpha{}, gps_beta{}, qzs_alpha{}, qzs_beta{};
-    for (size_t index = 0; index < lines.size(); ++index) {
-      const std::string &line = lines[index];
-      const std::string label = Trim(Field(line, 60, 20));
-      if (label == "RINEX VERSION / TYPE") {
-        version = RinexFloat(Field(line, 0, 9));
-        const std::string type = Trim(Field(line, 20, 1));
-        if (type != "N") {
-          error = "not a RINEX navigation file (file type '" + type + "')";
-          return false;
-        }
-      } else if (label == "LEAP SECONDS") {
-        std::istringstream stream(Field(line, 0, 6));
-        int leap = 0;
-        if (stream >> leap) {
-          out.leap_seconds = leap;
-        }
-      } else if (label == "IONOSPHERIC CORR") {
-        const std::string kind = Field(line, 0, 4);
-        std::array<double, 4> values;
-        bool ok = true;
-        for (size_t i = 0; i < 4; ++i) {
-          values[i] = RinexFloat(Field(line, 5 + 12 * i, 12));
-          ok = ok && !std::isnan(values[i]);
-        }
-        if (!ok) {
-          continue;
-        }
-        if (kind == "GPSA") { gps_alpha = values; has_gps_alpha = true; }
-        else if (kind == "GPSB") { gps_beta = values; has_gps_beta = true; }
-        else if (kind == "QZSA") { qzs_alpha = values; has_qzs_alpha = true; }
-        else if (kind == "QZSB") { qzs_beta = values; has_qzs_beta = true; }
-      } else if (label == "END OF HEADER") {
-        header_done = true;
-        body = index + 1;
+    char type = ' ';
+    size_t body = 0u;
+    for (size_t i = 0; i < lines.size(); ++i) {
+      if (HasLabel(lines[i], "RINEX VERSION / TYPE")) {
+        version = std::atof(lines[i].substr(0u, 9u).c_str());
+        type = lines[i].size() > 20u ? lines[i][20] : ' ';
+      } else if (HasLabel(lines[i], "END OF HEADER")) {
+        body = i + 1u;
         break;
       }
     }
-    if (!header_done) {
-      error = "no END OF HEADER: not a RINEX file";
+    if (body == 0u || version <= 0.0) {
+      error = "not a RINEX file (no RINEX VERSION / TYPE or END OF HEADER)";
       return false;
     }
-    if (std::isnan(version) || version < 3.0) {
-      error = "RINEX navigation files before version 3 are not supported; use RINEX 3 or 4";
+    if (type != 'N') {
+      error = "not a RINEX navigation file (file type '" + std::string(1u, type) + "')";
       return false;
     }
-    if (has_gps_alpha && has_gps_beta) {
-      out.klobuchar_alpha = gps_alpha;
-      out.klobuchar_beta = gps_beta;
-      out.has_klobuchar = true;
-    } else if (has_qzs_alpha && has_qzs_beta) {
-      out.klobuchar_alpha = qzs_alpha;
-      out.klobuchar_beta = qzs_beta;
-      out.has_klobuchar = true;
+
+    rpc::GnssNavigationData data;
+    const TemporaryFile file(version >= 4.0 ? LegacyRecords(lines, body, data) : text);
+    if (!file.Ok()) {
+      error = "cannot write a temporary file for RTKLIB's RINEX reader";
+      return false;
+    }
+    NavPtr nav(new nav_t{});
+    if (readrnx(file.Path().c_str(), 0, kSystems, nullptr, nav.get(), nullptr) < 0) {
+      error = "RTKLIB could not read the RINEX navigation file";
+      return false;
     }
 
-    // -- Body -----------------------------------------------------------------
-    enum class Kind { None, Ephemeris, Ion, Skip };
-    Kind kind = Kind::None;
-    std::string message;
-    std::string first;
-    std::vector<std::string> continuation;
-    std::vector<std::string> ion_lines;
-    const bool rinex4 = version >= 4.0;
-
-    auto flush = [&]() {
-      if (kind == Kind::Ephemeris && !first.empty()) {
-        const char system = first[0];
-        if (IsKeplerSystem(system) && (!rinex4 || IsKeplerMessage(system, message))) {
-          rpc::GnssEphemeris eph;
-          if (ParseEphemeris(first, continuation, eph)) {
-            out.ephemerides.push_back(std::move(eph));
-          }
-        }
-      } else if (kind == Kind::Ion && !ion_lines.empty()) {
-        ParseIonRecord(ion_lines, out);
-      }
-      first.clear();
-      continuation.clear();
-      ion_lines.clear();
-    };
-
-    for (size_t index = body; index < lines.size(); ++index) {
-      const std::string &line = lines[index];
-      if (Trim(line).empty()) {
-        continue;
-      }
-      if (line[0] == '>') {
-        flush();
-        std::istringstream stream(line.substr(1));
-        std::string record_type, sat;
-        stream >> record_type >> sat >> message;
-        if (record_type == "EPH") {
-          kind = Kind::Ephemeris;
-        } else if (record_type == "ION" && sat == "G" && message == "LNAV") {
-          kind = Kind::Ion;
-        } else {
-          kind = Kind::Skip;
-        }
-        continue;
-      }
-      if (kind == Kind::Ion) {
-        ion_lines.push_back(line);
-        continue;
-      }
-      if (kind == Kind::Skip) {
-        continue;
-      }
-      if (IsRecordStart(line)) {
-        if (!rinex4) {
-          flush();
-          kind = Kind::Ephemeris;
-        } else if (!first.empty()) {
-          flush();
-          kind = Kind::Skip;  // A second record under one '>' line.
-          continue;
-        }
-        first = line;
-      } else if (!first.empty() && line.compare(0, 4, "    ") == 0) {
-        continuation.push_back(line);
+    // utc_gps = {A0, A1, tot, WNt, dt_LS, ...}.
+    if (nav->utc_gps[4] != 0.0) {
+      data.leap_seconds = static_cast<int32_t>(nav->utc_gps[4]);
+    }
+    if (!data.has_klobuchar && (nav->ion_gps[0] != 0.0 || nav->ion_gps[4] != 0.0)) {
+      data.has_klobuchar = true;
+      for (size_t k = 0; k < 4u; ++k) {
+        data.klobuchar_alpha[k] = nav->ion_gps[k];
+        data.klobuchar_beta[k] = nav->ion_gps[4u + k];
       }
     }
-    flush();
+    for (int i = 0; i < nav->n; ++i) {
+      rpc::GnssEphemeris record;
+      if (detail::FromRtklib(nav->eph[i], record)) {
+        data.ephemerides.push_back(std::move(record));
+      }
+    }
+    MergeNavigationData(out, data);
     return true;
   }
 
@@ -344,12 +246,12 @@ namespace gnss {
       std::string &error) {
     std::ifstream file(path, std::ios::binary);
     if (!file) {
-      error = "cannot open RINEX navigation file '" + path + "'";
+      error = "cannot open RINEX navigation file: " + path;
       return false;
     }
-    std::ostringstream content;
-    content << file.rdbuf();
-    if (!ParseRinexNavigation(content.str(), out, error)) {
+    std::ostringstream text;
+    text << file.rdbuf();
+    if (!ParseRinexNavigation(text.str(), out, error)) {
       error = path + ": " + error;
       return false;
     }
@@ -365,13 +267,28 @@ namespace gnss {
       into.klobuchar_alpha = from.klobuchar_alpha;
       into.klobuchar_beta = from.klobuchar_beta;
     }
-    std::set<std::tuple<std::string, double, double>> seen;
-    for (const auto &eph : into.ephemerides) {
-      seen.emplace(eph.sat, eph.ToeSeconds(), eph.iode);
+    // RTKLIB's uniqnav() sorts the records and keeps one per satellite, toe
+    // and IODE (for Galileo, one per I/NAV and F/NAV clock).
+    std::vector<eph_t> records;
+    const std::vector<rpc::GnssEphemeris> *sources[] = {&into.ephemerides, &from.ephemerides};
+    for (const auto *source : sources) {
+      for (const auto &record : *source) {
+        eph_t eph;
+        if (detail::ToRtklib(record, eph)) {
+          records.push_back(eph);
+        }
+      }
     }
-    for (const auto &eph : from.ephemerides) {
-      if (seen.emplace(eph.sat, eph.ToeSeconds(), eph.iode).second) {
-        into.ephemerides.push_back(eph);
+    // The records stay owned by the vector: no freenav().
+    auto nav = std::make_unique<nav_t>();
+    nav->eph = records.data();
+    nav->n = nav->nmax = static_cast<int>(records.size());
+    uniqnav(nav.get());
+    into.ephemerides.clear();
+    for (int i = 0; i < nav->n; ++i) {
+      rpc::GnssEphemeris record;
+      if (detail::FromRtklib(nav->eph[i], record)) {
+        into.ephemerides.push_back(std::move(record));
       }
     }
   }

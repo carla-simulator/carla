@@ -41,9 +41,13 @@ namespace detail {
   /// Continuous GPS seconds of an RTKLIB time.
   double FromGtime(gtime_t time);
 
-  /// The eph_t of a broadcast record, decoded as RTKLIB's RINEX reader does
-  /// (rinex.c decode_eph). False for a satellite RTKLIB does not know.
+  /// The eph_t a broadcast record carries. False for a satellite of a
+  /// constellation the model does not use.
   bool ToRtklib(const rpc::GnssEphemeris &record, eph_t &eph);
+
+  /// The record of an eph_t. False for a satellite of a constellation the
+  /// model does not use (GLONASS, SBAS, NavIC).
+  bool FromRtklib(const eph_t &eph, rpc::GnssEphemeris &record);
 
   /// The code a single-frequency receiver tracks: L1 C/A, E1, QZSS L1 C/A,
   /// BeiDou B1I.

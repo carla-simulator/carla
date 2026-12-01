@@ -27,37 +27,6 @@ namespace gnss {
     /// A precise clock of exactly zero means "no clock" to RTKLIB.
     constexpr double kTinyClock = 1e-15;
 
-    // RINEX accuracy fields to RTKLIB's indices, as RTKLIB's RINEX reader
-    // (rinex.c, BSD 2-clause, T. Takasu) converts them.
-    constexpr double kUraEph[] = {
-        2.4, 3.4, 4.85, 6.85, 9.65, 13.65, 24.0, 48.0, 96.0, 192.0, 384.0, 768.0, 1536.0,
-        3072.0, 6144.0, 0.0};
-
-    int UraIndex(double value) {
-      int i = 0;
-      for (; i < 15; ++i) {
-        if (kUraEph[i] >= value) {
-          break;
-        }
-      }
-      return i;
-    }
-
-    int SisaIndex(double value) {
-      if (value < 0.0 || value > 6.0) return 255;
-      if (value <= 0.49) return static_cast<int>(std::round(value / 0.01));
-      if (value <= 0.98) return static_cast<int>(std::round((value - 0.5) / 0.02)) + 50;
-      if (value <= 1.96) return static_cast<int>(std::round((value - 1.0) / 0.04)) + 75;
-      return static_cast<int>(std::round((value - 2.0) / 0.16)) + 100;
-    }
-
-    gtime_t AdjustWeek(gtime_t t, gtime_t t0) {
-      const double tt = timediff(t, t0);
-      if (tt < -302400.0) return timeadd(t, 604800.0);
-      if (tt > 302400.0) return timeadd(t, -604800.0);
-      return t;
-    }
-
     bool IsEnabled(int sat) {
       return (satsys(sat, nullptr) & (SYS_GPS | SYS_GAL | SYS_QZS | SYS_CMP)) != 0;
     }
@@ -101,24 +70,26 @@ namespace detail {
     if (sat <= 0 || !IsEnabled(sat)) {
       return false;
     }
-    const int sys = satsys(sat, nullptr);
     eph = eph_t{};
     eph.sat = sat;
-    // record.toc counts the calendar date of the record in the system's own
-    // time scale, as epoch2time() of the RINEX epoch does.
-    const gtime_t toc = ToGtime(record.toc);
-    eph.toc = toc;
-    eph.f0 = record.af0;
-    eph.f1 = record.af1;
-    eph.f2 = record.af2;
-    eph.A = record.sqrt_a * record.sqrt_a;
-    eph.e = record.ecc;
+    eph.iode = record.iode;
+    eph.iodc = record.iodc;
+    eph.sva = record.sva;
+    eph.svh = record.svh;
+    eph.week = record.week;
+    eph.code = record.code;
+    eph.flag = record.flag;
+    eph.toe = ToGtime(record.toe);
+    eph.toc = ToGtime(record.toc);
+    eph.ttr = ToGtime(record.ttr);
+    eph.A = record.A;
+    eph.e = record.e;
     eph.i0 = record.i0;
-    eph.OMG0 = record.omega0;
-    eph.omg = record.omega;
-    eph.M0 = record.m0;
-    eph.deln = record.delta_n;
-    eph.OMGd = record.omega_dot;
+    eph.OMG0 = record.OMG0;
+    eph.omg = record.omg;
+    eph.M0 = record.M0;
+    eph.deln = record.deln;
+    eph.OMGd = record.OMGd;
     eph.idot = record.idot;
     eph.crc = record.crc;
     eph.crs = record.crs;
@@ -126,29 +97,58 @@ namespace detail {
     eph.cus = record.cus;
     eph.cic = record.cic;
     eph.cis = record.cis;
-    eph.iode = static_cast<int>(record.iode);
-    eph.toes = record.toe;
-    eph.week = static_cast<int>(record.week);
-    eph.svh = static_cast<int>(record.health);
-    eph.tgd[0] = record.tgd;
-    if (sys == SYS_GPS || sys == SYS_QZS) {
-      eph.iodc = static_cast<int>(record.iodc);
-      eph.toe = AdjustWeek(gpst2time(eph.week, record.toe), toc);
-      eph.code = static_cast<int>(record.codes);
-      eph.sva = UraIndex(record.accuracy);
-    } else if (sys == SYS_GAL) {
-      eph.toe = AdjustWeek(gpst2time(eph.week, record.toe), toc);
-      eph.code = static_cast<int>(record.codes);
-      eph.sva = SisaIndex(record.accuracy);
-      eph.tgd[1] = record.tgd2;
-    } else {  // BeiDou: BDT -> GPST
-      eph.toc = bdt2gpst(toc);
-      eph.iodc = static_cast<int>(record.iodc);
-      eph.toe = AdjustWeek(bdt2gpst(bdt2time(eph.week, record.toe)), toc);
-      eph.sva = UraIndex(record.accuracy);
-      eph.tgd[1] = record.tgd2;
+    eph.toes = record.toes;
+    eph.fit = record.fit;
+    eph.f0 = record.f0;
+    eph.f1 = record.f1;
+    eph.f2 = record.f2;
+    for (size_t i = 0; i < record.tgd.size(); ++i) {
+      eph.tgd[i] = record.tgd[i];
     }
-    eph.ttr = eph.toc;
+    return true;
+  }
+
+  bool FromRtklib(const eph_t &eph, rpc::GnssEphemeris &record) {
+    if (!IsEnabled(eph.sat)) {
+      return false;
+    }
+    char id[8] = {};
+    satno2id(eph.sat, id);
+    record = rpc::GnssEphemeris{};
+    record.sat = id;
+    record.iode = eph.iode;
+    record.iodc = eph.iodc;
+    record.sva = eph.sva;
+    record.svh = eph.svh;
+    record.week = eph.week;
+    record.code = eph.code;
+    record.flag = eph.flag;
+    record.toe = FromGtime(eph.toe);
+    record.toc = FromGtime(eph.toc);
+    record.ttr = FromGtime(eph.ttr);
+    record.A = eph.A;
+    record.e = eph.e;
+    record.i0 = eph.i0;
+    record.OMG0 = eph.OMG0;
+    record.omg = eph.omg;
+    record.M0 = eph.M0;
+    record.deln = eph.deln;
+    record.OMGd = eph.OMGd;
+    record.idot = eph.idot;
+    record.crc = eph.crc;
+    record.crs = eph.crs;
+    record.cuc = eph.cuc;
+    record.cus = eph.cus;
+    record.cic = eph.cic;
+    record.cis = eph.cis;
+    record.toes = eph.toes;
+    record.fit = eph.fit;
+    record.f0 = eph.f0;
+    record.f1 = eph.f1;
+    record.f2 = eph.f2;
+    for (size_t i = 0; i < record.tgd.size(); ++i) {
+      record.tgd[i] = eph.tgd[i];
+    }
     return true;
   }
 
@@ -189,7 +189,7 @@ namespace detail {
       table.std[sat - 1][3] = 1e-11f;
     };
 
-    // Broadcast records, decoded as RTKLIB's RINEX reader does.
+    // Broadcast records.
     std::vector<eph_t> records;
     std::set<int> broadcast;
     for (const auto &record : constellation.GetNavigationData().ephemerides) {

@@ -179,7 +179,7 @@ The satellites belong to the episode and are shared by every GNSS sensor. They c
 import datetime
 
 # A whole constellation from a RINEX 3/4 navigation file (GPS, Galileo, QZSS
-# and BeiDou). The file is read on the client. The satellites move along
+# and BeiDou). The file is read on the client, with RTKLIB. The satellites move along
 # their broadcast orbits as the simulation time advances.
 world.load_gnss_ephemeris('PythonAPI/examples/gnss/data/BRDC00WRD_S_20260901200_01H_MN.rnx')
 world.set_gnss_epoch(datetime.datetime(2026, 3, 31, 12, 30))  # UTC at simulation time 0

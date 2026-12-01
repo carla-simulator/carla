@@ -23,11 +23,6 @@ namespace gnss {
     /// 2026-01-01T00:00:00Z.
     constexpr double kFallbackEpochUtc = 1767225600.0;
 
-    /// toc of a record in GPS seconds.
-    double TocGpst(const rpc::GnssEphemeris &eph) {
-      return eph.System() == 'C' ? eph.toc - kBdtMinusGpst : eph.toc;
-    }
-
   } // namespace
 
   void Constellation::LoadNavigationData(const rpc::GnssNavigationData &data) {
@@ -77,7 +72,7 @@ namespace gnss {
     }
     double first = std::numeric_limits<double>::max();
     for (const auto &eph : _navigation.ephemerides) {
-      first = std::min(first, TocGpst(eph));
+      first = std::min(first, eph.toc);
     }
     return GpstToUtc(first, GetLeapSeconds());
   }

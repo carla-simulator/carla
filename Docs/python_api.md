@@ -4640,7 +4640,7 @@ Returns whether a sky light map is currently active (set with `set_sky_light_map
 Returns whether the map has a weather actor, and so whether the weather can be read and set.  
     - **Return:** _bool_  
 - <a name="carla.World.load_gnss_ephemeris"></a>**<font color="#7fb800">load_gnss_ephemeris</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**path**</font>)  
-Reads broadcast ephemerides from RINEX navigation files and adds them to the episode's GNSS satellites, shared by every <b>sensor.other.gnss</b> with `gnss_model` `satellites`. GPS (LNAV), Galileo (I/NAV, F/NAV), QZSS (LNAV) and BeiDou (D1/D2, GEO satellites included) are kept; GLONASS and SBAS are skipped. The satellites move along their broadcast orbits as the simulation time advances. The file is parsed on the client and its orbital elements are sent to the server. Returns the number of ephemeris records sent.  
+Reads broadcast ephemerides from RINEX navigation files and adds them to the episode's GNSS satellites, shared by every <b>sensor.other.gnss</b> with `gnss_model` `satellites`. GPS (LNAV), Galileo (I/NAV, F/NAV), QZSS (LNAV) and BeiDou (D1/D2, GEO satellites included) are kept; GLONASS and SBAS are skipped. The satellites move along their broadcast orbits as the simulation time advances. The file is read on the client with RTKLIB's RINEX reader (of RINEX 4, the legacy messages; CNAV/CNV records are skipped) and its orbital elements are sent to the server. Returns the number of ephemeris records sent.  
     - **Parameters:**
         - `path` (_str or list(str)_) - RINEX 3.0x/4.0x navigation file(s), on the client's file system.  
     - **Return:** _int_  

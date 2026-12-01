@@ -21,6 +21,7 @@
 #include <carla/sensor/data/GnssData.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <random>
 #include <string>
@@ -39,9 +40,17 @@ namespace {
     return file + "/../../../../PythonAPI/examples/gnss/data/BRDC00WRD_S_20260901200_01H_MN.rnx";
   }
 
+  /// POSIX seconds of a calendar date (UTC), or GPS seconds of a GPST date
+  /// once kGpsEpochPosix is taken off.
+  double Posix(int year, unsigned month, unsigned day, int hour, int minute) {
+    using namespace std::chrono;
+    const sys_days date = year_month_day{std::chrono::year{year}, std::chrono::month{month}, std::chrono::day{day}};
+    return static_cast<double>(date.time_since_epoch() / seconds{1}) + hour * 3600.0 + minute * 60.0;
+  }
+
   /// 2026-03-31T14:30:00Z.
   double SampleUtc() {
-    return cg::CalendarToGnssSeconds(2026, 3, 31, 14, 30, 0.0) + cg::kGpsEpochPosix;
+    return Posix(2026, 3, 31, 14, 30);
   }
 
   const cg::Geodetic kTokyo{35.681, 139.767, 40.0};
@@ -65,11 +74,9 @@ namespace {
 } // namespace
 
 TEST(gnss, calendar_and_gps_time) {
-  EXPECT_DOUBLE_EQ(cg::CalendarToGnssSeconds(1980, 1, 6, 0, 0, 0.0), 0.0);
+  EXPECT_DOUBLE_EQ(Posix(1980, 1, 6, 0, 0), cg::kGpsEpochPosix);
   // 2026-03-31T14:30:00Z with 18 leap seconds, as the prototype computes it.
   EXPECT_DOUBLE_EQ(cg::UtcToGpst(SampleUtc(), 18), 1459002618.0);
-  EXPECT_DOUBLE_EQ(cg::WrapWeek(cg::kSecondsInWeek - 10.0), -10.0);
-  EXPECT_DOUBLE_EQ(cg::WrapWeek(-cg::kSecondsInWeek + 10.0), 10.0);
 }
 
 TEST(gnss, geodetic_round_trip) {
@@ -104,14 +111,20 @@ TEST(gnss, rinex_navigation_file) {
   const auto g01 = std::find_if(data.ephemerides.begin(), data.ephemerides.end(),
       [](const auto &eph) { return eph.sat == "G01"; });
   ASSERT_NE(g01, data.ephemerides.end());
-  EXPECT_DOUBLE_EQ(g01->toc, cg::CalendarToGnssSeconds(2026, 3, 31, 14, 0, 0.0));
-  EXPECT_DOUBLE_EQ(g01->af0, 3.072498366237e-04);
-  EXPECT_DOUBLE_EQ(g01->sqrt_a, 5.153623828888e+03);
-  EXPECT_DOUBLE_EQ(g01->toe, 2.232000000000e+05);
-  EXPECT_DOUBLE_EQ(g01->week, 2412.0);
-  EXPECT_DOUBLE_EQ(g01->tgd, -9.313225746155e-09);
-  EXPECT_DOUBLE_EQ(g01->iodc, 205.0);
-  EXPECT_DOUBLE_EQ(g01->accuracy, 2.0);
+  EXPECT_DOUBLE_EQ(g01->toc, Posix(2026, 3, 31, 14, 0) - cg::kGpsEpochPosix);
+  EXPECT_DOUBLE_EQ(g01->f0, 3.072498366237e-04);
+  EXPECT_DOUBLE_EQ(g01->A, 5.153623828888e+03 * 5.153623828888e+03);
+  EXPECT_DOUBLE_EQ(g01->toes, 2.232000000000e+05);
+  EXPECT_DOUBLE_EQ(g01->toe, 2412.0 * 604800.0 + 2.232000000000e+05);
+  EXPECT_EQ(g01->week, 2412);
+  EXPECT_DOUBLE_EQ(g01->tgd[0], -9.313225746155e-09);
+  EXPECT_EQ(g01->iodc, 205);
+  EXPECT_EQ(g01->sva, 0);  // URA 2.0 m
+  // BeiDou times are converted from BDT to GPST.
+  const auto c01 = std::find_if(data.ephemerides.begin(), data.ephemerides.end(),
+      [](const auto &eph) { return eph.sat == "C01"; });
+  ASSERT_NE(c01, data.ephemerides.end());
+  EXPECT_DOUBLE_EQ(std::fmod(c01->toc - 14.0, 300.0), 0.0);
 
   // Loading twice does not duplicate records.
   carla::rpc::GnssNavigationData merged = data;
@@ -151,6 +164,72 @@ TEST(gnss, rinex_klobuchar) {
   EXPECT_DOUBLE_EQ(data4.klobuchar_alpha[3], 1.192092895508e-07);
   EXPECT_DOUBLE_EQ(data4.klobuchar_beta[0], 1.269760000000e+05);
   EXPECT_DOUBLE_EQ(data4.klobuchar_beta[3], 1.966080000000e+05);
+}
+
+TEST(gnss, rinex4_keeps_the_legacy_records) {
+  // G01 LNAV from the sample file, as RINEX 3 writes it and as RINEX 4 does,
+  // among records RTKLIB cannot read (CNAV, GLONASS FDMA, STO, EOP, ION).
+  const std::string lnav =
+      "G01 2026 03 31 14 00 00 3.072498366237e-04-7.503331289627e-12 0.000000000000e+00\n"
+      "     2.050000000000e+02-5.525000000000e+01 4.372682139763e-09 8.690959316197e-02\n"
+      "    -3.045424818993e-06 1.669668126851e-03 1.075677573681e-05 5.153623828888e+03\n"
+      "     2.232000000000e+05 1.117587089539e-08 2.635597546234e+00 3.725290298462e-08\n"
+      "     9.579367638999e-01 1.688125000000e+02 1.399748954762e-01-8.007119242942e-09\n"
+      "    -4.668051585943e-10 1.000000000000e+00 2.412000000000e+03 0.000000000000e+00\n"
+      "     2.000000000000e+00 0.000000000000e+00-9.313225746155e-09 2.050000000000e+02\n"
+      "     9.999000000000e+08\n";
+  const std::string cnav =
+      "G01 2026 03 31 13 00 00 1.000000000000e-04 1.000000000000e-12 0.000000000000e+00\n";
+  std::string cnav_body;
+  for (int i = 0; i < 8; ++i) {
+    cnav_body += "     1.000000000000e+00 2.000000000000e+00 3.000000000000e+00 4.000000000000e+00\n";
+  }
+  const std::string rinex3 =
+      "     3.04           N: GNSS NAV DATA    M: Mixed            RINEX VERSION / TYPE\n"
+      "    18                                                      LEAP SECONDS\n"
+      "                                                            END OF HEADER\n" + lnav;
+  const std::string rinex4 =
+      "     4.02           N: GNSS NAV DATA    M: Mixed            RINEX VERSION / TYPE\n"
+      "    18                                                      LEAP SECONDS\n"
+      "                                                            END OF HEADER\n"
+      "> EPH G01 CNAV\n" + cnav + cnav_body +
+      "> EPH R01 FDMA\n"
+      "R01 2026 03 31 14 15 00 1.000000000000e-05 0.000000000000e+00 5.000000000000e+04\n"
+      "     1.000000000000e+04 1.000000000000e+00 0.000000000000e+00 0.000000000000e+00\n"
+      "     1.000000000000e+04 1.000000000000e+00 0.000000000000e+00 1.000000000000e+00\n"
+      "     1.000000000000e+04 1.000000000000e+00 0.000000000000e+00 0.000000000000e+00\n"
+      "> STO G GPUT\n"
+      "    2026 03 31 14 00 00 GPUT\n"
+      "     2.232000000000e+05 1.000000000000e-09 0.000000000000e+00 0.000000000000e+00\n"
+      "> EOP G LNAV\n"
+      "    2026 03 31 14 00 00 1.000000000000e-06 0.000000000000e+00 0.000000000000e+00\n"
+      "                        1.000000000000e-06 0.000000000000e+00 0.000000000000e+00\n"
+      "     2.232000000000e+05 1.000000000000e-01 0.000000000000e+00 0.000000000000e+00\n"
+      "> EPH G01 LNAV\n" + lnav;
+  carla::rpc::GnssNavigationData data3, data4;
+  std::string error;
+  ASSERT_TRUE(cg::ParseRinexNavigation(rinex3, data3, error)) << error;
+  ASSERT_TRUE(cg::ParseRinexNavigation(rinex4, data4, error)) << error;
+  ASSERT_EQ(data3.ephemerides.size(), 1u);
+  ASSERT_EQ(data4.ephemerides.size(), 1u);
+  EXPECT_EQ(data4.leap_seconds, 18);
+  const auto &a = data3.ephemerides[0];
+  const auto &b = data4.ephemerides[0];
+  EXPECT_EQ(b.sat, "G01");
+  EXPECT_EQ(a.sat, b.sat);
+  EXPECT_EQ(a.iode, b.iode);
+  EXPECT_DOUBLE_EQ(a.toc, b.toc);
+  EXPECT_DOUBLE_EQ(a.toe, b.toe);
+  EXPECT_DOUBLE_EQ(a.f0, b.f0);
+  EXPECT_DOUBLE_EQ(a.A, b.A);
+  EXPECT_DOUBLE_EQ(a.M0, b.M0);
+  EXPECT_DOUBLE_EQ(a.tgd[0], b.tgd[0]);
+
+  // An observation file is refused.
+  carla::rpc::GnssNavigationData bad;
+  EXPECT_FALSE(cg::ParseRinexNavigation(
+      "     3.04           OBSERVATION DATA    M: Mixed            RINEX VERSION / TYPE\n"
+      "                                                            END OF HEADER\n", bad, error));
 }
 
 TEST(gnss, orbits_match_the_prototype) {
@@ -230,7 +309,7 @@ TEST(gnss, epoch_defaults_to_the_ephemerides) {
   constellation.LoadNavigationData(data);
   // First toc of the file: 2026-03-31T11:40:00 GPST.
   EXPECT_DOUBLE_EQ(constellation.GetEpoch(),
-      cg::CalendarToGnssSeconds(2026, 3, 31, 11, 40, 0.0) + cg::kGpsEpochPosix - 18.0);
+      Posix(2026, 3, 31, 11, 40) - 18.0);
   constellation.SetEpoch(SampleUtc());
   EXPECT_DOUBLE_EQ(constellation.GetEpoch(), SampleUtc());
 }
