@@ -365,7 +365,50 @@ if not waypoint.is_rht:
     ...        # this road drives on the left
 ```
 
+The [Traffic Manager](core_traffic_manager.md) and the [navigation agents](core_agents.md) read `is_rht` themselves, so autopilot vehicles and agents keep to the driving side of each road with no extra setting:
+
+| Behaviour | RHT | LHT |
+| --- | --- | --- |
+| Traffic Manager keep-slow-lane rule | rightmost lane | leftmost lane |
+| Traffic Manager, getting past a slow vehicle | right lane first, then left | left lane first, then right |
+| `BehaviorAgent`, when tailgated | moves right | moves left |
+
 Note that the LHT/RHT convention affects not only the behaviour of traffic but also the traffic signs and signals affecting the road. Therefore, if the map has assets placed manually for right-handed traffic conventions (e.g. road signs or traffic lights), these will need to be adjusted. Traffic lights defined in the OpenDRIVE definition for left-handed traffic are automatically placed by CARLA in the appropriate position upon importing the map.
+
+### Converting a map to left-hand traffic
+
+!!! agent "Agentic CARLA"
+    *"Make a left-hand traffic version of Town10 and let me drive it."*
+
+    Skill: `convert-map-traffic-side`. [Set up Agentic CARLA](agent_skills.md#set-up-agentic-carla).
+
+Setting `rule="LHT"` on every road reverses the direction of every lane, but leaves each signal where it was. A traffic light that controlled the lanes entering a junction then controls lanes leaving it, and stands on the wrong side of the road. `PythonAPI/util/convert_xodr_traffic_side.py` makes the whole change. It reads an OpenDRIVE file and writes a copy with the opposite rule, the same road geometry and the traffic elements moved to match. It needs only Python, not a server, and running it on its own output converts the map back.
+
+```sh
+python3 PythonAPI/util/convert_xodr_traffic_side.py Town10HD_Opt.xodr Town10HD_Opt_LHT.xodr
+```
+
+| Element | What the conversion does |
+| --- | --- |
+| Roads | `rule` flips. `entry` and `exit` lanes swap, and so do `onRamp` and `offRamp`. |
+| Junction connections | Rebuilt so that each connection starts from the road that now feeds it. |
+| Signal references on junction lanes | Rebuilt so that each signal controls the lanes that now enter the junction from its approach. A right turn under LHT takes the signal of a left turn under RHT, as both cross the oncoming traffic. |
+| Traffic lights, signs, stop lines and stencils at a junction | Mirrored across their approach, which puts them on the kerb side. |
+| Other signals, and objects such as speed signs, stop lines and arrow stencils | Mirrored across the road into the lane with the opposite id. Arrow stencils swap left and right (`Stencil_ArrowType4R` becomes `Stencil_ArrowType4L`). |
+| Crosswalks, parking spaces, painted regions | Kept as they are. |
+
+A one-way road also reverses, because its lanes reverse with the rest. Both carriageways of a divided road count as one approach, so a light moves from the carriageway that now leaves the junction to the one that now enters it. Where a reversed one-way road turns a merge into a split, the new approach takes the signals of the lanes it feeds. On a one-way road the kerb of the reversed traffic is the same side of the road, so signs stay on their side and turn around, and information signs such as speed limits move to the same distance from the road's new entry. What can no longer apply is removed and listed in the script's summary: a signal whose one-way approach now only takes traffic out of the junction, and the stop lines, stencils and stop or yield signs near the junction a one-way road now leaves into. Some elements can still look odd after the conversion, for example an arrow stencil on an asymmetric junction or a parking space facing against the new traffic; the skill lists them.
+
+To test a converted map without a level, load it in [OpenDRIVE standalone mode](core_opendrive.md):
+
+```py
+world = client.generate_opendrive_world(open('Town10HD_Opt_LHT.xodr').read())
+```
+
+The script converts only the OpenDRIVE file. The signs, lights and road paint placed in a map's level stay where they are, so a level built for RHT needs an LHT copy, with those assets moved in the editor. The server ties each sign or light actor in the level to the nearest OpenDRIVE signal of its type within 5 m, measured in 3D from the signal's position including its `zOffset`. A signal that ends up more than 5 m from its actor in the copy has to be moved in the `.xodr` to match it. The skill's `reapply_edits.py` carries such hand edits over to a later conversion.
+
+!!! Note
+    A `Stencil_STOP` object counts as a stop signal for that matching. Keep painted stencils in their lane: one that lies closer to a stop sign than the sign's own signal, which sits on the pole above it, takes the sign actor over and leaves the sign's lanes without a stop.
 
 ---
 
