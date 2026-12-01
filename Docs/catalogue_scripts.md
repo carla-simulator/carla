@@ -128,3 +128,4 @@ Everything in `PythonAPI/util`, run from that directory:
 | `manage_environment_objects.py` | List and toggle the map's environment objects. |
 | `change_map_layer.py` | Load and unload the layers of a layered map (Town01_Opt to Town07_Opt; Town10HD_Opt has no layers). |
 | `apply_texture.py` | Replaces the texture of an object in the map from an image file. |
+| `convert_xodr_traffic_side.py` | Converts an OpenDRIVE file between right-hand and left-hand traffic, moving its signals to match; needs no server. See [Left-handed traffic](core_map.md#converting-a-map-to-left-hand-traffic). |

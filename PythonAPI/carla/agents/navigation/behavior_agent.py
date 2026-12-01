@@ -104,25 +104,25 @@ class BehaviorAgent(BasicAgent):
         left_wpt = waypoint.get_left_lane()
         right_wpt = waypoint.get_right_lane()
 
+        # Move towards the kerb first: the right under right-hand traffic, the left under left-hand traffic.
+        sides = [('right', right_wpt, right_turn, carla.LaneChange.Right, 1),
+                 ('left', left_wpt, left_turn, carla.LaneChange.Left, -1)]
+        if not waypoint.is_rht:
+            sides.reverse()
+
         behind_vehicle_state, behind_vehicle, _ = self._vehicle_obstacle_detected(vehicle_list, max(
             self._behavior.min_proximity_threshold, self._speed_limit / 2), up_angle_th=180, low_angle_th=160)
         if behind_vehicle_state and self._speed < get_speed(behind_vehicle):
-            if (right_wpt is not None
-                    and right_turn in (carla.LaneChange.Right, carla.LaneChange.Both)
-                    and waypoint.lane_id * right_wpt.lane_id > 0
-                    and right_wpt.lane_type == carla.LaneType.Driving):
-                new_vehicle_state, _, _ = self._vehicle_obstacle_detected(vehicle_list, max(
-                    self._behavior.min_proximity_threshold, self._speed_limit / 2), up_angle_th=180, lane_offset=1)
-                if not new_vehicle_state and self._evade_tailgater(waypoint, 'right'):
-                    print("Tailgating, moving to the right!")
-            elif (left_wpt is not None
-                    and left_turn in (carla.LaneChange.Left, carla.LaneChange.Both)
-                    and waypoint.lane_id * left_wpt.lane_id > 0
-                    and left_wpt.lane_type == carla.LaneType.Driving):
-                new_vehicle_state, _, _ = self._vehicle_obstacle_detected(vehicle_list, max(
-                    self._behavior.min_proximity_threshold, self._speed_limit / 2), up_angle_th=180, lane_offset=-1)
-                if not new_vehicle_state and self._evade_tailgater(waypoint, 'left'):
-                    print("Tailgating, moving to the left!")
+            for direction, side_wpt, side_change, side_allowed, lane_offset in sides:
+                if (side_wpt is not None
+                        and side_change in (side_allowed, carla.LaneChange.Both)
+                        and waypoint.lane_id * side_wpt.lane_id > 0
+                        and side_wpt.lane_type == carla.LaneType.Driving):
+                    new_vehicle_state, _, _ = self._vehicle_obstacle_detected(vehicle_list, max(
+                        self._behavior.min_proximity_threshold, self._speed_limit / 2), up_angle_th=180, lane_offset=lane_offset)
+                    if not new_vehicle_state and self._evade_tailgater(waypoint, direction):
+                        print("Tailgating, moving to the {}!".format(direction))
+                    break
 
     def _evade_tailgater(self, waypoint, direction):
         """
