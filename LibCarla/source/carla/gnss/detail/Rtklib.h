@@ -12,6 +12,18 @@
 #include "carla/gnss/Ephemerides.h"
 #include "carla/rpc/GnssEphemeris.h"
 
+// On Windows rtklib.h includes <windows.h> and <winsock2.h>: keep their
+// min/max macros and the rarely used APIs out of the sources that include
+// this header.
+#if defined(_WIN32)
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#endif
+
 #include <rtklib.h>
 
 #include <cstdint>
