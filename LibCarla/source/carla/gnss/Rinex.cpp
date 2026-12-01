@@ -277,7 +277,8 @@ namespace gnss {
       into.klobuchar_beta = from.klobuchar_beta;
     }
     // RTKLIB's uniqnav() sorts the records and keeps one per satellite, toe
-    // and IODE (for Galileo, one per I/NAV and F/NAV clock).
+    // and IODE (for Galileo, one per I/NAV and F/NAV clock). It reallocates
+    // the record array, so the array is malloc'ed and freed by freenav().
     std::vector<eph_t> records;
     const std::vector<rpc::GnssEphemeris> *sources[] = {&into.ephemerides, &from.ephemerides};
     for (const auto *source : sources) {
@@ -288,11 +289,17 @@ namespace gnss {
         }
       }
     }
-    // The records stay owned by the vector: no freenav().
     const detail::NavPtr nav = detail::NewNav();
-    nav->eph = records.data();
-    nav->n = nav->nmax = static_cast<int>(records.size());
-    uniqnav(nav.get());
+    const RecordsOf owned(*nav);
+    if (!records.empty()) {
+      nav->eph = static_cast<eph_t *>(std::malloc(sizeof(eph_t) * records.size()));
+      if (nav->eph == nullptr) {
+        throw_exception(std::bad_alloc());
+      }
+      std::memcpy(nav->eph, records.data(), sizeof(eph_t) * records.size());
+      nav->n = nav->nmax = static_cast<int>(records.size());
+      uniqnav(nav.get());
+    }
     into.ephemerides.clear();
     for (int i = 0; i < nav->n; ++i) {
       rpc::GnssEphemeris record;
