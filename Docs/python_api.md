@@ -1363,22 +1363,113 @@ Constructor for this class.
 
 ---
 
+## carla.GnssFixStatus<a name="carla.GnssFixStatus"></a>
+Whether a [carla.GnssMeasurement](#carla.GnssMeasurement) holds a position, as `sensor_msgs/NavSatStatus`.  
+
+### Instance Variables
+- <a name="carla.GnssFixStatus.NoFix"></a>**<font color="#f8805a">NoFix</font>**  
+- <a name="carla.GnssFixStatus.Fix"></a>**<font color="#f8805a">Fix</font>**  
+
+---
+
 ## carla.GnssMeasurement<a name="carla.GnssMeasurement"></a>
 <small style="display:block;margin-top:-20px;">Inherited from _[carla.SensorData](#carla.SensorData)_</small></br>
-Class that defines the Gnss data registered by a <b>sensor.other.gnss</b>. It essentially reports its position with the position of the sensor and an OpenDRIVE geo-reference.  
+Class that defines the Gnss data registered by a <b>sensor.other.gnss</b>. With the default `gnss_model` (`noise`) it reports the position of the sensor through the OpenDRIVE geo-reference, plus Gaussian noise. With `gnss_model` set to `satellites` the position is solved from simulated pseudoranges of the satellites the antenna receives, and the measurement also reports every satellite above the elevation mask. See [GNSS sensor](ref_sensors.md#gnss-sensor).  
 
 ### Instance Variables
 - <a name="carla.GnssMeasurement.altitude"></a>**<font color="#f8805a">altitude</font>** (_float<small> - meters</small>_)  
-Height regarding ground level.  
+Height regarding ground level. NaN without a fix.  
 - <a name="carla.GnssMeasurement.latitude"></a>**<font color="#f8805a">latitude</font>** (_float<small> - degrees</small>_)  
-North/South value of a point on the map.  
+North/South value of a point on the map. NaN without a fix.  
 - <a name="carla.GnssMeasurement.longitude"></a>**<font color="#f8805a">longitude</font>** (_float<small> - degrees</small>_)  
-West/East value of a point on the map.  
+West/East value of a point on the map. NaN without a fix.  
+- <a name="carla.GnssMeasurement.fix_status"></a>**<font color="#f8805a">fix_status</font>** (_[carla.GnssFixStatus](#carla.GnssFixStatus)_)  
+Whether the position is a fix. The satellite model has none when RTKLIB's single point positioning finds no solution: too few satellites received (four, plus one per extra constellation), or a geometry too poor.  
+- <a name="carla.GnssMeasurement.position_covariance"></a>**<font color="#f8805a">position_covariance</font>** (_list(float)<small> - m<sup>2</sup></small>_)  
+Covariance of the position in east/north/up, nine values row major, as in `sensor_msgs/NavSatFix`. The noise model gives the diagonal of its standard deviations; the satellite model the covariance of its least-squares solution.  
+- <a name="carla.GnssMeasurement.hdop"></a>**<font color="#f8805a">hdop</font>** (_float_)  
+Horizontal dilution of precision of the satellite solution. NaN for the noise model and without a fix.  
+- <a name="carla.GnssMeasurement.vdop"></a>**<font color="#f8805a">vdop</font>** (_float_)  
+Vertical dilution of precision of the satellite solution.  
+- <a name="carla.GnssMeasurement.pdop"></a>**<font color="#f8805a">pdop</font>** (_float_)  
+Position dilution of precision of the satellite solution.  
+- <a name="carla.GnssMeasurement.satellites"></a>**<font color="#f8805a">satellites</font>** (_list([carla.GnssSatelliteObservation](#carla.GnssSatelliteObservation))_)  
+Satellites above the elevation mask, with how their signal reaches the antenna. Empty for the noise model.  
 
 ### Methods
 
 ##### Dunder methods
 - <a name="carla.GnssMeasurement.__str__"></a>**<font color="#7fb800">\__str__</font>**(<font color="#00a6ed">**self**</font>)  
+
+---
+
+## carla.GnssSatellite<a name="carla.GnssSatellite"></a>
+A GNSS satellite. Built to place a satellite directly with [carla.World.set_gnss_satellites](#carla.World.set_gnss_satellites), either by the direction it is seen in from the map's geo-reference or by its Earth-fixed position, and returned by [carla.World.get_gnss_satellites](#carla.World.get_gnss_satellites).  
+
+### Instance Variables
+- <a name="carla.GnssSatellite.id"></a>**<font color="#f8805a">id</font>** (_str_)  
+Satellite id. An id starting with a constellation letter (`G`, `E`, `J`, `C`) counts as that constellation in the ROS 2 `NavSatStatus.service`.  
+- <a name="carla.GnssSatellite.azimuth"></a>**<font color="#f8805a">azimuth</font>** (_float<small> - degrees</small>_)  
+Azimuth from the map's geo-reference, clockwise from north.  
+- <a name="carla.GnssSatellite.elevation"></a>**<font color="#f8805a">elevation</font>** (_float<small> - degrees</small>_)  
+Elevation from the map's geo-reference.  
+- <a name="carla.GnssSatellite.range"></a>**<font color="#f8805a">range</font>** (_float<small> - meters</small>_)  
+Distance from the map's geo-reference.  
+- <a name="carla.GnssSatellite.ecef"></a>**<font color="#f8805a">ecef</font>** (_tuple(float, float, float)<small> - meters</small>_)  
+WGS-84 Earth-centred, Earth-fixed position, in double precision.  
+
+### Methods
+- <a name="carla.GnssSatellite.__init__"></a>**<font color="#7fb800">\__init__</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**id**</font>, <font color="#00a6ed">**azimuth**=None</font>, <font color="#00a6ed">**elevation**=None</font>, <font color="#00a6ed">**ecef**=None</font>, <font color="#00a6ed">**range**=20200e3</font>)  
+    - **Parameters:**
+        - `id` (_str_)  
+        - `azimuth` (_float<small> - degrees</small>_)  
+        - `elevation` (_float<small> - degrees</small>_)  
+        - `ecef` (_[carla.Vector3D](#carla.Vector3D) or tuple(float, float, float)<small> - meters</small>_) - Earth-fixed position, instead of azimuth and elevation. A [carla.Vector3D](#carla.Vector3D) holds single-precision floats; pass a tuple for full precision.  
+        - `range` (_float<small> - meters</small>_) - Distance of a satellite placed by azimuth and elevation. Only the direction matters for occlusion.  
+
+##### Dunder methods
+- <a name="carla.GnssSatellite.__str__"></a>**<font color="#7fb800">\__str__</font>**(<font color="#00a6ed">**self**</font>)  
+
+---
+
+## carla.GnssSatelliteObservation<a name="carla.GnssSatelliteObservation"></a>
+One satellite above the elevation mask of a <b>sensor.other.gnss</b> using `gnss_model` `satellites`.  
+
+### Instance Variables
+- <a name="carla.GnssSatelliteObservation.id"></a>**<font color="#f8805a">id</font>** (_str_)  
+Satellite id: constellation letter and number (`G05`, `E11`, `J04`, `C59`), or the id it was placed with ([carla.GnssSatellite](#carla.GnssSatellite)).  
+- <a name="carla.GnssSatelliteObservation.azimuth"></a>**<font color="#f8805a">azimuth</font>** (_float<small> - degrees</small>_)  
+Azimuth seen from the antenna, clockwise from north.  
+- <a name="carla.GnssSatelliteObservation.elevation"></a>**<font color="#f8805a">elevation</font>** (_float<small> - degrees</small>_)  
+Elevation seen from the antenna.  
+- <a name="carla.GnssSatelliteObservation.status"></a>**<font color="#f8805a">status</font>** (_[carla.GnssSignalStatus](#carla.GnssSignalStatus)_)  
+How the signal reaches the antenna.  
+- <a name="carla.GnssSatelliteObservation.pseudorange"></a>**<font color="#f8805a">pseudorange</font>** (_float<small> - meters</small>_)  
+Simulated pseudorange: geometric range, receiver and satellite clocks, ionosphere, troposphere, orbit/clock error, code noise and, for a reflected signal, its extra path. NaN when the signal is not received (`Blocked`).  
+- <a name="carla.GnssSatelliteObservation.excess_path"></a>**<font color="#f8805a">excess_path</font>** (_float<small> - meters</small>_)  
+Extra path length of a reflected signal; zero otherwise.  
+- <a name="carla.GnssSatelliteObservation.used"></a>**<font color="#f8805a">used</font>** (_bool_)  
+Whether RTKLIB's position solution used this satellite.  
+
+### Methods
+
+##### Dunder methods
+- <a name="carla.GnssSatelliteObservation.__str__"></a>**<font color="#7fb800">\__str__</font>**(<font color="#00a6ed">**self**</font>)  
+
+---
+
+## carla.GnssSignalStatus<a name="carla.GnssSignalStatus"></a>
+How a satellite's signal reaches a GNSS antenna, from one ray traced through the scene towards the satellite.  
+
+### Instance Variables
+- <a name="carla.GnssSignalStatus.LineOfSight"></a>**<font color="#f8805a">LineOfSight</font>**  
+Nothing in the way.  
+- <a name="carla.GnssSignalStatus.Attenuated"></a>**<font color="#f8805a">Attenuated</font>**  
+Only vegetation, poles, traffic signs, traffic lights or pedestrians in the way: received, with more code noise (`attenuation_noise_factor`).  
+- <a name="carla.GnssSignalStatus.Reflected"></a>**<font color="#f8805a">Reflected</font>**  
+The direct path is blocked and the signal arrives after one specular reflection on a surface around the antenna (NLOS): received, with a longer pseudorange.  
+- <a name="carla.GnssSignalStatus.Blocked"></a>**<font color="#f8805a">Blocked</font>**  
+The direct path is blocked and no reflection reaches the antenna (or `nlos_model` is `drop`): not received.  
 
 ---
 
@@ -4523,6 +4614,8 @@ Casts a ray from the specified initial_location to final_location. The function 
         - `initial_location` (_[carla.Location](#carla.Location)_) - The initial position of the ray.  
         - `final_location` (_[carla.Location](#carla.Location)_) - The final position of the ray.  
     - **Return:** _list([carla.LabelledPoint](#carla.LabelledPoint))_  
+- <a name="carla.World.clear_gnss_ephemeris"></a>**<font color="#7fb800">clear_gnss_ephemeris</font>**(<font color="#00a6ed">**self**</font>)  
+Removes the broadcast ephemerides loaded with [carla.World.load_gnss_ephemeris](#carla.World.load_gnss_ephemeris).  
 - <a name="carla.World.clear_sky_light_map"></a>**<font color="#7fb800">clear_sky_light_map</font>**(<font color="#00a6ed">**self**</font>)  
 Removes a sky light map set with `set_sky_light_map()` and restores the real-time atmosphere capture on every sky rig in the level.  
 - <a name="carla.World.enable_environment_objects"></a>**<font color="#7fb800">enable_environment_objects</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**env_objects_ids**</font>, <font color="#00a6ed">**enable**</font>)<button class="SnipetButton" id="carla.World.enable_environment_objects-snipet_button">snippet &rarr;</button>  
@@ -4546,6 +4639,12 @@ Returns whether a sky light map is currently active (set with `set_sky_light_map
 - <a name="carla.World.is_weather_enabled"></a>**<font color="#7fb800">is_weather_enabled</font>**(<font color="#00a6ed">**self**</font>)  
 Returns whether the map has a weather actor, and so whether the weather can be read and set.  
     - **Return:** _bool_  
+- <a name="carla.World.load_gnss_ephemeris"></a>**<font color="#7fb800">load_gnss_ephemeris</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**path**</font>)  
+Reads broadcast ephemerides from RINEX navigation files and adds them to the episode's GNSS satellites, shared by every <b>sensor.other.gnss</b> with `gnss_model` `satellites`. GPS (LNAV), Galileo (I/NAV, F/NAV), QZSS (LNAV) and BeiDou (D1/D2, GEO satellites included) are kept; GLONASS and SBAS are skipped. The satellites move along their broadcast orbits as the simulation time advances. The file is parsed on the client and its orbital elements are sent to the server. Returns the number of ephemeris records sent.  
+    - **Parameters:**
+        - `path` (_str or list(str)_) - RINEX 3.0x/4.0x navigation file(s), on the client's file system.  
+    - **Return:** _int_  
+    - **Note:** <font color="#8E8E8E">_The satellites belong to the episode: loading a new map clears them._</font>  
 - <a name="carla.World.load_map_layer"></a>**<font color="#7fb800">load_map_layer</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**map_layers**</font>)<button class="SnipetButton" id="carla.World.load_map_layer-snipet_button">snippet &rarr;</button>  
 Loads the selected layers to the level. If the layer is already loaded the call has no effect.  
     - **Parameters:**
@@ -4630,6 +4729,14 @@ Returns a list of EnvironmentObject with the requested semantic tag.  The method
     - **Parameters:**
         - `object_type` (_[carla.CityObjectLabel](#carla.CityObjectLabel)_) - Semantic tag of the EnvironmentObjects that are returned.  
     - **Return:** _array([carla.EnvironmentObject](#carla.EnvironmentObject))_  
+- <a name="carla.World.get_gnss_epoch"></a>**<font color="#7fb800">get_gnss_epoch</font>**(<font color="#00a6ed">**self**</font>)  
+Returns the UTC of simulation time zero for the GNSS satellites, as a naive datetime.  
+    - **Return:** _datetime.datetime_  
+    - **Setter:** _[carla.World.set_gnss_epoch](#carla.World.set_gnss_epoch)_  
+- <a name="carla.World.get_gnss_satellites"></a>**<font color="#7fb800">get_gnss_satellites</font>**(<font color="#00a6ed">**self**</font>)  
+Returns the episode's satellites at the current simulation time: id, Earth-fixed position, and azimuth and elevation seen from the map's geo-reference (those below the horizon included).  
+    - **Return:** _list([carla.GnssSatellite](#carla.GnssSatellite))_  
+    - **Setter:** _[carla.World.set_gnss_satellites](#carla.World.set_gnss_satellites)_  
 - <a name="carla.World.get_imu_sensor_gravity"></a>**<font color="#7fb800">get_imu_sensor_gravity</font>**(<font color="#00a6ed">**self**</font>)  
 Returns the gravity magnitude the IMU sensors report.  
     - **Return:** _float<small> - m/s<sup>2</sup></small>_  
@@ -4703,6 +4810,16 @@ Retrieves an object containing weather parameters currently active in the simula
     - **Setter:** _[carla.World.set_weather](#carla.World.set_weather)_  
 
 ##### Setters
+- <a name="carla.World.set_gnss_epoch"></a>**<font color="#7fb800">set_gnss_epoch</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**epoch**</font>)  
+Sets the UTC of simulation time zero for the GNSS satellites: at simulation time t the satellites are where they are at epoch + t. Without it, the epoch is the first clock epoch of the loaded ephemerides.  
+    - **Parameters:**
+        - `epoch` (_datetime.datetime or float_) - UTC as a datetime (a naive one is taken as UTC) or as POSIX seconds.  
+    - **Getter:** _[carla.World.get_gnss_epoch](#carla.World.get_gnss_epoch)_  
+- <a name="carla.World.set_gnss_satellites"></a>**<font color="#7fb800">set_gnss_satellites</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**satellites**</font>)  
+Replaces the satellites placed directly. They stay at a fixed Earth-fixed position; one placed by azimuth and elevation is seen in that direction from the map's geo-reference (and from anywhere on the map within map size / range). A direct satellite with the id of a broadcast one replaces it. An empty list removes them.  
+    - **Parameters:**
+        - `satellites` (_list([carla.GnssSatellite](#carla.GnssSatellite))_)  
+    - **Getter:** _[carla.World.get_gnss_satellites](#carla.World.get_gnss_satellites)_  
 - <a name="carla.World.set_imu_sensor_gravity"></a>**<font color="#7fb800">set_imu_sensor_gravity</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**gravity**</font>)  
 Sets the gravity magnitude the IMU sensors report. It does not change the physics of the simulation.  
     - **Parameters:**

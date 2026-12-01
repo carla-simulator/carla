@@ -162,7 +162,43 @@ raw_image.save_to_disk("path/to/save/converted/image", carla.ColorConverter.Dept
 * __Blueprint:__ sensor.other.gnss
 * __Output:__ [carla.GnssMeasurement](python_api.md#carla.GnssMeasurement) per step (unless `sensor_tick` says otherwise).
 
-Reports current [gnss position](https://www.gsa.europa.eu/european-gnss/what-gnss) of its parent object. This is calculated by adding the metric position to an initial geo reference location defined within the OpenDRIVE map definition.
+Reports current [gnss position](https://www.gsa.europa.eu/european-gnss/what-gnss) of its parent object. It has two models, chosen with `gnss_model`:
+
+* __`noise`__ (default): the metric position is turned into latitude, longitude and altitude with the geo-reference of the OpenDRIVE map, and Gaussian noise and a bias are added. The receiver never loses its fix.
+* __`satellites`__: a measurement-level receiver. Every tick it takes the episode's satellites (see [GNSS satellites](#gnss-satellites)) above `elevation_mask`, traces one ray per satellite from the antenna through the scene and classifies its signal (`carla.GnssSignalStatus`): line of sight; attenuated by vegetation, poles, traffic signs, traffic lights or pedestrians (more code noise); or blocked. With `nlos_model` `reflection`, a blocked satellite can still arrive after one specular reflection on a surface around the antenna, with a longer path (NLOS); with `drop`, it is lost. It then simulates a pseudorange for each received satellite and solves the position with [RTKLIB](https://github.com/rtklibexplorer/RTKLIB)'s single point positioning (`pntpos`: weighted least squares, one clock offset per constellation, RAIM fault exclusion). In urban canyons the satellite count and geometry degrade and reflected signals bias the fix; under bridges and in tunnels the receiver loses its fix.
+
+Satellite positions and clocks, the ionosphere (Klobuchar, from the navigation file when it has the coefficients) and the troposphere (Saastamoinen) are RTKLIB's too, so the pseudoranges are generated with the very models the solver corrects with. They also carry the receiver clock and code noise growing towards the horizon. On top of the models the receiver corrects, what it cannot (`sisre_stddev`, `iono_residual`, `tropo_residual_stddev`) drifts as a first-order Gauss-Markov process with `error_correlation_time`, so the position error wanders slowly instead of jumping every tick. Without a fix, latitude, longitude and altitude are NaN and `fix_status` is `NoFix`.
+
+The traces use the sensor trace channel against complex collision (as the LiDAR), ignoring the vehicle the sensor is mounted on. Mount the antenna on the roof.
+
+#### GNSS satellites
+
+The satellites belong to the episode and are shared by every GNSS sensor. They come from two sources, which can be combined:
+
+```py
+import datetime
+
+# A whole constellation from a RINEX 3/4 navigation file (GPS, Galileo, QZSS
+# and BeiDou). The file is read on the client. The satellites move along
+# their broadcast orbits as the simulation time advances.
+world.load_gnss_ephemeris('PythonAPI/examples/gnss/data/BRDC00WRD_S_20260901200_01H_MN.rnx')
+world.set_gnss_epoch(datetime.datetime(2026, 3, 31, 12, 30))  # UTC at simulation time 0
+
+# Satellites placed directly, fixed in the sky: deterministic test cases
+# ("one satellite low in the east, behind that building"). One with the id of
+# a broadcast satellite replaces it.
+world.set_gnss_satellites([
+    carla.GnssSatellite('X01', azimuth=90.0, elevation=15.0),
+    carla.GnssSatellite('G99', ecef=(-14657587.6, 18534937.6, 11217467.7)),
+])
+
+for sat in world.get_gnss_satellites():  # seen from the map's geo-reference
+    print(sat.id, sat.azimuth, sat.elevation)
+```
+
+Without `set_gnss_epoch()` the epoch is the first clock epoch of the loaded ephemerides. As in RTKLIB, a broadcast ephemeris is used up to 2 hours (GPS, QZSS), 4 hours (Galileo) or 6 hours (BeiDou) from its reference time, and unhealthy satellites are left out, so pick an epoch the file covers. Loading a new map clears the satellites. Daily broadcast files are published by the IGS (for example `BRDC00WRD_S_<yyyy><doy>0000_01D_MN.rnx` from the BKG or CDDIS archives).
+
+On the ROS 2 interface the `NavSatFix` carries the fix status, the constellations used (`service`) and the position covariance (east/north/up): diagonal and known for the noise model, the full covariance of the solution for the satellite model, unknown without a fix.
 
 #### GNSS attributes
 
@@ -175,8 +211,19 @@ Reports current [gnss position](https://www.gsa.europa.eu/european-gnss/what-gns
 | `noise_lat_stddev` | float  | 0.0   | Standard deviation parameter in the noise model for latitude.  |
 | `noise_lon_bias`   | float  | 0.0   | Mean parameter in the noise model for longitude.   |
 | `noise_lon_stddev` | float  | 0.0   | Standard deviation parameter in the noise model for longitude. |
-| `noise_seed`       | int    | 0      | Initializer for a pseudorandom number generator.   |
+| `noise_seed`       | int    | 0      | Initializer for a pseudorandom number generator. Used by both models.   |
 | `sensor_tick`      | float  | 0.0   | Simulation seconds between sensor captures (ticks).            |
+| `gnss_model`       | str    | noise  | `noise` or `satellites`. The `noise_*` attributes other than `noise_seed` apply to `noise` only; the attributes below to `satellites` only. |
+| `elevation_mask`   | float  | 5.0    | Degrees. Satellites lower than this are not tracked. |
+| `nlos_model`       | str    | reflection | `reflection`: a blocked satellite may arrive after one reflection, with a longer pseudorange. `drop`: a blocked satellite is lost. |
+| `pseudorange_noise_stddev` | float | 0.5 | Metres. Code noise at zenith; its variance grows towards the horizon as σ²/2·(1 + 1/sin(elevation)), RTKLIB's measurement model, which also weights the solution. |
+| `sisre_stddev`     | float  | 0.5    | Metres. Broadcast orbit and clock error per satellite. |
+| `iono_residual`    | float  | 0.3    | Standard deviation of the fraction of the ionospheric delay the Klobuchar model leaves uncorrected. |
+| `tropo_residual_stddev` | float | 0.05 | Metres. Zenith tropospheric error left after the Saastamoinen model. |
+| `error_correlation_time` | float | 600.0 | Seconds. Correlation time of the orbit/clock, ionosphere and troposphere errors; 0 makes them white. |
+| `attenuation_noise_factor` | float | 3.0 | Scale of the code noise of an attenuated signal. The solution does not down-weight it (no C/N0 model yet). |
+| `occlusion_distance` | float | 1000.0 | Metres. Length of the rays traced towards the satellites. |
+| `reflection_distance` | float | 200.0 | Metres. Furthest reflecting surface considered. |
 
 <br>
 
@@ -188,9 +235,13 @@ Reports current [gnss position](https://www.gsa.europa.eu/european-gnss/what-gns
 | `frame`            | int   | Frame number when the measurement took place.      |
 | `timestamp`        | double | Simulation time of the measurement in seconds since the beginning of the episode.        |
 | `transform`        | [carla.Transform](<python_api.md#carla.Transform>)  | Location and rotation in world coordinates of the sensor at the time of the measurement. |
-| `latitude`         | double | Latitude of the actor.           |
-| `longitude`        | double | Longitude of the actor.          |
-| `altitude`         | double | Altitude of the actor.           |
+| `latitude`         | double | Latitude of the actor. NaN without a fix.           |
+| `longitude`        | double | Longitude of the actor. NaN without a fix.          |
+| `altitude`         | double | Altitude of the actor. NaN without a fix.           |
+| `fix_status`       | [carla.GnssFixStatus](<python_api.md#carla.GnssFixStatus>) | `Fix`, or `NoFix` (satellite model only). |
+| `position_covariance` | list(float) | Covariance of the position [m²], east/north/up, row major. |
+| `hdop`, `vdop`, `pdop` | float | Dilutions of precision of the satellite solution; NaN otherwise. |
+| `satellites`       | list([carla.GnssSatelliteObservation](<python_api.md#carla.GnssSatelliteObservation>)) | Satellites above the elevation mask: id, azimuth, elevation, signal status, pseudorange, reflection excess path, used in the solution. Empty for the noise model. |
 
 
 
@@ -1373,7 +1424,7 @@ rsu = world.spawn_actor(v2x_bp, carla.Transform(), attach_to=traffic_light)
 *   __Blueprint:__ sensor.other.autoware_gnss
 *   __Output:__ [carla.GnssMeasurement](python_api.md#carla.GnssMeasurement) per step (unless `sensor_tick` says otherwise).
 
-A GNSS receiver for the Autoware stack. In Python it behaves exactly like [sensor.other.gnss](#gnss-sensor), reporting latitude, longitude and altitude with the same noise model. The difference is on the native ROS 2 interface, where it projects the position through the map's MGRS grid and publishes `geometry_msgs/Pose` on `<topic>/pose` and `geometry_msgs/PoseWithCovarianceStamped` on `<topic>/pose_with_covariance`, which is what Autoware's localisation subscribes to. Use the plain GNSS sensor unless you are running Autoware.
+A GNSS receiver for the Autoware stack. In Python it behaves exactly like [sensor.other.gnss](#gnss-sensor), reporting latitude, longitude and altitude with the same noise model. The difference is on the native ROS 2 interface, where it projects the position through the map's MGRS grid and publishes `geometry_msgs/Pose` on `<topic>/pose` and `geometry_msgs/PoseWithCovarianceStamped` on `<topic>/pose_with_covariance`, which is what Autoware's localisation subscribes to. Use the plain GNSS sensor unless you are running Autoware. With `gnss_model` `satellites` (see [GNSS sensor](#gnss-sensor)) the published pose is the solved position instead of the sensor's transform, the covariance carries the solution's position covariance, and nothing is published while the receiver has no fix.
 
 #### Autoware GNSS attributes
 
@@ -1387,6 +1438,7 @@ A GNSS receiver for the Autoware stack. In Python it behaves exactly like [senso
 | `noise_lon_stddev` | float  | 0.0   | Standard deviation parameter in the noise model for longitude. |
 | `noise_seed`       | int    | 0      | Initializer for a pseudorandom number generator.   |
 | `sensor_tick`      | float  | 0.0   | Simulation seconds between sensor captures (ticks).            |
+| `gnss_model`, `elevation_mask`, `nlos_model`, ... | | | The satellite model and its attributes, as for [sensor.other.gnss](#gnss-attributes). |
 
 <br>
 
