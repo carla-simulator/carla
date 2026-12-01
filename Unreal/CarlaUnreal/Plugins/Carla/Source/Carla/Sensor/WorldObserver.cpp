@@ -32,7 +32,7 @@ void FWorldObserver::BroadcastTick(
   carla::SharedBufferView Delta = DeltaBuilder.Build(
       Full,
       FCarlaEngine::GetFrameCounter(),
-      Stream.AreClientsListening(),
+      Stream.AreClientsListening() && (Episode.GetSettings().SnapshotBuilder == ESnapshotBuilderType::Delta),
       [&AsyncStream] { return AsyncStream.PopBufferFromPool(); });
   AsyncStream.SendDelta(std::move(Full), std::move(Delta));
 }

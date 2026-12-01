@@ -237,3 +237,49 @@ class TestSnapshotDelta(SyncSmokeTest):
                 self.assertAlmostEqual(height, yaw, delta=2e-2)
         self.assertAlmostEqual(seen[-1][0], 30.0, delta=2e-3)
         self.assertLess(slow.get_actor(ids[0]).get_transform().location.distance(transform.location), 2e-3)
+
+    def test_whole_snapshots_setting(self):
+        """With WorldSettings.snapshot_builder Whole, and switching to Delta and back, two clients read the same world."""
+        print("TestSnapshotDelta.test_whole_snapshots_setting")
+        settings = self.world.get_settings()
+        self.assertEqual(settings.snapshot_builder, carla.SnapshotBuilderType.Delta)
+        try:
+            settings.snapshot_builder = carla.SnapshotBuilderType.Whole
+            self.world.apply_settings(settings)
+            self.assertEqual(self.world.get_settings().snapshot_builder, carla.SnapshotBuilderType.Whole)
+            ids = self._spawn(8)
+            driving, teleported = ids[:4], ids[4:]
+            self.client.apply_batch_sync(
+                [carla.command.SetSimulatePhysics(i, True) for i in driving]
+                + [carla.command.ApplyVehicleControl(i, carla.VehicleControl(throttle=0.6)) for i in driving], True)
+            worlds = [self.world, late_client(self.testing_address, self.world)[1]]
+            expected = {a.id: a.get_transform() for a in self.world.get_actors(teleported)}
+            rng = random.Random(11)
+            moving = 0
+            for mode in (carla.SnapshotBuilderType.Whole, carla.SnapshotBuilderType.Delta,
+                         carla.SnapshotBuilderType.Whole):
+                settings.snapshot_builder = mode
+                self.world.apply_settings(settings)
+                self.assertEqual(self.world.get_settings().snapshot_builder, mode)
+                for _ in range(40):
+                    actor_id = rng.choice(teleported)
+                    expected[actor_id].location.x += rng.choice((-0.5, 0.25, 1.0))
+                    expected[actor_id].rotation.yaw = rng.choice((-90.0, 0.0, 45.0))
+                    self.client.apply_batch_sync([carla.command.ApplyTransform(actor_id, expected[actor_id])], False)
+                    frame = self.world.tick()
+                    for world in worlds:
+                        wait_for_frame(world, frame)
+                    self._check(worlds, expected)
+                    a, b = (world.get_snapshot() for world in worlds)
+                    self.assertEqual(a.frame, b.frame)
+                    self.assertEqual(len(a), len(b))
+                    for x in a:
+                        y = b.find(x.id)
+                        self.assertEqual(x.get_transform().location, y.get_transform().location)
+                        self.assertEqual(x.get_transform().rotation, y.get_transform().rotation)
+                        self.assertEqual(x.get_velocity(), y.get_velocity())
+                    moving += sum(1 for i in driving if a.find(i).get_velocity().length() > 0.1)
+            self.assertGreater(moving, 0)
+        finally:
+            settings.snapshot_builder = carla.SnapshotBuilderType.Delta
+            self.world.apply_settings(settings)

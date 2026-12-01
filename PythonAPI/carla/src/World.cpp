@@ -45,7 +45,8 @@ namespace rpc {
         << ",max_culling_distance=" << settings.max_culling_distance
         << ",deterministic_ragdolls=" << BoolToStr(settings.deterministic_ragdolls)
         << ",adjust_signs_height_to_ground=" << BoolToStr(settings.adjust_signs_height_to_ground)
-        << ",deterministic_collisions=" << BoolToStr(settings.deterministic_collisions) << ')';
+        << ",deterministic_collisions=" << BoolToStr(settings.deterministic_collisions)
+        << ",snapshot_builder=" << (settings.snapshot_builder == SnapshotBuilderType::Whole ? "Whole" : "Delta") << ')';
     return out;
   }
 
@@ -261,8 +262,14 @@ void export_world() {
     .def(self_ns::str(self_ns::self))
   ;
 
+  // Registered first: the WorldSettings constructor builds its Delta default at import.
+  enum_<cr::SnapshotBuilderType>("SnapshotBuilderType")
+    .value("Whole", cr::SnapshotBuilderType::Whole)
+    .value("Delta", cr::SnapshotBuilderType::Delta)
+  ;
+
   class_<cr::EpisodeSettings>("WorldSettings")
-    .def(init<bool, bool, double, bool, double, int, float, bool, float, float, bool, bool, bool>(
+    .def(init<bool, bool, double, bool, double, int, float, bool, float, float, bool, bool, bool, cr::SnapshotBuilderType>(
         (arg("synchronous_mode")=false,
          arg("no_rendering_mode")=false,
          arg("fixed_delta_seconds")=0.0,
@@ -275,7 +282,8 @@ void export_world() {
          arg("actor_active_distance")=2000.f,
          arg("spectator_as_ego")=true,
          arg("adjust_signs_height_to_ground")=false,
-         arg("deterministic_collisions")=false)))
+         arg("deterministic_collisions")=false,
+         arg("snapshot_builder")=cr::SnapshotBuilderType::Delta)))
     .def_readwrite("synchronous_mode", &cr::EpisodeSettings::synchronous_mode)
     .def_readwrite("no_rendering_mode", &cr::EpisodeSettings::no_rendering_mode)
     .def_readwrite("substepping", &cr::EpisodeSettings::substepping)
@@ -296,6 +304,7 @@ void export_world() {
     .def_readwrite("spectator_as_ego", &cr::EpisodeSettings::spectator_as_ego)
     .def_readwrite("adjust_signs_height_to_ground", &cr::EpisodeSettings::adjust_signs_height_to_ground)
     .def_readwrite("deterministic_collisions", &cr::EpisodeSettings::deterministic_collisions)
+    .def_readwrite("snapshot_builder", &cr::EpisodeSettings::snapshot_builder)
     .def("__eq__", &cr::EpisodeSettings::operator==)
     .def("__ne__", &cr::EpisodeSettings::operator!=)
     .def(self_ns::str(self_ns::self))
