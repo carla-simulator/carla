@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <set>
 
 namespace carla {
@@ -222,9 +223,9 @@ namespace detail {
       direct_positions.push_back(entry.second);
     }
 
-    nav_t broadcast_nav{};
-    broadcast_nav.eph = records.data();
-    broadcast_nav.n = broadcast_nav.nmax = static_cast<int>(records.size());
+    const detail::NavPtr broadcast_nav = detail::NewNav();
+    broadcast_nav->eph = records.data();
+    broadcast_nav->n = broadcast_nav->nmax = static_cast<int>(records.size());
     // Select one record per satellite for the whole table: switching
     // records between epochs would put a step inside the interpolation.
     const gtime_t selection = detail::ToGtime(center);
@@ -234,7 +235,7 @@ namespace detail {
       for (size_t k = 0; k < d.tables.size() && usable; ++k) {
         double rs[6] = {}, dts[2] = {}, var = 0.0;
         int svh = 0;
-        usable = satpos(d.tables[k].time, selection, sat, EPHOPT_BRDC, &broadcast_nav, rs, dts, &var, &svh) &&
+        usable = satpos(d.tables[k].time, selection, sat, EPHOPT_BRDC, broadcast_nav.get(), rs, dts, &var, &svh) &&
             !satexclude(sat, var, svh, nullptr);
         // Precise clocks leave out the relativistic term, which peph2pos()
         // adds back from the position and velocity.
@@ -264,14 +265,14 @@ namespace detail {
     std::sort(d.satellites.begin(), d.satellites.end(),
         [&](int a, int b) { return d.ids.at(a) < d.ids.at(b); });
 
-    d.nav = nav_t{};
-    d.nav.peph = d.tables.data();
-    d.nav.ne = d.nav.nemax = static_cast<int>(d.tables.size());
+    std::memset(d.nav.get(), 0, sizeof(nav_t));
+    d.nav->peph = d.tables.data();
+    d.nav->ne = d.nav->nemax = static_cast<int>(d.tables.size());
     const auto &navigation = constellation.GetNavigationData();
     if (navigation.has_klobuchar) {
       for (int i = 0; i < 4; ++i) {
-        d.nav.ion_gps[i] = navigation.klobuchar_alpha[i];
-        d.nav.ion_gps[4 + i] = navigation.klobuchar_beta[i];
+        d.nav->ion_gps[i] = navigation.klobuchar_alpha[i];
+        d.nav->ion_gps[4 + i] = navigation.klobuchar_beta[i];
       }
     }
   }
@@ -282,7 +283,7 @@ namespace detail {
     const gtime_t time = detail::ToGtime(gpst);
     for (int sat : d.satellites) {
       double rs[6] = {}, dts[2] = {}, var = 0.0;
-      if (!peph2pos(time, sat, &d.nav, 0, rs, dts, &var)) {
+      if (!peph2pos(time, sat, d.nav.get(), 0, rs, dts, &var)) {
         continue;
       }
       SatelliteState state;

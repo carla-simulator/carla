@@ -173,7 +173,7 @@ namespace gnss {
     Propagate(dt, sky, normal);
 
     const ErrorBudget &e = _settings.errors;
-    const nav_t &nav = _ephemerides.GetImpl().nav;
+    const nav_t &nav = *_ephemerides.GetImpl().nav;
     double pos[3], rr[3];
     ToRadians(antenna, pos);
     pos2ecef(pos, rr);

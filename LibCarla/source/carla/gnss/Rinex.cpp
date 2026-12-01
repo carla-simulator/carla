@@ -25,15 +25,23 @@ namespace gnss {
     /// Constellations kept: the ones with Keplerian broadcast orbits.
     constexpr const char *kSystems = "-SYS=GEJC";
 
-    /// A nav_t on the heap (RTKLIB sizes its correction tables per
-    /// satellite: megabytes), with the records RTKLIB allocated freed with it.
-    struct NavDeleter {
-      void operator()(nav_t *nav) const {
-        freenav(nav, 0xFF);
-        delete nav;
+    /// Frees the records RTKLIB's reader allocated in a nav_t.
+    class RecordsOf {
+    public:
+
+      explicit RecordsOf(nav_t &nav) : _nav(nav) {}
+
+      ~RecordsOf() {
+        freenav(&_nav, 0xFF);
       }
+
+      RecordsOf(const RecordsOf &) = delete;
+      RecordsOf &operator=(const RecordsOf &) = delete;
+
+    private:
+
+      nav_t &_nav;
     };
-    using NavPtr = std::unique_ptr<nav_t, NavDeleter>;
 
     std::vector<std::string> Lines(const std::string &text) {
       std::vector<std::string> lines;
@@ -213,7 +221,8 @@ namespace gnss {
       error = "cannot write a temporary file for RTKLIB's RINEX reader";
       return false;
     }
-    NavPtr nav(new nav_t{});
+    const detail::NavPtr nav = detail::NewNav();
+    const RecordsOf records(*nav);
     if (readrnx(file.Path().c_str(), 0, kSystems, nullptr, nav.get(), nullptr) < 0) {
       error = "RTKLIB could not read the RINEX navigation file";
       return false;
@@ -280,7 +289,7 @@ namespace gnss {
       }
     }
     // The records stay owned by the vector: no freenav().
-    auto nav = std::make_unique<nav_t>();
+    const detail::NavPtr nav = detail::NewNav();
     nav->eph = records.data();
     nav->n = nav->nmax = static_cast<int>(records.size());
     uniqnav(nav.get());

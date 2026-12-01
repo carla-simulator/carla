@@ -26,7 +26,12 @@
 
 #include <rtklib.h>
 
+#include "carla/Exception.h"
+
 #include <cstdint>
+#include <cstdlib>
+#include <memory>
+#include <new>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -49,6 +54,26 @@ namespace detail {
   /// model does not use (GLONASS, SBAS, NavIC).
   bool FromRtklib(const eph_t &eph, rpc::GnssEphemeris &record);
 
+  /// Frees a NewNav() nav_t, not the arrays it points to.
+  struct NavDeleter {
+    void operator()(nav_t *nav) const {
+      std::free(nav);
+    }
+  };
+
+  using NavPtr = std::unique_ptr<nav_t, NavDeleter>;
+
+  /// A zeroed nav_t on the heap. RTKLIB's nav_t is half a megabyte: two on
+  /// the stack overflow a Windows thread (1 MB), so never put one there, nor
+  /// build one by value (nav_t{} can be a stack temporary).
+  inline NavPtr NewNav() {
+    auto *nav = static_cast<nav_t *>(std::calloc(1u, sizeof(nav_t)));
+    if (nav == nullptr) {
+      throw_exception(std::bad_alloc());
+    }
+    return NavPtr(nav);
+  }
+
   /// The code a single-frequency receiver tracks: L1 C/A, E1, QZSS L1 C/A,
   /// BeiDou B1I.
   uint8_t TrackedCode(int sat);
@@ -62,7 +87,7 @@ namespace detail {
   /// position every satellite, and lets the pseudoranges be generated with
   /// the very model the solver uses.
   struct Ephemerides::Impl {
-    nav_t nav{};
+    detail::NavPtr nav = detail::NewNav();
     std::vector<peph_t> tables;
     /// RTKLIB satellite number -> id ("G05", or the id a direct satellite
     /// was placed with).
