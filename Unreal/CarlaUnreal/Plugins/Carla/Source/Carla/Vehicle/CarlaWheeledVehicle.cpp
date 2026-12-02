@@ -177,6 +177,13 @@ void ACarlaWheeledVehicle::BeginPlay()
     // Update physics in the Ackermann Controller
     AckermannController.UpdateVehiclePhysics(this);
   }
+  // The navmesh is static: don't rebuild each moving part's nav element.
+  TArray<UPrimitiveComponent *> Primitives;
+  GetComponents(Primitives, true);
+  for (UPrimitiveComponent *Primitive : Primitives)
+  {
+    Primitive->SetCanEverAffectNavigation(false);
+  }
   AddReferenceToManager();
 }
 

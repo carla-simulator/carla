@@ -123,6 +123,7 @@
 * **Optimized the DVS camera** grayscale conversion, about 8x faster in log mode and 4x in linear, with bit-identical output.
 * **Pedestrians are cheaper to move**: a walker no longer refreshes overlaps on every body of its physics asset each time it moves or animates, and a walker teleported by the client-side crowd or the replayer drops its capsule and trigger boxes from scene queries. Keeping AI walkers and replayed actors visible to sensors (#10068) therefore costs about 4% of the tick with 150 walkers and 40 vehicles on Town10HD instead of 25%, and about 6% while replaying them.
 * **Made volumetric clouds cheaper** at the Epic and Cine quality levels, with no visible difference (`r.VolumetricRenderTarget.Mode=2`).
+* **Moving vehicles no longer update the navigation system**: once a vehicle begins play, none of its parts counts as relevant for navigation, so Unreal stops building a new navigation element for each collidable part every time it moves. CARLA's navmeshes are built offline and never rebuilt while the simulation runs, so walkers find the same paths as before; vehicles placed in a level still count when a navmesh is built in the editor. On Town10HD_Opt with 99 Traffic Manager vehicles, a hero on autopilot and 100 walkers, the median `world.tick()` goes from 97.3 to 95.3 ms. In 300-tick runs every actor followed the same trajectory as before, on Town10HD_Opt and on Town13, where walkers navigate on the server.
 
 #### Sensors and content
 
