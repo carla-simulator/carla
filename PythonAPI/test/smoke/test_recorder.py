@@ -197,6 +197,50 @@ class TestRecorder(SyncSmokeTest):
             'stop_replayer(keep_actors=False) after the replay ended left the '
             'replayed vehicle behind')
 
+    def test_replay_end_vehicle_at_rest_reports_traffic_light(self):
+        """A vehicle the replay leaves at rest still finds its trigger boxes."""
+        log_path = self._log_path('replay_end_traffic_light.log')
+        lights = sorted(self.world.get_actors().filter('traffic.traffic_light'), key=lambda light: light.id)
+        for light in lights:
+            light.set_state(carla.TrafficLightState.Red)
+        self.world.freeze_all_traffic_lights(True)
+        approaches = [w for light in lights for stop in light.get_stop_waypoints()[:1]
+                      for w in stop.previous(25.0)[:1] if not w.is_junction]
+        self.assertGreater(len(approaches), 0, 'no traffic light with a straight approach')
+        start = approaches[0].transform
+        start.location.z += 0.5
+        blueprint = self.world.get_blueprint_library().find('vehicle.lincoln.mkz')
+        tm = self.client.get_trafficmanager()
+        tm.set_synchronous_mode(True)
+        try:
+            self.client.start_recorder(log_path)
+            vehicle = self.world.spawn_actor(blueprint, start)
+            # The Traffic Manager stops it at the red light, inside its box.
+            vehicle.set_autopilot(True, tm.get_port())
+            ticks = 0
+            while ticks < 600 and not (vehicle.is_at_traffic_light() and vehicle.get_velocity().length() < 0.01):
+                self.world.tick()
+                ticks += 1
+            # Settle: a replayed vehicle still moving finds the box anyway.
+            for _ in range(60):
+                self.world.tick()
+            ticks += 60
+            stopped_at_light = vehicle.is_at_traffic_light()
+            self.client.stop_recorder()
+            vehicle.destroy()
+        finally:
+            tm.set_synchronous_mode(False)
+        self.assertTrue(stopped_at_light, 'the vehicle never stopped at the red light')
+
+        self.client.replay_file(log_path, 0.0, 0.0, 0)
+        # Past the end of the log: the replayer stops itself and keeps actors.
+        for _ in range(ticks + 60):
+            self.world.tick()
+        replayed = self.world.get_actors().filter('vehicle.*')
+        self.assertEqual(len(replayed), 1)
+        self.assertTrue(
+            replayed[0].is_at_traffic_light(),
+            'a replayed vehicle at rest lost its traffic light when the replay ended')
 
     def _replayed_vehicle(self):
         vehicles = self.world.get_actors().filter('vehicle.*')
