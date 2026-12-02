@@ -271,6 +271,7 @@
 
 #### Python API and client
 
+* Fixed **crosswalk zones placed off the crosswalk** on roads with a `<laneOffset>` and for crosswalks with a non-zero `t` (#10367), in `Map.get_crosswalks()` and the crosswalk meshes built from it. The outline was placed from lane 0, which `<laneOffset>` moves off the reference line OpenDRIVE gives `s` and `t` on, and `t` was stepped along the crosswalk's own heading, so a crosswalk crossing the road at `hdg` = 90 degrees moved along the road instead of across it.
 * Fixed native buffer growth reading beyond its previous allocation and losing its contents when an oversized resize is rejected.
 * Fixed **scripts crashing at exit while callbacks are registered** (segmentation fault or `Fatal Python error: gilstate_tss_set`, about one exit in three on Python 3.14, e.g. `automatic_control.py`): CARLA's client threads kept calling `on_tick` and sensor callbacks into an interpreter that was being finalized. The `carla` module now stops them through an `atexit` hook and waits for the callbacks already running.
 * `Client.apply_batch_sync()`, `apply_batch()` and `get_required_files()` now release the GIL while they wait for the server, so sensor callbacks keep running meanwhile.
