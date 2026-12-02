@@ -210,6 +210,7 @@
 
 #### Simulation and content
 
+* Fixed `LogCarla: Error: ... has no SM assigned to the ISM` being logged on every map load (#10411). An instanced static mesh component without a mesh has nothing to bound, and maps ship such components, so the bounding-box pass now skips it with a Verbose message instead of an error, before looking up the missing mesh.
 * Fixed **traffic lights and signs placed with `<positionInertial>` spawning underground**, sunk by their OpenDRIVE `zOffset`, their mounting height above the road. Spawning at road level took the `zOffset` off every signal's transform, but only the transform of a signal placed by `s` and `t` has it added in; an inertial transform is the position the file gives. The `zOffset` now comes off only where it was added (`carla::road::Signal::IsUsingInertialPosition()`).
 * Fixed the **trigger boxes of traffic lights and of stop, yield and speed-limit signs on left-hand traffic roads**: they sat at the junction entrance instead of 3 m before it, so vehicles saw a red light late, and fast ones entered the junction on red. The boxes now step back along the lane's direction of travel.
 * Fixed the editor startup automation test `UObject.Class AttemptToFindUninitializedScriptStructMembers` logging `LogClass: Error: ... is not initialized properly` (#10410): the `UPROPERTY` members of `FStreetMapRoad`, `FStreetMapBuilding`, `FStreetMapRoadRef`, `FRoadSignInfo` and `FHitDisplacementEntry` now have default initializers.
