@@ -3371,7 +3371,8 @@ Traffic signs appearing in the simulation except for traffic lights. These have 
 
 ### Instance Variables
 - <a name="carla.TrafficSign.trigger_volume"></a>**<font color="#f8805a">trigger_volume</font>**  
-A [carla.BoundingBox](#carla.BoundingBox) situated near a traffic sign where the [carla.Actor](#carla.Actor) who is inside can know about it.  
+A [carla.BoundingBox](#carla.BoundingBox) situated near a traffic sign where the [carla.Actor](#carla.Actor) who is inside can know about it, relative to the sign. A sign placed from the OpenDRIVE file has one box per lane, and this is only the first of them.
+<b>Deprecated:</b> use get_trigger_volumes().  
 
 ### Methods
 
@@ -3385,6 +3386,10 @@ Returns the OpenDRIVE id of this traffic sign.
 - <a name="carla.TrafficSign.get_stop_waypoints"></a>**<font color="#7fb800">get_stop_waypoints</font>**(<font color="#00a6ed">**self**</font>)  
 Returns a list of waypoints indicating the stop position for the traffic sign. These waypoints are computed from the trigger volume of the sign that indicates where a vehicle should stop.  
     - **Return:** _list([carla.Waypoint](#carla.Waypoint))_  
+- <a name="carla.TrafficSign.get_trigger_volumes"></a>**<font color="#7fb800">get_trigger_volumes</font>**(<font color="#00a6ed">**self**</font>)  
+Returns every trigger box of the traffic sign, in world coordinates. A [carla.Actor](#carla.Actor) inside any of them is affected by the sign. A sign placed from the OpenDRIVE file has one box per lane it controls.  
+    - **Return:** _list([carla.BoundingBox](#carla.BoundingBox))_  
+    - **Warning:** <font color="#ED2F2F">_This method does call the simulator._</font>  
 
 ---
 

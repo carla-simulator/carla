@@ -102,6 +102,7 @@
 #### API changes
 
 * **Renamed `carla.Waypoint.get_right_lane`/`get_left_lane` to `get_right_waypoint`/`get_left_waypoint`**, and `carla.GeoOffsetTransform.ApplyTransformation` to `apply_transform`. The old names still work and raise a `DeprecationWarning`.
+* **Added `carla.TrafficSign.get_trigger_volumes()` and deprecated `trigger_volume`**: a traffic light or sign placed from the OpenDRIVE file has one trigger box per lane, and `trigger_volume` only returns the first, relative to the sign. `get_trigger_volumes()` returns every box, in world coordinates, as the simulator has them. `trigger_volume` still works and raises a `DeprecationWarning`; replace it with `get_trigger_volumes()`.
 * **Corrected the pitch and roll rotation order** in the geometry types, and added `carla.Velocity`, `carla.AngularVelocity`, `carla.Acceleration`, `carla.Quaternion` and right-handed vector conversions. Clients that compensated for the wrong order must remove that workaround.
 * **`actor.destroy()` now always asks the server**, so a handle returned by `spawn_actor()` reports `is_alive` True until a newer snapshot arrives. Scripts that polled `is_alive` to detect "not yet spawned" must use `world.wait_for_tick()`/`tick()` instead.
 * **Renamed the `static.prop.bike helmet` blueprint to `static.prop.bikehelmet`**, the only blueprint id that contained a space.

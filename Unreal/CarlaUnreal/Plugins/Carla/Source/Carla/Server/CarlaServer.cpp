@@ -35,6 +35,7 @@
 #include "Carla/Actor/ActorData.h"
 #include "Carla/Util/BoundingBoxCalculator.h"
 #include "Carla/Game/CarlaHUD.h"
+#include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "ProceduralMeshComponent.h"
@@ -3475,6 +3476,45 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
           static_cast<uint8>(carla::rpc::CityObjectLabel::TrafficLight));
       return MakeVectorFromTArray<cg::BoundingBox>(Result);
     }
+  };
+
+  BIND_SYNC(get_trigger_volumes) << [this](
+      const cr::ActorId ActorId) -> R<std::vector<cg::BoundingBox>>
+  {
+    REQUIRE_CARLA_EPISODE();
+    FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
+    if (!CarlaActor)
+    {
+      return RespondError(
+          "get_trigger_volumes",
+          ECarlaServerResponse::ActorNotFound,
+          " Actor Id: " + FString::FromInt(ActorId));
+    }
+    if (CarlaActor->IsDormant())
+    {
+      return RespondError(
+          "get_trigger_volumes",
+          ECarlaServerResponse::FunctionNotAvailableWhenDormant,
+          " Actor Id: " + FString::FromInt(ActorId));
+    }
+    ATrafficSignBase* TrafficSign = Cast<ATrafficSignBase>(CarlaActor->GetActor());
+    if (!TrafficSign)
+    {
+      return RespondError(
+          "get_trigger_volumes",
+          ECarlaServerResponse::NotATrafficSign,
+          " Actor Id: " + FString::FromInt(ActorId));
+    }
+    // Every box of the sign, in world space; the blueprint may leave null entries.
+    TArray<FBoundingBox> Result;
+    for (UBoxComponent* Box : TrafficSign->GetTriggerVolumes())
+    {
+      if (Box != nullptr)
+      {
+        Result.Add({Box->GetComponentLocation(), Box->GetScaledBoxExtent(), Box->GetComponentRotation()});
+      }
+    }
+    return MakeVectorFromTArray<cg::BoundingBox>(Result);
   };
 
   // ~~ GBuffer tokens ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
