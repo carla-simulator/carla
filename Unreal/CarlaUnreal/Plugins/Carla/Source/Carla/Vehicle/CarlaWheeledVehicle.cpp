@@ -268,7 +268,7 @@ void ACarlaWheeledVehicle::ActivateVehicleLightComponents()
   {
     const FString ClassName = GetClass()->GetName();
     bHasSavedVehicleLightDefault = ULightDefaultsJsonUtils::LoadVehicleLightDefault(
-        ClassName, SavedVehicleLightIntensity, SavedVehicleLightGroupIntensity);
+        ClassName, SavedVehicleLightIntensity, SavedVehicleSirenIntensity, SavedVehicleLightGroupIntensity);
   }
   ApplyVehicleLightDefaultsForCurrentState();
 }
@@ -294,7 +294,8 @@ void ACarlaWheeledVehicle::ApplyVehicleLightDefaultsForCurrentState()
   TMap<FString, float> MaterialGroupValue;
   for (const TPair<FString, bool>& Pair : GroupOn)
   {
-    MaterialGroupValue.Add(Pair.Key, Pair.Value ? SavedVehicleLightIntensity : 0.0f);
+    const float OnValue = Pair.Key == TEXT("Special1") ? SavedVehicleSirenIntensity : SavedVehicleLightIntensity;
+    MaterialGroupValue.Add(Pair.Key, Pair.Value ? OnValue : 0.0f);
   }
 
   ULightDefaultsJsonUtils::ApplyVehicleLightsRuntimeState(
