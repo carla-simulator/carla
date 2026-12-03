@@ -7,6 +7,7 @@
 #pragma once
 
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 
 namespace carla {
@@ -41,10 +42,31 @@ namespace traffic_manager {
       return map.find(key) != map.end();
     }
 
-    const Value &GetValue(const Key &key) const {
+    /// Copy of the value stored for @a key, or std::nullopt if there is none.
+    /// The lookup and the copy happen under one lock, so a concurrent
+    /// AddEntry or RemoveEntry cannot invalidate the value while it is read.
+    std::optional<Value> TryGet(const Key &key) const {
 
       std::scoped_lock<std::mutex> lock(map_mutex);
-      return map.at(key);
+      const auto it = map.find(key);
+      if (it == map.end()) {
+        return std::nullopt;
+      }
+      return it->second;
+    }
+
+    /// Removes the entry for @a key and returns its value, or std::nullopt if
+    /// there is none, under one lock.
+    std::optional<Value> Take(const Key &key) {
+
+      std::scoped_lock<std::mutex> lock(map_mutex);
+      const auto it = map.find(key);
+      if (it == map.end()) {
+        return std::nullopt;
+      }
+      std::optional<Value> value{std::move(it->second)};
+      map.erase(it);
+      return value;
     }
 
     void RemoveEntry(const Key &key) {
