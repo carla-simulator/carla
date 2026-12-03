@@ -303,6 +303,12 @@ protected:
 
   virtual void SetUpSceneCaptureComponents(TArrayView<USceneCaptureComponent2D_CARLA*> SceneCaptures) {}
 
+  /// False for sensors whose output never reads scene colour; their faces skip volumetric clouds while SkyLighting is off.
+  virtual bool ReadsSceneColor() const
+  {
+    return true;
+  }
+
   /// Colour written to pixels the lens maps no ray to (LUT1D beyond its last
   /// sample). Black for colour and label sensors; the depth sensor overrides
   /// it with white, which decodes to the far plane.
