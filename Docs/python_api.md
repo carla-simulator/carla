@@ -3003,6 +3003,17 @@ Sensor's transform when the data was generated.
 
 ---
 
+## carla.SnapshotBuilderType<a name="carla.SnapshotBuilderType"></a>
+How the server builds the world snapshot it sends to the clients on every tick. Set it in [carla.WorldSettings.snapshot_builder](#carla.WorldSettings.snapshot_builder).  
+
+### Instance Variables
+- <a name="carla.SnapshotBuilderType.Whole"></a>**<font color="#f8805a">Whole</font>**  
+Every client gets the whole snapshot of every frame.  
+- <a name="carla.SnapshotBuilderType.Delta"></a>**<font color="#f8805a">Delta</font>**  
+A client that has the previous frame gets only what changed since it; a client that missed a frame gets the whole snapshot, and so does every client on a frame that spawns or destroys actors. This is the default.  
+
+---
+
 ## carla.TextureColor<a name="carla.TextureColor"></a>
 Class representing a texture object to be uploaded to the server. Pixel format is RGBA, uint8 per channel.  
 
@@ -4772,9 +4783,11 @@ Has no effect. It configured the spectator's influence on tile loading in the le
 When enabled, OpenDRIVE-generated traffic signs and traffic lights are moved onto the ground below them after spawning, and their trigger volumes keep their position. Only generated actors are moved, never signs placed by hand in the level. It is false by default. Enabling it also adjusts the signs that are already spawned, so it can be enabled at any time. Disabling it stops further adjustment but does not move adjusted signs back. On a World Partition map the ground streams in around the streaming source, so each sign is adjusted when the cell below it becomes resident. The flag is kept by a map load with `reset_settings=False`, and it reads true on a map whose traffic light manager enables it.  
 - <a name="carla.WorldSettings.deterministic_collisions"></a>**<font color="#f8805a">deterministic_collisions</font>** (_bool_)  
 When enabled, collisions repeat exactly from one run to the next, so a synchronous simulation that contains them does too. By default the physics engine can detect a contact one frame earlier or later depending on how fast the server runs, and the same crash then ends differently. It is false by default because it costs physics time: around 15-25% more per tick with a hundred vehicles in no-rendering mode, and no measurable difference with rendering. It takes effect when a map is loaded, so apply it and then call [carla.Client.reload_world](#carla.Client.reload_world) or [carla.Client.load_world](#carla.Client.load_world) with `reset_settings=False`; a load with `reset_settings=True` turns it off again. See the snippet of [carla.WorldSettings.__init__](#carla.WorldSettings.__init__) and [Physics determinism](core_synchrony.md#physics-determinism).  
+- <a name="carla.WorldSettings.snapshot_builder"></a>**<font color="#f8805a">snapshot_builder</font>** (_[carla.SnapshotBuilderType](#carla.SnapshotBuilderType)_)  
+How the server sends the world snapshot to the clients on every tick. With `Delta`, the default, a client that received the previous frame gets only what changed since it, and a client that missed a frame gets the whole snapshot. With `Whole`, every client gets the whole snapshot on every tick, which costs more bytes and client decode time but no delta pass on the server. It takes effect on the next tick, and clients read both kinds alike.  
 
 ### Methods
-- <a name="carla.WorldSettings.__init__"></a>**<font color="#7fb800">\__init__</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**synchronous_mode**=False</font>, <font color="#00a6ed">**no_rendering_mode**=False</font>, <font color="#00a6ed">**fixed_delta_seconds**=0.0</font>, <font color="#00a6ed">**max_culling_distance**=0.0</font>, <font color="#00a6ed">**deterministic_ragdolls**=False</font>, <font color="#00a6ed">**tile_stream_distance**=3000</font>, <font color="#00a6ed">**actor_active_distance**=2000</font>, <font color="#00a6ed">**spectator_as_ego**=True</font>, <font color="#00a6ed">**adjust_signs_height_to_ground**=False</font>, <font color="#00a6ed">**deterministic_collisions**=False</font>)<button class="SnipetButton" id="carla.WorldSettings.__init__-snipet_button">snippet &rarr;</button>  
+- <a name="carla.WorldSettings.__init__"></a>**<font color="#7fb800">\__init__</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**synchronous_mode**=False</font>, <font color="#00a6ed">**no_rendering_mode**=False</font>, <font color="#00a6ed">**fixed_delta_seconds**=0.0</font>, <font color="#00a6ed">**max_culling_distance**=0.0</font>, <font color="#00a6ed">**deterministic_ragdolls**=False</font>, <font color="#00a6ed">**tile_stream_distance**=3000</font>, <font color="#00a6ed">**actor_active_distance**=2000</font>, <font color="#00a6ed">**spectator_as_ego**=True</font>, <font color="#00a6ed">**adjust_signs_height_to_ground**=False</font>, <font color="#00a6ed">**deterministic_collisions**=False</font>, <font color="#00a6ed">**snapshot_builder**=[carla.SnapshotBuilderType.Delta](#carla.SnapshotBuilderType.Delta)</font>)<button class="SnipetButton" id="carla.WorldSettings.__init__-snipet_button">snippet &rarr;</button>  
 Creates an object containing desired settings that could later be applied through [carla.World](#carla.World) and its method __<font color="#7fb800">apply_settings()</font>__.  
     - **Parameters:**
         - `synchronous_mode` (_bool_) - Set this to true to enable client-server synchrony.  
@@ -4787,6 +4800,7 @@ Creates an object containing desired settings that could later be applied throug
         - `spectator_as_ego` (_bool_) - Has no effect. It configured the legacy tiled large maps, and it is kept so that scripts which set it keep working.  
         - `adjust_signs_height_to_ground` (_bool_) - Set this to true to move OpenDRIVE-generated traffic signs and traffic lights onto the ground below them after spawning.  
         - `deterministic_collisions` (_bool_) - Set this to true for collisions that repeat exactly between runs. Takes effect at the next map load that keeps the settings (`reset_settings=False`).  
+        - `snapshot_builder` (_[carla.SnapshotBuilderType](#carla.SnapshotBuilderType)_) - Set this to [carla.SnapshotBuilderType.Whole](#carla.SnapshotBuilderType.Whole) to send the whole world snapshot on every tick instead of deltas.  
 
 ##### Dunder methods
 - <a name="carla.WorldSettings.__eq__"></a>**<font color="#7fb800">\__eq__</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**other**=[carla.WorldSettings](#carla.WorldSettings)</font>)  
