@@ -69,3 +69,55 @@ class TestAckermannControl(SyncSmokeTest):
                     f'with fixed_delta_seconds={delta_seconds} the vehicle moved '
                     f'{distance:.2f} m in {DRIVE_SECONDS:.0f} s towards '
                     f'{TARGET_SPEED:.0f} m/s')
+
+
+    def test_not_cancelled_by_idle_relaxation(self):
+        """An idle Relaxation write must not cancel Ackermann control (#10429)."""
+        blueprint = self.world.get_blueprint_library().find('vehicle.lincoln.mkz')
+        blueprint.set_attribute('sticky_control', 'false')
+        vehicle = self.world.spawn_actor(blueprint, self.straight_spawn_point())
+        try:
+            for _ in range(int(round(SETTLE_SECONDS / 0.05))):
+                self.world.tick()
+            start = vehicle.get_location()
+            for _ in range(int(round(DRIVE_SECONDS / 0.05))):
+                vehicle.apply_ackermann_control(
+                    carla.VehicleAckermannControl(speed=TARGET_SPEED))
+                self.world.tick()
+            distance = vehicle.get_location().distance(start)
+            self.assertGreater(
+                distance, MIN_DISTANCE,
+                f'the vehicle moved {distance:.2f} m in {DRIVE_SECONDS:.0f} s towards '
+                f'{TARGET_SPEED:.0f} m/s: the idle Relaxation write cancelled Ackermann control')
+        finally:
+            vehicle.destroy()
+            self.world.tick()
+
+
+class TestAckermannControlOrder(SyncSmokeTest):
+    """Between RPC writers (equal priority) the later command wins."""
+
+    def setUp(self):
+        super().setUp()
+        blueprint = self.world.get_blueprint_library().find('vehicle.lincoln.mkz')
+        spawn_point = self.world.get_map().get_spawn_points()[0]
+        self.vehicle = self.world.spawn_actor(blueprint, spawn_point)
+        for _ in range(20):
+            self.world.tick()
+
+    def tearDown(self):
+        self.vehicle.destroy()
+        self.world.tick()
+        super().tearDown()
+
+    def test_ackermann_replaces_vehicle_control(self):
+        """An Ackermann command sent after apply_control in the same tick wins."""
+        self.vehicle.apply_control(carla.VehicleControl(brake=1.0))
+        self.world.tick()
+        self.vehicle.apply_control(carla.VehicleControl(steer=-0.5, brake=0.9))
+        self.vehicle.apply_ackermann_control(
+            carla.VehicleAckermannControl(steer=0.3, speed=TARGET_SPEED))
+        self.world.tick()
+        control = self.vehicle.get_control()
+        self.assertEqual(control.brake, 0.0)
+        self.assertGreater(control.steer, 0.0)

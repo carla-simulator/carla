@@ -1089,23 +1089,33 @@ void ACarlaWheeledVehicle::SetCenterOfMass(UChaosWheeledVehicleMovementComponent
 
 void ACarlaWheeledVehicle::ApplyVehicleControl(const FVehicleControl& Control, EVehicleInputPriority Priority)
 {
+  if (InputControl.Priority > Priority)
+  {
+    return;
+  }
+
   if (bAckermannControlActive) {
     AckermannController.Reset();
   }
   bAckermannControlActive = false;
+  AccelerationControl->Deactivate();
 
-  if (InputControl.Priority <= Priority)
-  {
-    InputControl.Control = Control;
-    InputControl.Priority = Priority;
-  }
+  InputControl.Control = Control;
+  InputControl.Priority = Priority;
 }
 
 void ACarlaWheeledVehicle::ApplyVehicleAckermannControl(const FVehicleAckermannControl& AckermannControl, EVehicleInputPriority Priority)
 {
+  if (InputControl.Priority > Priority)
+  {
+    return;
+  }
+
+  AccelerationControl->Deactivate();
   bAckermannControlActive = true;
   LastAppliedAckermannControl = AckermannControl;
   AckermannController.SetTargetPoint(AckermannControl);
+  InputControl.Priority = Priority;
 }
 
 void ACarlaWheeledVehicle::ActivateVelocityControl(const FVector& Velocity)
@@ -1128,8 +1138,13 @@ void ACarlaWheeledVehicle::DeactivateAccelerationControl()
   AccelerationControl->Deactivate();
 }
 
-void ACarlaWheeledVehicle::ApplyVehicleAccelerationControl(float LongitudinalAccelerationMps2, float Steer, float SteerSpeed)
+void ACarlaWheeledVehicle::ApplyVehicleAccelerationControl(float LongitudinalAccelerationMps2, float Steer, float SteerSpeed, EVehicleInputPriority Priority)
 {
+  if (InputControl.Priority > Priority)
+  {
+    return;
+  }
+
   if (bAckermannControlActive)
   {
     AckermannController.Reset();
@@ -1142,7 +1157,7 @@ void ACarlaWheeledVehicle::ApplyVehicleAccelerationControl(float LongitudinalAcc
   AccelerationControl->Activate(AccelerationCmps2);
 
   InputControl.Control.Steer = Steer;
-  InputControl.Priority = EVehicleInputPriority::User;
+  InputControl.Priority = Priority;
 }
 
 FVehicleTelemetryData ACarlaWheeledVehicle::GetVehicleTelemetryData() const
