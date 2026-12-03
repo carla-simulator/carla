@@ -19,7 +19,7 @@
 #include "Carla/Sensor/CustomV2XSensor.h"
 #include "Carla/Sensor/SceneCaptureSensor.h"
 #include "Carla/Sensor/SceneCaptureSensor_WideAngleLens.h"
-#include "Carla/Sensor/WorldObserver.h"
+#include "Carla/Sensor/WholeSnapshotBuilder.h"
 #include "Carla/Walker/WalkerController.h"
 #include "Carla/Walker/WalkerBase.h"
 #include "Carla/Weather/SkyLightMap.h"
@@ -35,6 +35,7 @@
 #include "Carla/Actor/ActorData.h"
 #include "Carla/Util/BoundingBoxCalculator.h"
 #include "Carla/Game/CarlaHUD.h"
+#include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "ProceduralMeshComponent.h"
@@ -1200,22 +1201,22 @@ void FCarlaServer::FPimpl::BindActions()
   };
 
   // The actors left out of the episode state because they cannot move (see
-  // FWorldObserver::IsStaticActor) or follow their walker (see
-  // FWorldObserver::FollowsItsWalker); clients call this when the episode
+  // FWholeSnapshotBuilder::IsStaticActor) or follow their walker (see
+  // FWholeSnapshotBuilder::FollowsItsWalker); clients call this when the episode
   // state says the set changed.
   BIND_SYNC(get_static_actors) << [this]() -> R<std::vector<cr::StaticActor>>
   {
     REQUIRE_CARLA_EPISODE();
     // The next episode state then carries the version of the list sent here.
-    FWorldObserver::MarkStaticActorsChanged();
+    FWholeSnapshotBuilder::MarkStaticActorsChanged();
     const FActorRegistry &Registry = Episode->GetActorRegistry();
     std::vector<cr::StaticActor> Result;
     for (auto &&It : Registry)
     {
       const FCarlaActor *View = It.Value.Get();
       uint32 WalkerId = 0u;
-      if (View != nullptr && (FWorldObserver::IsStaticActor(*View) ||
-                              FWorldObserver::FollowsItsWalker(*View, Registry, WalkerId)))
+      if (View != nullptr && (FWholeSnapshotBuilder::IsStaticActor(*View) ||
+                              FWholeSnapshotBuilder::FollowsItsWalker(*View, Registry, WalkerId)))
       {
         cr::StaticActor Item;
         Item.id = View->GetActorId();
@@ -1223,7 +1224,7 @@ void FCarlaServer::FPimpl::BindActions()
         Item.parent_id = WalkerId;
         if (View->GetActorType() == FCarlaActor::ActorType::TrafficLight)
         {
-          FWorldObserver::GetTrafficLightConstants(*View, Registry, Item);
+          FWholeSnapshotBuilder::GetTrafficLightConstants(*View, Registry, Item);
         }
         else
         {
@@ -1334,7 +1335,7 @@ void FCarlaServer::FPimpl::BindActions()
     // We need to force the actor state change, since dormant actors
     //  will ignore the FCarlaActor destruction
     CarlaActor->SetActorState(cr::ActorState::PendingKill);
-    FWorldObserver::MarkStaticActorsChanged();
+    FWholeSnapshotBuilder::MarkStaticActorsChanged();
     if (!Episode->DestroyActor(ActorId))
     {
       RESPOND_ERROR("internal error: unable to destroy actor");
@@ -3478,6 +3479,45 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
           static_cast<uint8>(carla::rpc::CityObjectLabel::TrafficLight));
       return MakeVectorFromTArray<cg::BoundingBox>(Result);
     }
+  };
+
+  BIND_SYNC(get_trigger_volumes) << [this](
+      const cr::ActorId ActorId) -> R<std::vector<cg::BoundingBox>>
+  {
+    REQUIRE_CARLA_EPISODE();
+    FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
+    if (!CarlaActor)
+    {
+      return RespondError(
+          "get_trigger_volumes",
+          ECarlaServerResponse::ActorNotFound,
+          " Actor Id: " + FString::FromInt(ActorId));
+    }
+    if (CarlaActor->IsDormant())
+    {
+      return RespondError(
+          "get_trigger_volumes",
+          ECarlaServerResponse::FunctionNotAvailableWhenDormant,
+          " Actor Id: " + FString::FromInt(ActorId));
+    }
+    ATrafficSignBase* TrafficSign = Cast<ATrafficSignBase>(CarlaActor->GetActor());
+    if (!TrafficSign)
+    {
+      return RespondError(
+          "get_trigger_volumes",
+          ECarlaServerResponse::NotATrafficSign,
+          " Actor Id: " + FString::FromInt(ActorId));
+    }
+    // Every box of the sign, in world space; the blueprint may leave null entries.
+    TArray<FBoundingBox> Result;
+    for (UBoxComponent* Box : TrafficSign->GetTriggerVolumes())
+    {
+      if (Box != nullptr)
+      {
+        Result.Add({Box->GetComponentLocation(), Box->GetScaledBoxExtent(), Box->GetComponentRotation()});
+      }
+    }
+    return MakeVectorFromTArray<cg::BoundingBox>(Result);
   };
 
   // ~~ GBuffer tokens ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -18,9 +18,14 @@ namespace client {
 
     explicit TrafficSign(ActorInitializer init) : Actor(std::move(init)) {}
 
+    /// Deprecated, use GetTriggerVolumes(): this is only the first box, in the
+    /// sign's frame, read once when the sign was registered.
     const geom::BoundingBox &GetTriggerVolume() const {
       return ActorState::GetBoundingBox();
     }
+
+    /// Every trigger box of the sign, in world space, read from the simulator.
+    std::vector<geom::BoundingBox> GetTriggerVolumes() const;
 
     carla::road::SignId GetSignId() const;
 

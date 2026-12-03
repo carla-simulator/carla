@@ -20,9 +20,11 @@
 
 #include <pugixml.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace carla::road;
 using namespace carla::road::element;
@@ -568,4 +570,95 @@ TEST(road, signal_transform_holds_zoffset_only_without_position_inertial) {
   EXPECT_NEAR(inertial.GetTransform().location.x, 10.0f, 1e-4f);
   EXPECT_NEAR(inertial.GetTransform().location.y, 5.0f, 1e-4f);
   EXPECT_NEAR(inertial.GetTransform().location.z, 1.0f, 1e-4f);
+}
+
+// Minimal OpenDRIVE with a single straight road (id=1) along +x whose lane 0
+// is moved 1.75 m off the reference line by <laneOffset>, carrying two
+// crosswalks that cross the road (hdg = pi/2): "20" on the reference line
+// (t = 0) and "21" 1.6 m to its right (t = -1.6). OpenDRIVE gives an object's
+// s and t on the reference line, before the laneOffset, and its t is lateral
+// to the road whatever its own heading.
+static constexpr const char* kCrosswalkLaneOffsetXodr = R"(<?xml version="1.0" encoding="UTF-8"?>
+<OpenDRIVE>
+    <header revMajor="1" revMinor="4" name="" version="1" date="2026-01-01T00:00:00" north="0.0" south="0.0" east="0.0" west="0.0" vendor="CARLA"/>
+    <road name="Road 1" length="4.0e+1" id="1" junction="-1">
+        <planView>
+            <geometry s="0.0" x="0.0" y="0.0" hdg="0.0" length="4.0e+1">
+                <line/>
+            </geometry>
+        </planView>
+        <elevationProfile>
+            <elevation s="0.0" a="0.0" b="0.0" c="0.0" d="0.0"/>
+        </elevationProfile>
+        <lanes>
+            <laneOffset s="0.0" a="1.75" b="0.0" c="0.0" d="0.0"/>
+            <laneSection s="0.0">
+                <center>
+                    <lane id="0" type="none" level="false"/>
+                </center>
+                <right>
+                    <lane id="-1" type="driving" level="false">
+                        <width sOffset="0.0" a="3.5" b="0.0" c="0.0" d="0.0"/>
+                    </lane>
+                </right>
+            </laneSection>
+        </lanes>
+        <objects>
+            <object id="20" name="Crosswalk_20" type="crosswalk" s="20.0" t="0.0" zOffset="0.0" hdg="1.5707963267948966" pitch="0.0" roll="0.0" orientation="none" length="6.0" width="4.0" height="0.0">
+                <outline>
+                    <cornerLocal u="3.0" v="2.0" z="0.0" height="0.0"/>
+                    <cornerLocal u="3.0" v="-2.0" z="0.0" height="0.0"/>
+                    <cornerLocal u="-3.0" v="-2.0" z="0.0" height="0.0"/>
+                    <cornerLocal u="-3.0" v="2.0" z="0.0" height="0.0"/>
+                    <cornerLocal u="3.0" v="2.0" z="0.0" height="0.0"/>
+                </outline>
+            </object>
+            <object id="21" name="Crosswalk_21" type="crosswalk" s="10.0" t="-1.6" zOffset="0.0" hdg="1.5707963267948966" pitch="0.0" roll="0.0" orientation="none" length="6.0" width="4.0" height="0.0">
+                <outline>
+                    <cornerLocal u="3.0" v="2.0" z="0.0" height="0.0"/>
+                    <cornerLocal u="3.0" v="-2.0" z="0.0" height="0.0"/>
+                    <cornerLocal u="-3.0" v="-2.0" z="0.0" height="0.0"/>
+                    <cornerLocal u="-3.0" v="2.0" z="0.0" height="0.0"/>
+                    <cornerLocal u="3.0" v="2.0" z="0.0" height="0.0"/>
+                </outline>
+            </object>
+        </objects>
+    </road>
+</OpenDRIVE>
+)";
+
+TEST(road, crosswalk_zones_ignore_lane_offset_and_object_heading_for_t) {
+  std::string xodr = kCrosswalkLaneOffsetXodr;
+  auto map = OpenDriveParser::Load(xodr);
+  ASSERT_TRUE(map.has_value());
+
+  // Five corners per crosswalk, the last closing the outline.
+  const auto zones = map->GetAllCrosswalkZones();
+  ASSERT_EQ(zones.size(), 10u);
+  struct Box { float min_x, max_x, min_y, max_y; };
+  std::vector<Box> boxes;
+  for (size_t i = 0u; i < zones.size(); i += 5u) {
+    Box box{zones[i].x, zones[i].x, zones[i].y, zones[i].y};
+    for (size_t j = i; j < i + 5u; ++j) {
+      box.min_x = std::min(box.min_x, zones[j].x);
+      box.max_x = std::max(box.max_x, zones[j].x);
+      box.min_y = std::min(box.min_y, zones[j].y);
+      box.max_y = std::max(box.max_y, zones[j].y);
+    }
+    boxes.push_back(box);
+  }
+  std::sort(boxes.begin(), boxes.end(),
+      [](const Box &a, const Box &b) { return a.min_x < b.min_x; });
+
+  // CARLA's y is OpenDRIVE's -y, so t = -1.6 is y = +1.6. Each outline spans
+  // its v = +-2 along the road and its u = +-3, widened by 1 m per side to
+  // reach the sidewalks, across it.
+  const float expected_y[] = {1.6f, 0.0f};
+  const float expected_x[] = {10.0f, 20.0f};
+  for (size_t i = 0u; i < boxes.size(); ++i) {
+    EXPECT_NEAR(0.5f * (boxes[i].min_x + boxes[i].max_x), expected_x[i], 1e-3f);
+    EXPECT_NEAR(0.5f * (boxes[i].min_y + boxes[i].max_y), expected_y[i], 1e-3f);
+    EXPECT_NEAR(boxes[i].max_x - boxes[i].min_x, 4.0f, 1e-3f);
+    EXPECT_NEAR(boxes[i].max_y - boxes[i].min_y, 8.0f, 1e-3f);
+  }
 }
