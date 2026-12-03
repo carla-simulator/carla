@@ -37,9 +37,22 @@ if (NOT TARGET Carla::carla-client)
     NO_DEFAULT_PATH
     REQUIRED
   )
+  # RTKLIB's own system dependencies, as the rtklib target links them.
+  if (WIN32)
+    set (Carla_RTKLIB_SYSTEM_LIBRARIES ws2_32 winmm)
+  else ()
+    include (CMakeFindDependencyMacro)
+    find_dependency (Threads)
+    find_library (Carla_RTKLIB_MATH_LIBRARY m)
+    set (Carla_RTKLIB_SYSTEM_LIBRARIES Threads::Threads)
+    if (Carla_RTKLIB_MATH_LIBRARY)
+      list (APPEND Carla_RTKLIB_SYSTEM_LIBRARIES "${Carla_RTKLIB_MATH_LIBRARY}")
+    endif ()
+  endif ()
   add_library (Carla::rtklib STATIC IMPORTED)
   set_target_properties (Carla::rtklib PROPERTIES
     IMPORTED_LOCATION             "${Carla_RTKLIB_LIBRARY}"
+    INTERFACE_LINK_LIBRARIES      "${Carla_RTKLIB_SYSTEM_LIBRARIES}"
   )
 
   find_library (Carla_CLIENT_LIBRARY

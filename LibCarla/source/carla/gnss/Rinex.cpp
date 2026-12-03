@@ -14,7 +14,9 @@
 #include <fstream>
 #include <memory>
 #include <random>
+#include <set>
 #include <sstream>
+#include <tuple>
 #include <vector>
 
 namespace carla {
@@ -96,8 +98,9 @@ namespace gnss {
     /// so far) does not know. The legacy messages keep the record lines of
     /// RINEX 3, so the text RTKLIB reads keeps those (GPS/QZSS LNAV, Galileo
     /// I/NAV and F/NAV, BeiDou D1/D2) untouched and drops every other record.
-    /// The GPS Klobuchar coefficients, in "> ION G LNAV" records RTKLIB
-    /// cannot see, are read into @a out.
+    /// The GPS Klobuchar coefficients, in "> ION G<nn> LNAV" records (the
+    /// field after ION is the transmitting satellite) RTKLIB cannot see, are
+    /// read into @a out.
     std::string LegacyRecords(
         const std::vector<std::string> &lines,
         size_t body,
@@ -121,7 +124,8 @@ namespace gnss {
         std::string record, id, message;
         fields >> record >> id >> message;
         keep = record == "EPH" && !id.empty() && IsLegacyMessage(id[0], message);
-        if (record == "ION" && id == "G" && message == "LNAV" && i + 3u < lines.size()) {
+        if (record == "ION" && !id.empty() && id[0] == 'G' && message == "LNAV" &&
+            i + 3u < lines.size()) {
           // alpha0-2 after the epoch; alpha3, beta0-2; beta3.
           double v[8];
           const bool ok =
@@ -223,6 +227,9 @@ namespace gnss {
     }
     const detail::NavPtr nav = detail::NewNav();
     const RecordsOf records(*nav);
+    // readrnx() returns -1 only when out of memory, and 0 both when it cannot
+    // open or read the file and when the body holds no record it kept: the
+    // contents decide below.
     if (readrnx(file.Path().c_str(), 0, kSystems, nullptr, nav.get(), nullptr) < 0) {
       error = "RTKLIB could not read the RINEX navigation file";
       return false;
@@ -244,6 +251,13 @@ namespace gnss {
       if (detail::FromRtklib(nav->eph[i], record)) {
         data.ephemerides.push_back(std::move(record));
       }
+    }
+    // A file with only its ionosphere header is still worth reading;
+    // nothing at all means RTKLIB failed or every record was skipped.
+    if (data.ephemerides.empty() && !data.has_klobuchar) {
+      error = "RTKLIB read no GPS (LNAV), Galileo (I/NAV, F/NAV), QZSS (LNAV) or "
+          "BeiDou (D1/D2) ephemeris from the RINEX navigation file";
+      return false;
     }
     MergeNavigationData(out, data);
     return true;
@@ -276,34 +290,39 @@ namespace gnss {
       into.klobuchar_alpha = from.klobuchar_alpha;
       into.klobuchar_beta = from.klobuchar_beta;
     }
-    // RTKLIB's uniqnav() sorts the records and keeps one per satellite, toe
-    // and IODE (for Galileo, one per I/NAV and F/NAV clock). It reallocates
-    // the record array, so the array is malloc'ed and freed by freenav().
-    std::vector<eph_t> records;
+    // One record per satellite, toe and IODE (for Galileo, one per I/NAV and
+    // F/NAV clock), as RTKLIB's uniqnav() intends. uniqnav() itself sorts by
+    // transmission time first and compares neighbours only, so the same
+    // record received at another time (overlapping or multi-station files)
+    // would be kept twice: compare every pair of keys instead, keeping the
+    // earliest transmission.
+    std::vector<rpc::GnssEphemeris> records;
+    records.reserve(into.ephemerides.size() + from.ephemerides.size());
     const std::vector<rpc::GnssEphemeris> *sources[] = {&into.ephemerides, &from.ephemerides};
     for (const auto *source : sources) {
       for (const auto &record : *source) {
         eph_t eph;
         if (detail::ToRtklib(record, eph)) {
-          records.push_back(eph);
+          records.push_back(record);
         }
       }
     }
-    const detail::NavPtr nav = detail::NewNav();
-    const RecordsOf owned(*nav);
-    if (!records.empty()) {
-      nav->eph = static_cast<eph_t *>(std::malloc(sizeof(eph_t) * records.size()));
-      if (nav->eph == nullptr) {
-        throw_exception(std::bad_alloc());
-      }
-      std::memcpy(nav->eph, records.data(), sizeof(eph_t) * records.size());
-      nav->n = nav->nmax = static_cast<int>(records.size());
-      uniqnav(nav.get());
-    }
+    // Galileo F/NAV (bit 8) or E5a (bit 1) data source, as uniqeph() tells
+    // the two clocks apart.
+    const auto clock_set = [](const rpc::GnssEphemeris &eph) {
+      return eph.System() == 'E' && (eph.code & ((1 << 8) | (1 << 1))) != 0 ? 1 : 0;
+    };
+    std::stable_sort(records.begin(), records.end(),
+        [&](const rpc::GnssEphemeris &a, const rpc::GnssEphemeris &b) {
+          if (a.ttr != b.ttr) return a.ttr < b.ttr;
+          if (a.toe != b.toe) return a.toe < b.toe;
+          if (a.sat != b.sat) return a.sat < b.sat;
+          return clock_set(a) < clock_set(b);
+        });
+    std::set<std::tuple<std::string, double, int32_t, int>> seen;
     into.ephemerides.clear();
-    for (int i = 0; i < nav->n; ++i) {
-      rpc::GnssEphemeris record;
-      if (detail::FromRtklib(nav->eph[i], record)) {
+    for (auto &record : records) {
+      if (seen.emplace(record.sat, record.toe, record.iode, clock_set(record)).second) {
         into.ephemerides.push_back(std::move(record));
       }
     }

@@ -191,12 +191,13 @@ world.set_gnss_satellites([
     carla.GnssSatellite('X01', azimuth=90.0, elevation=15.0),
     carla.GnssSatellite('G99', ecef=(-14657587.6, 18534937.6, 11217467.7)),
 ])
+# A satellite closer to the Earth's centre than its equatorial radius is refused.
 
 for sat in world.get_gnss_satellites():  # seen from the map's geo-reference
     print(sat.id, sat.azimuth, sat.elevation)
 ```
 
-Without `set_gnss_epoch()` the epoch is the first clock epoch of the loaded ephemerides. As in RTKLIB, a broadcast ephemeris is used up to 2 hours (GPS, QZSS), 4 hours (Galileo) or 6 hours (BeiDou) from its reference time, and unhealthy satellites are left out, so pick an epoch the file covers. Loading a new map clears the satellites. Daily broadcast files are published by the IGS (for example `BRDC00WRD_S_<yyyy><doy>0000_01D_MN.rnx` from the BKG or CDDIS archives).
+Without `set_gnss_epoch()` the epoch is the earliest time from which the most loaded satellites have a usable ephemeris for at least ten minutes. As in RTKLIB, a broadcast ephemeris is used up to 2 hours (GPS, QZSS), 4 hours (Galileo) or 6 hours (BeiDou) from its reference time, and unhealthy satellites are left out, so pick an epoch the file covers. Loading a new map clears the satellites. Daily broadcast files are published by the IGS (for example `BRDC00WRD_S_<yyyy><doy>0000_01D_MN.rnx` from the BKG or CDDIS archives).
 
 On the ROS 2 interface the `NavSatFix` carries the fix status, the constellations used (`service`) and the position covariance (east/north/up): diagonal and known for the noise model when it has a non-zero standard deviation (unknown otherwise, as before), the full covariance of the solution for the satellite model, unknown without a fix.
 
@@ -214,7 +215,7 @@ On the ROS 2 interface the `NavSatFix` carries the fix status, the constellation
 | `noise_seed`       | int    | 0      | Initializer for a pseudorandom number generator. Used by both models.   |
 | `sensor_tick`      | float  | 0.0   | Simulation seconds between sensor captures (ticks).            |
 | `gnss_model`       | str    | noise  | `noise` or `satellites`. The `noise_*` attributes other than `noise_seed` apply to `noise` only; the attributes below to `satellites` only. |
-| `elevation_mask`   | float  | 5.0    | Degrees. Satellites lower than this are not tracked. |
+| `elevation_mask`   | float  | 5.0    | Degrees, clamped to [0, 90]. Satellites lower than this are not tracked. At most 96 satellites (RTKLIB's `MAXOBS`), the highest, enter the solution. |
 | `nlos_model`       | str    | reflection | `reflection`: a blocked satellite may arrive after one reflection, with a longer pseudorange. `drop`: a blocked satellite is lost. |
 | `pseudorange_noise_stddev` | float | 0.5 | Metres. Code noise at zenith; its variance grows towards the horizon as σ²/2·(1 + 1/sin(elevation)), RTKLIB's measurement model, which also weights the solution. |
 | `sisre_stddev`     | float  | 0.5    | Metres. Broadcast orbit and clock error per satellite. |

@@ -4032,7 +4032,13 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       (std::vector<cr::GnssSatellite> Satellites) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
-    Episode->GetGnssConstellation().SetDirectSatellites(Satellites, Episode->GetGeoReference());
+    std::string Error;
+    if (!Episode->GetGnssConstellation().SetDirectSatellites(
+            Satellites, Episode->GetGeoReference(), &Error))
+    {
+      const FString Message = cr::ToFString(Error);
+      RESPOND_ERROR_FSTRING(Message);
+    }
     return R<void>::Success();
   };
 

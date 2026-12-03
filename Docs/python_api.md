@@ -1425,7 +1425,7 @@ WGS-84 Earth-centred, Earth-fixed position, in double precision.
         - `azimuth` (_float<small> - degrees</small>_)  
         - `elevation` (_float<small> - degrees</small>_)  
         - `ecef` (_[carla.Vector3D](#carla.Vector3D) or tuple(float, float, float)<small> - meters</small>_) - Earth-fixed position, instead of azimuth and elevation. A [carla.Vector3D](#carla.Vector3D) holds single-precision floats; pass a tuple for full precision.  
-        - `range` (_float<small> - meters</small>_) - Distance of a satellite placed by azimuth and elevation. Only the direction matters for occlusion.  
+        - `range` (_float<small> - meters</small>_) - Distance of a satellite placed by azimuth and elevation. Only the direction matters for occlusion, but the satellite must end up farther from the Earth's centre than the WGS-84 equatorial radius, or [carla.World.set_gnss_satellites](#carla.World.set_gnss_satellites) refuses it.  
 
 ##### Dunder methods
 - <a name="carla.GnssSatellite.__str__"></a>**<font color="#7fb800">\__str__</font>**(<font color="#00a6ed">**self**</font>)  
@@ -4811,12 +4811,12 @@ Retrieves an object containing weather parameters currently active in the simula
 
 ##### Setters
 - <a name="carla.World.set_gnss_epoch"></a>**<font color="#7fb800">set_gnss_epoch</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**epoch**</font>)  
-Sets the UTC of simulation time zero for the GNSS satellites: at simulation time t the satellites are where they are at epoch + t. Without it, the epoch is the first clock epoch of the loaded ephemerides.  
+Sets the UTC of simulation time zero for the GNSS satellites: at simulation time t the satellites are where they are at epoch + t. Without it, the epoch is the earliest time from which the most loaded satellites have a broadcast ephemeris RTKLIB uses (within its age limits) for at least ten minutes, not the file's first clock epoch, where most records are still too far from their reference time.  
     - **Parameters:**
         - `epoch` (_datetime.datetime or float_) - UTC as a datetime (a naive one is taken as UTC) or as POSIX seconds.  
     - **Getter:** _[carla.World.get_gnss_epoch](#carla.World.get_gnss_epoch)_  
 - <a name="carla.World.set_gnss_satellites"></a>**<font color="#7fb800">set_gnss_satellites</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**satellites**</font>)  
-Replaces the satellites placed directly. They stay at a fixed Earth-fixed position; one placed by azimuth and elevation is seen in that direction from the map's geo-reference (and from anywhere on the map within map size / range). A direct satellite with the id of a broadcast one replaces it. An empty list removes them.  
+Replaces the satellites placed directly. They stay at a fixed Earth-fixed position; one placed by azimuth and elevation is seen in that direction from the map's geo-reference (and from anywhere on the map within map size / range). A direct satellite with the id of a broadcast one replaces it. An empty list removes them. A satellite closer to the Earth's centre than the WGS-84 equatorial radius (6378137 m), which RTKLIB would ignore, is refused with an error and nothing changes; place one by azimuth and elevation with a range of hundreds of kilometres at least.  
     - **Parameters:**
         - `satellites` (_list([carla.GnssSatellite](#carla.GnssSatellite))_)  
     - **Getter:** _[carla.World.get_gnss_satellites](#carla.World.get_gnss_satellites)_  

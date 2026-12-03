@@ -62,6 +62,16 @@ namespace gnss {
       return opt;
     }
 
+    /// Masks below the horizon would hand pntpos() more observations than
+    /// its stack arrays hold; above 90 degrees nothing is tracked.
+    ReceiverSettings Sanitized(ReceiverSettings settings) {
+      if (!std::isfinite(settings.elevation_mask_deg)) {
+        settings.elevation_mask_deg = 5.0;
+      }
+      settings.elevation_mask_deg = std::clamp(settings.elevation_mask_deg, 0.0, 90.0);
+      return settings;
+    }
+
   } // namespace
 
   double ErrorBudget::Noise(double elevation_deg) const {
@@ -70,7 +80,11 @@ namespace gnss {
   }
 
   Receiver::Receiver(ReceiverSettings settings)
-    : _settings(settings) {}
+    : _settings(Sanitized(settings)) {}
+
+  void Receiver::SetSettings(const ReceiverSettings &settings) {
+    _settings = Sanitized(settings);
+  }
 
   void Receiver::Reset() {
     _errors.clear();
@@ -182,7 +196,8 @@ namespace gnss {
 
     csd::GnssData data;
     data.satellites.reserve(sky.size());
-    std::vector<obsd_t> observations;
+    // Observations with the elevation they were received at.
+    std::vector<std::pair<double, obsd_t>> received;
     for (size_t i = 0; i < sky.size(); ++i) {
       const SkySatellite &sat = sky[i];
       const SignalPath path = i < paths.size() ? paths[i] : SignalPath{};
@@ -237,7 +252,19 @@ namespace gnss {
       obs.code[0] = code;
       obs.P[0] = pseudorange;
       obs.SNR[0] = kSignalStrength;
-      observations.push_back(obs);
+      received.emplace_back(sat.elevation, obs);
+    }
+    // pntpos() keeps per-observation arrays of MAXOBS entries on its stack:
+    // hand it the highest satellites only.
+    if (received.size() > static_cast<size_t>(MAXOBS)) {
+      std::partial_sort(received.begin(), received.begin() + MAXOBS, received.end(),
+          [](const auto &a, const auto &b) { return a.first > b.first; });
+      received.resize(MAXOBS);
+    }
+    std::vector<obsd_t> observations;
+    observations.reserve(received.size());
+    for (const auto &entry : received) {
+      observations.push_back(entry.second);
     }
     std::sort(observations.begin(), observations.end(),
         [](const obsd_t &a, const obsd_t &b) { return a.sat < b.sat; });

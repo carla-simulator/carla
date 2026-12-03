@@ -35,8 +35,10 @@ namespace gnss {
       std::string &error);
 
   /// Merge @a from into @a into: the ephemerides are put together (a record
-  /// of the same satellite, toe and IODE is kept once, as RTKLIB's uniqnav()
-  /// does) and the header fields of @a from win when it has them.
+  /// of the same satellite, toe and IODE, and for Galileo the same I/NAV or
+  /// F/NAV clock, is kept once, the earliest transmitted, whatever its
+  /// transmission time) and the header fields of @a from win when it has
+  /// them.
   void MergeNavigationData(rpc::GnssNavigationData &into, const rpc::GnssNavigationData &from);
 
 } // namespace gnss

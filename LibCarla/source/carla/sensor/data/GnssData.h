@@ -70,6 +70,13 @@ namespace data {
   };
 
   /// What a GNSS sensor sends each tick.
+  ///
+  /// The wire layout starts with latitude, longitude and altitude, flat, as
+  /// the stream of the GNSS sensor always carried them (a packed
+  /// geom::GeoLocation), and appends the rest: msgpack arrays ignore the
+  /// elements a reader does not know and leave the ones it misses at their
+  /// defaults, so clients and servers from before the satellite model still
+  /// read each other (a fix, no covariance, no satellites).
   struct GnssData {
     geom::GeoLocation geo_location;
     GnssFixStatus fix_status = GnssFixStatus::Fix;
@@ -83,7 +90,9 @@ namespace data {
     /// Satellites above the elevation mask; empty for the noise model.
     std::vector<GnssSatelliteObservation> satellites;
 
-    MSGPACK_DEFINE_ARRAY(geo_location, fix_status, position_covariance, hdop, vdop, pdop, satellites);
+    MSGPACK_DEFINE_ARRAY(
+        geo_location.latitude, geo_location.longitude, geo_location.altitude,
+        fix_status, position_covariance, hdop, vdop, pdop, satellites);
   };
 
 } // namespace data

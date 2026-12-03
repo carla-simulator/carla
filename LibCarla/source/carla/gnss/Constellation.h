@@ -24,6 +24,10 @@ namespace gnss {
   class Constellation {
   public:
 
+    /// Smallest distance from the Earth's centre RTKLIB accepts for a
+    /// satellite [m]: the WGS-84 equatorial radius.
+    static constexpr double kMinSatelliteRadius = kWgs84A;
+
     /// Add the records of RINEX navigation data to the loaded ones.
     void LoadNavigationData(const rpc::GnssNavigationData &data);
 
@@ -36,16 +40,20 @@ namespace gnss {
     /// Replace the directly placed satellites. Those given by azimuth and
     /// elevation are placed as seen from @a reference (the map's
     /// geo-reference). A direct satellite with the id of a broadcast one
-    /// replaces it.
-    void SetDirectSatellites(
+    /// replaces it. Every satellite must be farther from the Earth's centre
+    /// than kMinSatelliteRadius (RTKLIB ignores closer ones); otherwise
+    /// nothing changes, @a error says which and false is returned.
+    bool SetDirectSatellites(
         const std::vector<rpc::GnssSatellite> &satellites,
-        const Geodetic &reference);
+        const Geodetic &reference,
+        std::string *error = nullptr);
 
     /// UTC (POSIX seconds) of simulation time zero.
     void SetEpoch(double utc_posix);
 
-    /// The UTC of simulation time zero: the one set, else the first clock
-    /// epoch of the loaded ephemerides, else 2026-01-01T00:00:00Z.
+    /// The UTC of simulation time zero: the one set, else the earliest time
+    /// at which the most loaded satellites have an ephemeris RTKLIB uses
+    /// (within its age limits), else 2026-01-01T00:00:00Z.
     double GetEpoch() const;
 
     bool HasExplicitEpoch() const {
@@ -86,6 +94,9 @@ namespace gnss {
     bool _has_epoch = false;
 
     double _epoch_utc = 0.0;
+
+    /// GPST of the default epoch for the loaded ephemerides.
+    double _default_epoch_gpst = 0.0;
 
     uint64_t _revision = 0u;
   };

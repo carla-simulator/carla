@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cmath>
 #include <random>
+#include <set>
 #include <string>
 
 namespace cg = carla::gnss;
@@ -153,7 +154,7 @@ TEST(gnss, rinex_klobuchar) {
   const std::string rinex4 =
       "     4.01           N: GNSS NAV DATA    M: Mixed            RINEX VERSION / TYPE\n"
       "                                                            END OF HEADER\n"
-      "> ION G LNAV\n"
+      "> ION G21 LNAV\n"
       "    2026 03 31 00 00 00 2.142041921616e-08 7.450580596924e-09-1.192092895508e-07\n"
       "     1.192092895508e-07 1.269760000000e+05 0.000000000000e+00-2.621440000000e+05\n"
       "     1.966080000000e+05 0.000000000000e+00\n";
@@ -198,10 +199,10 @@ TEST(gnss, rinex4_keeps_the_legacy_records) {
       "     1.000000000000e+04 1.000000000000e+00 0.000000000000e+00 0.000000000000e+00\n"
       "     1.000000000000e+04 1.000000000000e+00 0.000000000000e+00 1.000000000000e+00\n"
       "     1.000000000000e+04 1.000000000000e+00 0.000000000000e+00 0.000000000000e+00\n"
-      "> STO G GPUT\n"
+      "> STO G21 LNAV\n"
       "    2026 03 31 14 00 00 GPUT\n"
       "     2.232000000000e+05 1.000000000000e-09 0.000000000000e+00 0.000000000000e+00\n"
-      "> EOP G LNAV\n"
+      "> EOP G21 LNAV\n"
       "    2026 03 31 14 00 00 1.000000000000e-06 0.000000000000e+00 0.000000000000e+00\n"
       "                        1.000000000000e-06 0.000000000000e+00 0.000000000000e+00\n"
       "     2.232000000000e+05 1.000000000000e-01 0.000000000000e+00 0.000000000000e+00\n"
@@ -307,9 +308,24 @@ TEST(gnss, epoch_defaults_to_the_ephemerides) {
   ASSERT_TRUE(cg::ReadRinexNavigationFile(SampleRinex(), data, error)) << error;
   cg::Constellation constellation;
   constellation.LoadNavigationData(data);
-  // First toc of the file: 2026-03-31T11:40:00 GPST.
-  EXPECT_DOUBLE_EQ(constellation.GetEpoch(),
-      Posix(2026, 3, 31, 11, 40) - 18.0);
+  // Not the first toc of the file (11:40 GPST), where RTKLIB rejects the GPS
+  // records (toe 14:00, more than 2 hours away) and the Galileo ones not yet
+  // issued: a time at which every constellation resolves.
+  const double epoch = constellation.GetEpoch();
+  EXPECT_GT(epoch, Posix(2026, 3, 31, 11, 40) - 18.0);
+  std::set<char> systems;
+  size_t count = 0u;
+  for (const auto &sat : constellation.Describe(constellation.GpsTime(0.0), kTokyo)) {
+    systems.insert(sat.id[0]);
+    ++count;
+  }
+  EXPECT_EQ(systems, (std::set<char>{'C', 'E', 'G', 'J'}));
+  // More satellites than at the first toc.
+  cg::Constellation first = constellation;
+  first.SetEpoch(Posix(2026, 3, 31, 11, 40) - 18.0);
+  EXPECT_GT(count, first.Describe(first.GpsTime(0.0), kTokyo).size());
+  // And they stay for ten minutes.
+  EXPECT_EQ(constellation.Describe(constellation.GpsTime(600.0), kTokyo).size(), count);
   constellation.SetEpoch(SampleUtc());
   EXPECT_DOUBLE_EQ(constellation.GetEpoch(), SampleUtc());
 }
@@ -533,4 +549,143 @@ TEST(gnss, measurement_serialization) {
   EXPECT_EQ(back.satellites[0].status, csd::GnssSignalStatus::Reflected);
   EXPECT_DOUBLE_EQ(back.satellites[0].pseudorange, 37123456.789);
   EXPECT_TRUE(back.satellites[0].used);
+}
+
+TEST(gnss, measurement_wire_format_is_backward_compatible) {
+  // A server from before the satellite model sends a packed GeoLocation:
+  // read as a fix, without covariance, DOPs or satellites.
+  const carla::geom::GeoLocation legacy{35.0, 139.0, 40.0};
+  const carla::Buffer old_stream = carla::MsgPack::Pack(legacy);
+  const auto data = carla::MsgPack::UnPack<csd::GnssData>(old_stream);
+  EXPECT_EQ(data.geo_location, legacy);
+  EXPECT_EQ(data.fix_status, csd::GnssFixStatus::Fix);
+  EXPECT_EQ(data.position_covariance, (std::array<double, 9>{}));
+  EXPECT_TRUE(std::isnan(data.hdop));
+  EXPECT_TRUE(data.satellites.empty());
+
+  // A client from before reads the position of the new stream.
+  csd::GnssData full;
+  full.geo_location = carla::geom::GeoLocation{-33.9, 18.4, 1200.0};
+  full.position_covariance[0] = 4.0;
+  full.hdop = 0.9f;
+  csd::GnssSatelliteObservation sat;
+  sat.id = "G05";
+  full.satellites.push_back(sat);
+  const carla::Buffer new_stream = carla::MsgPack::Pack(full);
+  EXPECT_EQ(carla::MsgPack::UnPack<carla::geom::GeoLocation>(new_stream), full.geo_location);
+}
+
+TEST(gnss, receiver_caps_the_observations_handed_to_rtklib) {
+  // More satellites than pntpos() has room for (MAXOBS, 96): the highest
+  // ones are used and the solution still holds.
+  std::vector<carla::rpc::GnssSatellite> sats;
+  for (int i = 0; i < 120; ++i) {
+    const double azimuth = std::fmod(i * 137.508, 360.0);
+    const double elevation = 10.0 + 75.0 * (i % 12) / 11.0;
+    sats.push_back(carla::rpc::GnssSatellite::FromDirection(
+        "X" + std::to_string(100 + i), azimuth, elevation));
+  }
+  cg::Constellation constellation;
+  ASSERT_TRUE(constellation.SetDirectSatellites(sats, kTokyo));
+  constellation.SetEpoch(SampleUtc());
+  const double gpst = constellation.GpsTime(0.0);
+  cg::Receiver receiver(Noiseless());
+  const auto sky = receiver.Sky(constellation, gpst, kTokyo);
+  ASSERT_GT(sky.size(), 96u);
+  std::mt19937 engine(7);
+  std::normal_distribution<double> unit;
+  const csd::GnssData data = receiver.Measure(constellation, gpst, 0.0, kTokyo, sky,
+      std::vector<cg::SignalPath>(sky.size()), [&]() { return unit(engine); });
+  ASSERT_EQ(data.fix_status, csd::GnssFixStatus::Fix);
+  size_t used = 0u;
+  float lowest_used = 90.0f;
+  float highest_unused = 0.0f;
+  for (const auto &sat : data.satellites) {
+    if (sat.used) {
+      ++used;
+      lowest_used = std::min(lowest_used, sat.elevation);
+    } else {
+      highest_unused = std::max(highest_unused, sat.elevation);
+    }
+  }
+  EXPECT_GT(used, 4u);
+  EXPECT_LE(used, 96u);
+  EXPECT_LE(highest_unused, lowest_used);
+}
+
+TEST(gnss, receiver_clamps_the_elevation_mask) {
+  cg::ReceiverSettings settings = Noiseless();
+  settings.elevation_mask_deg = -90.0;
+  cg::Receiver receiver(settings);
+  EXPECT_DOUBLE_EQ(receiver.GetSettings().elevation_mask_deg, 0.0);
+  const cg::Constellation constellation = SampleConstellation();
+  for (const auto &sat : receiver.Sky(constellation, constellation.GpsTime(0.0), kTokyo)) {
+    EXPECT_GE(sat.elevation, 0.0);
+  }
+  settings.elevation_mask_deg = 120.0;
+  receiver.SetSettings(settings);
+  EXPECT_DOUBLE_EQ(receiver.GetSettings().elevation_mask_deg, 90.0);
+}
+
+TEST(gnss, direct_satellites_inside_the_earth_are_refused) {
+  cg::Constellation constellation;
+  ASSERT_TRUE(constellation.SetDirectSatellites(
+      {carla::rpc::GnssSatellite::FromDirection("X01", 90.0, 15.0)}, kTokyo));
+  const uint64_t revision = constellation.GetRevision();
+  std::string error;
+  // 5 km away from Tokyo is still inside the WGS-84 equatorial sphere.
+  carla::rpc::GnssSatellite near = carla::rpc::GnssSatellite::FromDirection("X02", 0.0, 45.0);
+  near.range = 5e3;
+  EXPECT_FALSE(constellation.SetDirectSatellites(
+      {carla::rpc::GnssSatellite::FromDirection("X03", 0.0, 60.0), near}, kTokyo, &error));
+  EXPECT_NE(error.find("X02"), std::string::npos);
+  EXPECT_FALSE(constellation.SetDirectSatellites(
+      {carla::rpc::GnssSatellite::FromEcef("X04", 1e6, 0.0, 0.0)}, kTokyo, &error));
+  // Nothing changed.
+  EXPECT_EQ(constellation.GetRevision(), revision);
+  ASSERT_EQ(constellation.GetDirectSatellites().size(), 1u);
+  EXPECT_EQ(constellation.GetDirectSatellites()[0].first, "X01");
+}
+
+TEST(gnss, rinex_without_usable_records_is_refused) {
+  // Only records RTKLIB skips (GPS CNAV, GLONASS): nothing to load.
+  std::string cnav_body;
+  for (int i = 0; i < 8; ++i) {
+    cnav_body += "     1.000000000000e+00 2.000000000000e+00 3.000000000000e+00 4.000000000000e+00\n";
+  }
+  const std::string rinex4 =
+      "     4.02           N: GNSS NAV DATA    M: Mixed            RINEX VERSION / TYPE\n"
+      "    18                                                      LEAP SECONDS\n"
+      "                                                            END OF HEADER\n"
+      "> EPH G01 CNAV\n"
+      "G01 2026 03 31 13 00 00 1.000000000000e-04 1.000000000000e-12 0.000000000000e+00\n" +
+      cnav_body;
+  carla::rpc::GnssNavigationData data;
+  std::string error;
+  EXPECT_FALSE(cg::ParseRinexNavigation(rinex4, data, error));
+  EXPECT_FALSE(error.empty());
+  EXPECT_TRUE(data.ephemerides.empty());
+}
+
+TEST(gnss, merging_drops_a_record_received_twice) {
+  carla::rpc::GnssNavigationData data;
+  std::string error;
+  ASSERT_TRUE(cg::ReadRinexNavigationFile(SampleRinex(), data, error)) << error;
+  // The same records, received by another station a little later: RTKLIB's
+  // uniqnav() sorts by reception time and would keep both copies.
+  carla::rpc::GnssNavigationData later = data;
+  for (auto &eph : later.ephemerides) {
+    eph.ttr += 30.0;
+  }
+  carla::rpc::GnssNavigationData merged = data;
+  cg::MergeNavigationData(merged, later);
+  EXPECT_EQ(merged.ephemerides.size(), data.ephemerides.size());
+  // The earliest reception is kept.
+  for (const auto &eph : merged.ephemerides) {
+    const auto original = std::find_if(data.ephemerides.begin(), data.ephemerides.end(),
+        [&](const auto &e) { return e.sat == eph.sat && e.toe == eph.toe && e.iode == eph.iode &&
+                                    e.code == eph.code; });
+    ASSERT_NE(original, data.ephemerides.end());
+    EXPECT_DOUBLE_EQ(eph.ttr, original->ttr);
+  }
 }

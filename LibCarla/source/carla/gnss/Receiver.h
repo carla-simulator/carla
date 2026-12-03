@@ -37,6 +37,7 @@ namespace gnss {
   };
 
   struct ReceiverSettings {
+    /// Degrees, clamped to [0, 90] by the receiver.
     double elevation_mask_deg = 5.0;
     /// Correlation time [s] of the slowly drifting errors (orbit and clock,
     /// ionosphere and troposphere residuals), first-order Gauss-Markov.
@@ -87,9 +88,8 @@ namespace gnss {
       return _settings;
     }
 
-    void SetSettings(const ReceiverSettings &settings) {
-      _settings = settings;
-    }
+    /// The elevation mask is clamped to [0, 90] degrees.
+    void SetSettings(const ReceiverSettings &settings);
 
     /// The satellites above the elevation mask seen from @a antenna at
     /// @a gpst (continuous GPS seconds), in id order.
