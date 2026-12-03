@@ -63,17 +63,14 @@ cyan, unknown grey. `--color r,g,b` draws all of them in one colour.
 
 ### Verify
 
-`list` prints each sign's position, the trigger centre and size, and the
-distance between them. On Town10HD_Opt a stop or yield trigger sits about 5 m
-from its sign, and a traffic light's 12-41 m (the pole stands across the
-junction from the lane it controls). Light trigger boxes coincide with the stop
-lines that control-traffic-lights `draw` marks.
+`list` prints each sign's position and, for every trigger box, its centre, size and distance from the sign.
+A sign placed from the OpenDRIVE file has one box per lane it controls, so a light over three lanes lists three boxes.
+On Town10HD_Opt a stop or yield trigger sits about 5 m from its sign, and a traffic light's 12-41 m (the pole stands across the junction from the lane it controls).
+Light trigger boxes coincide with the stop lines that control-traffic-lights `draw` marks.
 
 ## Gotchas
 
-- **`trigger_volume` is in the sign's frame.** Its location is relative to the
-  actor and its extent is along the actor's axes, so it is drawn at
-  `transform.transform(location)` with the actor's rotation.
+- **`trigger_volume` is deprecated and holds one box.** It is only a sign's first box, in the sign's frame, so a light over three lanes shows one; `get_trigger_volumes()` returns them all in world coordinates. The script falls back to `trigger_volume` on a server without `get_trigger_volumes()`, drawn at `transform.transform(location)` with the actor's rotation.
 - **`carla.Transform.transform()` rewrites its argument in place** as well as
   returning the result. Transform a copy: transforming the live attribute twice
   moved a yield trigger 58 m away in testing, and a print of the "before" value

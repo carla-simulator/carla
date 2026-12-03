@@ -13,12 +13,13 @@ a vehicle must be inside to be affected by the sign), draws a line from the box
 to the sign itself, and labels the sign. Signs do not move, so it draws once
 with --life; debug-draw `clear` removes the drawing early.
 
-Trigger volume frame: `trigger_volume` is in the ACTOR's frame (location
-relative to the sign, extent along the sign's axes), so it is drawn at
-`transform.transform(location)` with the actor's rotation. Mind that
-`carla.Transform.transform()` rewrites the location passed to it in place as
-well as returning it, so transform a copy: transforming the live attribute twice
-puts the box tens of metres away (measured: a yield trigger landed 58 m off).
+Trigger volumes: `get_trigger_volumes()` returns every box of the sign in
+world coordinates; a sign placed from the OpenDRIVE file has one per lane. On an
+older server only the deprecated `trigger_volume` exists: the first box, in the
+ACTOR's frame, drawn at `transform.transform(location)` with the actor's
+rotation. `carla.Transform.transform()` rewrites the location passed to it in
+place as well as returning it, so transform a copy: transforming the live
+attribute twice puts the box tens of metres away (a yield trigger landed 58 m off).
 
 Connection comes from the environment (see env.sh): CARLA_HOST/PORT/TIMEOUT.
 """
@@ -71,8 +72,16 @@ def _label(actor) -> str:
     return f"{kind.replace('_', ' ').upper()} #{actor.id}"
 
 
-def _trigger(actor):
-    """(centre, extent, rotation) of the trigger volume in world coordinates."""
+def _triggers(actor):
+    """[(centre, extent, rotation)] of every trigger box, in world coordinates."""
+    try:
+        return [(b.location, b.extent, b.rotation) for b in actor.get_trigger_volumes()]
+    except (AttributeError, RuntimeError):  # client or server without get_trigger_volumes
+        return [_first_trigger(actor)]
+
+
+def _first_trigger(actor):
+    """(centre, extent, rotation) of the deprecated single trigger_volume, in world coordinates."""
     tf = actor.get_transform()
     tv = actor.trigger_volume
     local = carla.Location(tv.location.x, tv.location.y, tv.location.z)  # a copy: transform() mutates
@@ -103,10 +112,12 @@ def cmd_list(args):
     print(f"{len(actors)} sign(s) on {world.get_map().name}:")
     for a in actors:
         loc = a.get_location()
-        c, e, _ = _trigger(a)
+        boxes = _triggers(a)
         print(f"  {_label(a):22s} {a.type_id:28s} sign=({loc.x:.0f},{loc.y:.0f},{loc.z:.1f})  "
-              f"trigger centre=({c.x:.0f},{c.y:.0f})  size={e.x*2:.1f}x{e.y*2:.1f}x{e.z*2:.1f}m  "
-              f"{c.distance(loc):.1f}m from the sign")
+              f"{len(boxes)} trigger box(es)")
+        for c, e, _ in boxes:
+            print(f"      centre=({c.x:.0f},{c.y:.0f})  size={e.x*2:.1f}x{e.y*2:.1f}x{e.z*2:.1f}m  "
+                  f"{c.distance(loc):.1f}m from the sign")
 
 
 def cmd_draw(args):
@@ -115,18 +126,20 @@ def cmd_draw(args):
     if not actors:
         raise SystemExit("no signs matched (see: list)")
     dbg = world.debug
+    total = 0
     for a in actors:
         col = args.color or _COLORS.get(_kind(a.type_id), _COLORS["unknown"])
-        centre, extent, rot = _trigger(a)
-        dbg.draw_box(carla.BoundingBox(centre, extent), rot, 0.1, col, args.life)
         sign = a.get_location() + carla.Location(z=_SIGN_HEIGHT)
-        top = centre + carla.Location(z=extent.z)
-        if top.distance(sign) > 0.5:
-            dbg.draw_line(top, sign, 0.05, col, args.life)
+        for centre, extent, rot in _triggers(a):
+            dbg.draw_box(carla.BoundingBox(centre, extent), rot, 0.1, col, args.life)
+            top = centre + carla.Location(z=extent.z)
+            if top.distance(sign) > 0.5:
+                dbg.draw_line(top, sign, 0.05, col, args.life)
+            total += 1
         dbg.draw_point(sign, 0.15, col, args.life)
         if not args.no_labels:
             dbg.draw_string(sign + carla.Location(z=0.6), _label(a), False, col, args.life)
-    print(f"drew {len(actors)} trigger volume(s), each linked to its sign (life {args.life:g}s; "
+    print(f"drew {total} trigger box(es) of {len(actors)} sign(s), each linked to its sign (life {args.life:g}s; "
           "view on a rendered server; debug-draw clear removes them early)")
 
 

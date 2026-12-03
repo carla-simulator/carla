@@ -49,6 +49,10 @@ namespace client {
     return result;
   }
 
+  std::vector<geom::BoundingBox> TrafficSign::GetTriggerVolumes() const {
+    return GetEpisode().Lock()->GetTriggerVolumes(*this);
+  }
+
   std::vector<SharedPtr<Waypoint>> TrafficSign::GetStopWaypoints() const {
     std::vector<SharedPtr<Waypoint>> result;
     SharedPtr<Map> carla_map = GetEpisode().Lock()->GetCurrentMap();
