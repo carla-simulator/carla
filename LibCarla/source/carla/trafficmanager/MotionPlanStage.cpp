@@ -466,19 +466,17 @@ bool MotionPlanStage::SafeAfterJunction(const LocalizationData &localization,
     cg::Location mid_point = (junction_end_point->GetLocation() + safe_point->GetLocation())/2.0f;
 
     // Only check for vehicles that have the safe point in their passing waypoint, but not
-    // the junction end point.
-    ActorIdSet difference;
-    std::set_difference(passing_safe_point.begin(), passing_safe_point.end(),
-                        passing_junction_end_point.begin(), passing_junction_end_point.end(),
-                        std::inserter(difference, difference.begin()));
-    if (difference.size() > 0) {
-      for (const ActorId &blocking_id: difference) {
-        cg::Location blocking_actor_location = simulation_state.GetLocation(blocking_id);
-        if (cg::Math::DistanceSquared(blocking_actor_location, mid_point) < SQUARE(MAX_JUNCTION_BLOCK_DISTANCE)
-            && simulation_state.GetVelocity(blocking_id).SquaredLength() < SQUARE(AFTER_JUNCTION_MIN_SPEED)) {
-          safe_after_junction = false;
-          break;
-        }
+    // the junction end point. ActorIdSet is unordered, so std::set_difference cannot be
+    // used here: it requires sorted ranges.
+    for (const ActorId &blocking_id: passing_safe_point) {
+      if (passing_junction_end_point.count(blocking_id) > 0) {
+        continue;
+      }
+      cg::Location blocking_actor_location = simulation_state.GetLocation(blocking_id);
+      if (cg::Math::DistanceSquared(blocking_actor_location, mid_point) < SQUARE(MAX_JUNCTION_BLOCK_DISTANCE)
+          && simulation_state.GetVelocity(blocking_id).SquaredLength() < SQUARE(AFTER_JUNCTION_MIN_SPEED)) {
+        safe_after_junction = false;
+        break;
       }
     }
   }
