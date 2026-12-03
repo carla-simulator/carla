@@ -13,7 +13,7 @@ using ActorId = carla::ActorId;
 using ActorIdSet = std::unordered_set<ActorId>;
 using SimpleWaypointPtr = std::shared_ptr<SimpleWaypoint>;
 using Buffer = std::deque<SimpleWaypointPtr>;
-using GeoGridId = carla::road::JuncId;
+using GeoGridId = int64_t;
 
 // This class is used to track the waypoint occupancy of all the actors.
 class TrackTraffic {

@@ -33,7 +33,14 @@ namespace traffic_manager {
       this->next_right_waypoint = simple_waypoint->GetRightWaypoint()->GetId();
     }
 
-    this->geodesic_grid_id = simple_waypoint->GetGeodesicGridId();
+    // The cache stores what it always has: the junction id for a waypoint in
+    // a junction, the road segment grid id otherwise. The junction flag of
+    // SimpleWaypoint::GetGeodesicGridId() is added at run time, never stored.
+    if (simple_waypoint->GetWaypoint()->IsJunction()) {
+      this->geodesic_grid_id = simple_waypoint->GetJunctionId();
+    } else {
+      this->geodesic_grid_id = static_cast<int32_t>(simple_waypoint->GetSegmentGeodesicGridId());
+    }
     this->is_junction = simple_waypoint->CheckJunction();
     this->road_option = static_cast<uint8_t>(simple_waypoint->GetRoadOption());
   }
