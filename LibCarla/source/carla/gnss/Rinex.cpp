@@ -301,17 +301,14 @@ namespace gnss {
     const std::vector<rpc::GnssEphemeris> *sources[] = {&into.ephemerides, &from.ephemerides};
     for (const auto *source : sources) {
       for (const auto &record : *source) {
-        eph_t eph;
-        if (detail::ToRtklib(record, eph)) {
+        if (detail::IsModelled(record.sat)) {
           records.push_back(record);
         }
       }
     }
-    // Galileo F/NAV (bit 8) or E5a (bit 1) data source, as uniqeph() tells
-    // the two clocks apart.
-    const auto clock_set = [](const rpc::GnssEphemeris &eph) {
-      return eph.System() == 'E' && (eph.code & ((1 << 8) | (1 << 1))) != 0 ? 1 : 0;
-    };
+    const auto clock_set = detail::GalileoClockSet;
+    // Transmission time first, which decides the copy kept; the rest only
+    // orders the output as uniqnav() does, which ephemeris selection ties on.
     std::stable_sort(records.begin(), records.end(),
         [&](const rpc::GnssEphemeris &a, const rpc::GnssEphemeris &b) {
           if (a.ttr != b.ttr) return a.ttr < b.ttr;

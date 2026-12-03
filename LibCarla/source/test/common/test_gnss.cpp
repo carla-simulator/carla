@@ -56,6 +56,16 @@ namespace {
 
   const cg::Geodetic kTokyo{35.681, 139.767, 40.0};
 
+  /// A GPS CNAV record, which RTKLIB's RINEX reader skips.
+  std::string CnavRecord() {
+    std::string record =
+        "G01 2026 03 31 13 00 00 1.000000000000e-04 1.000000000000e-12 0.000000000000e+00\n";
+    for (int i = 0; i < 8; ++i) {
+      record += "     1.000000000000e+00 2.000000000000e+00 3.000000000000e+00 4.000000000000e+00\n";
+    }
+    return record;
+  }
+
   cg::Constellation SampleConstellation() {
     carla::rpc::GnssNavigationData data;
     std::string error;
@@ -179,12 +189,6 @@ TEST(gnss, rinex4_keeps_the_legacy_records) {
       "    -4.668051585943e-10 1.000000000000e+00 2.412000000000e+03 0.000000000000e+00\n"
       "     2.000000000000e+00 0.000000000000e+00-9.313225746155e-09 2.050000000000e+02\n"
       "     9.999000000000e+08\n";
-  const std::string cnav =
-      "G01 2026 03 31 13 00 00 1.000000000000e-04 1.000000000000e-12 0.000000000000e+00\n";
-  std::string cnav_body;
-  for (int i = 0; i < 8; ++i) {
-    cnav_body += "     1.000000000000e+00 2.000000000000e+00 3.000000000000e+00 4.000000000000e+00\n";
-  }
   const std::string rinex3 =
       "     3.04           N: GNSS NAV DATA    M: Mixed            RINEX VERSION / TYPE\n"
       "    18                                                      LEAP SECONDS\n"
@@ -193,7 +197,7 @@ TEST(gnss, rinex4_keeps_the_legacy_records) {
       "     4.02           N: GNSS NAV DATA    M: Mixed            RINEX VERSION / TYPE\n"
       "    18                                                      LEAP SECONDS\n"
       "                                                            END OF HEADER\n"
-      "> EPH G01 CNAV\n" + cnav + cnav_body +
+      "> EPH G01 CNAV\n" + CnavRecord() +
       "> EPH R01 FDMA\n"
       "R01 2026 03 31 14 15 00 1.000000000000e-05 0.000000000000e+00 5.000000000000e+04\n"
       "     1.000000000000e+04 1.000000000000e+00 0.000000000000e+00 0.000000000000e+00\n"
@@ -275,10 +279,11 @@ TEST(gnss, orbits_match_the_prototype) {
 TEST(gnss, direct_satellites) {
   cg::Constellation constellation;
   const cg::Geodetic reference{35.0, 139.0, 0.0};
-  constellation.SetDirectSatellites({
+  std::string error;
+  ASSERT_TRUE(constellation.SetDirectSatellites({
       carla::rpc::GnssSatellite::FromDirection("X01", 90.0, 15.0),
       carla::rpc::GnssSatellite::FromEcef("G99", -14657587.6, 18534937.6, 11217467.7)},
-      reference);
+      reference, error)) << error;
   const auto described = constellation.Describe(0.0, reference);
   ASSERT_EQ(described.size(), 2u);
   // In id order.
@@ -291,7 +296,8 @@ TEST(gnss, direct_satellites) {
 
   // A direct satellite replaces the broadcast one with the same id.
   cg::Constellation mixed = SampleConstellation();
-  mixed.SetDirectSatellites({carla::rpc::GnssSatellite::FromDirection("G01", 0.0, 90.0)}, kTokyo);
+  ASSERT_TRUE(mixed.SetDirectSatellites(
+      {carla::rpc::GnssSatellite::FromDirection("G01", 0.0, 90.0)}, kTokyo, error)) << error;
   size_t count = 0u;
   for (const auto &sat : mixed.Describe(mixed.GpsTime(0.0), kTokyo)) {
     if (sat.id == "G01") {
@@ -379,7 +385,8 @@ namespace {
           "X0" + std::to_string(id++), entry[0], entry[1]));
     }
     cg::Constellation constellation;
-    constellation.SetDirectSatellites(sats, reference);
+    std::string error;
+    EXPECT_TRUE(constellation.SetDirectSatellites(sats, reference, error)) << error;
     constellation.SetEpoch(SampleUtc());
     return constellation;
   }
@@ -586,7 +593,8 @@ TEST(gnss, receiver_caps_the_observations_handed_to_rtklib) {
         "X" + std::to_string(100 + i), azimuth, elevation));
   }
   cg::Constellation constellation;
-  ASSERT_TRUE(constellation.SetDirectSatellites(sats, kTokyo));
+  std::string error;
+  ASSERT_TRUE(constellation.SetDirectSatellites(sats, kTokyo, error)) << error;
   constellation.SetEpoch(SampleUtc());
   const double gpst = constellation.GpsTime(0.0);
   cg::Receiver receiver(Noiseless());
@@ -629,18 +637,18 @@ TEST(gnss, receiver_clamps_the_elevation_mask) {
 
 TEST(gnss, direct_satellites_inside_the_earth_are_refused) {
   cg::Constellation constellation;
-  ASSERT_TRUE(constellation.SetDirectSatellites(
-      {carla::rpc::GnssSatellite::FromDirection("X01", 90.0, 15.0)}, kTokyo));
-  const uint64_t revision = constellation.GetRevision();
   std::string error;
+  ASSERT_TRUE(constellation.SetDirectSatellites(
+      {carla::rpc::GnssSatellite::FromDirection("X01", 90.0, 15.0)}, kTokyo, error)) << error;
+  const uint64_t revision = constellation.GetRevision();
   // 5 km away from Tokyo is still inside the WGS-84 equatorial sphere.
   carla::rpc::GnssSatellite near = carla::rpc::GnssSatellite::FromDirection("X02", 0.0, 45.0);
   near.range = 5e3;
   EXPECT_FALSE(constellation.SetDirectSatellites(
-      {carla::rpc::GnssSatellite::FromDirection("X03", 0.0, 60.0), near}, kTokyo, &error));
+      {carla::rpc::GnssSatellite::FromDirection("X03", 0.0, 60.0), near}, kTokyo, error));
   EXPECT_NE(error.find("X02"), std::string::npos);
   EXPECT_FALSE(constellation.SetDirectSatellites(
-      {carla::rpc::GnssSatellite::FromEcef("X04", 1e6, 0.0, 0.0)}, kTokyo, &error));
+      {carla::rpc::GnssSatellite::FromEcef("X04", 1e6, 0.0, 0.0)}, kTokyo, error));
   // Nothing changed.
   EXPECT_EQ(constellation.GetRevision(), revision);
   ASSERT_EQ(constellation.GetDirectSatellites().size(), 1u);
@@ -648,18 +656,12 @@ TEST(gnss, direct_satellites_inside_the_earth_are_refused) {
 }
 
 TEST(gnss, rinex_without_usable_records_is_refused) {
-  // Only records RTKLIB skips (GPS CNAV, GLONASS): nothing to load.
-  std::string cnav_body;
-  for (int i = 0; i < 8; ++i) {
-    cnav_body += "     1.000000000000e+00 2.000000000000e+00 3.000000000000e+00 4.000000000000e+00\n";
-  }
+  // Only a record RTKLIB skips (GPS CNAV): nothing to load.
   const std::string rinex4 =
       "     4.02           N: GNSS NAV DATA    M: Mixed            RINEX VERSION / TYPE\n"
       "    18                                                      LEAP SECONDS\n"
       "                                                            END OF HEADER\n"
-      "> EPH G01 CNAV\n"
-      "G01 2026 03 31 13 00 00 1.000000000000e-04 1.000000000000e-12 0.000000000000e+00\n" +
-      cnav_body;
+      "> EPH G01 CNAV\n" + CnavRecord();
   carla::rpc::GnssNavigationData data;
   std::string error;
   EXPECT_FALSE(cg::ParseRinexNavigation(rinex4, data, error));

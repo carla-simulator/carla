@@ -12,8 +12,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
-#include <set>
 
 namespace carla {
 namespace gnss {
@@ -23,80 +21,30 @@ namespace gnss {
     /// 2026-01-01T00:00:00Z.
     constexpr double kFallbackEpochUtc = 1767225600.0;
 
-    /// How far from its toe RTKLIB (seleph()) uses a broadcast ephemeris [s].
-    double MaxAgeOfEphemeris(char system) {
-      switch (system) {
-        case 'E': return 14400.0;
-        case 'C': return 21600.0 + 1.0;
-        default:  return 7200.0 + 1.0;  // GPS, QZSS
-      }
-    }
-
-    /// Whether RTKLIB would select @a eph at GPS time @a gpst.
-    bool IsUsableAt(const rpc::GnssEphemeris &eph, double gpst) {
-      if (eph.svh != 0) {
-        return false;
-      }
-      // Galileo: only records already issued (age of data > 0).
-      if (eph.System() == 'E' && eph.toe >= gpst) {
-        return false;
-      }
-      return std::abs(eph.toe - gpst) <= MaxAgeOfEphemeris(eph.System());
-    }
-
     /// How long the default epoch keeps its satellites [s].
     constexpr double kCoverageSpan = 600.0;
 
-    /// The earliest GPS time from which the most satellites have a usable
-    /// ephemeris for kCoverageSpan seconds. The first clock epoch of a file is
-    /// no good: a broadcast file mixes records issued over hours (GPS ones
-    /// are often dated two hours ahead), and at its first epoch RTKLIB
-    /// rejects most of them.
-    double BestCoveredTime(const std::vector<rpc::GnssEphemeris> &ephemerides) {
-      // The count changes only where a record becomes usable: the most are
-      // usable together from one of those times.
-      std::set<double> candidates;
-      for (const auto &eph : ephemerides) {
-        candidates.insert(eph.System() == 'E'
-            ? eph.toe + 1.0
-            : eph.toe - MaxAgeOfEphemeris(eph.System()) + 1.0);
-      }
-      double best = *candidates.begin();
-      size_t best_count = 0u;
-      for (const double t : candidates) {
-        std::set<std::string> usable;
-        for (const auto &eph : ephemerides) {
-          if (IsUsableAt(eph, t) && IsUsableAt(eph, t + kCoverageSpan)) {
-            usable.insert(eph.sat);
-          }
-        }
-        if (usable.size() > best_count) {
-          best_count = usable.size();
-          best = t;
-        }
-      }
-      return best;
-    }
+    /// RTKLIB (geodist()) ignores a satellite inside the sphere of the
+    /// Earth's equatorial radius.
+    constexpr double kMinSatelliteRadius = kWgs84A;
 
   } // namespace
 
   void Constellation::LoadNavigationData(const rpc::GnssNavigationData &data) {
     MergeNavigationData(_navigation, data);
-    _default_epoch_gpst = _navigation.ephemerides.empty()
-        ? 0.0 : BestCoveredTime(_navigation.ephemerides);
+    _default_epoch_gpst = BestCoveredTime(_navigation.ephemerides, kCoverageSpan);
     ++_revision;
   }
 
   void Constellation::ClearNavigationData() {
     _navigation = rpc::GnssNavigationData{};
-    _default_epoch_gpst = 0.0;
     ++_revision;
   }
 
   bool Constellation::SetDirectSatellites(
       const std::vector<rpc::GnssSatellite> &satellites,
       const Geodetic &reference,
-      std::string *error) {
+      std::string &error) {
     const Vec3 origin = GeodeticToEcef(reference);
     const EnuRotation rotation(reference);
     std::vector<std::pair<std::string, Vec3>> direct;
@@ -105,16 +53,13 @@ namespace gnss {
       if (sat.by_direction) {
         position = origin + rotation.ToEcef(EnuUnit(sat.azimuth, sat.elevation)) * sat.range;
       }
-      // RTKLIB (geodist()) discards a satellite inside the sphere of the
-      // Earth's equatorial radius: refuse it instead of dropping it silently.
+      // Refused rather than dropped silently by RTKLIB.
       const double norm = position.Length();
       if (!std::isfinite(norm) || norm <= kMinSatelliteRadius) {
-        if (error != nullptr) {
-          *error = "GNSS satellite " + sat.id + " is " + std::to_string(norm) +
-              " m from the Earth's centre; it must be farther than " +
-              std::to_string(kMinSatelliteRadius) + " m (the WGS-84 equatorial radius)" +
-              (sat.by_direction ? ", increase its range" : "");
-        }
+        error = "GNSS satellite " + sat.id + " is " + std::to_string(norm) +
+            " m from the Earth's centre; it must be farther than " +
+            std::to_string(kMinSatelliteRadius) + " m (the WGS-84 equatorial radius)" +
+            (sat.by_direction ? ", increase its range" : "");
         return false;
       }
       auto existing = std::find_if(direct.begin(), direct.end(),

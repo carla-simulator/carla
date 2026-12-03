@@ -1812,8 +1812,7 @@ static FGnssSatelliteModelSettings RetrieveGnssSatelliteSettings(
   Settings.ReflectionDistance = FMath::Max(
       0.0f, L::RetrieveActorAttributeToFloat("reflection_distance", V, 200.0f));
   auto &Receiver = Settings.Receiver;
-  Receiver.elevation_mask_deg = FMath::Clamp(
-      L::RetrieveActorAttributeToFloat("elevation_mask", V, 5.0f), 0.0f, 90.0f);
+  Receiver.elevation_mask_deg = L::RetrieveActorAttributeToFloat("elevation_mask", V, 5.0f);
   Receiver.correlation_time = L::RetrieveActorAttributeToFloat("error_correlation_time", V, 600.0f);
   Receiver.attenuation_noise_scale = FMath::Max(
       1.0f, L::RetrieveActorAttributeToFloat("attenuation_noise_factor", V, 3.0f));

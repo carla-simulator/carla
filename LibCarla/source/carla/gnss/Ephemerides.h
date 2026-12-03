@@ -7,6 +7,7 @@
 #pragma once
 
 #include "carla/gnss/Geodesy.h"
+#include "carla/rpc/GnssEphemeris.h"
 
 #include <memory>
 #include <string>
@@ -16,6 +17,11 @@ namespace carla {
 namespace gnss {
 
   class Constellation;
+
+  /// A GPS time from which the most satellites have a broadcast ephemeris
+  /// RTKLIB uses (its age limits and health check) for @a span seconds: the
+  /// middle of the first stretch of such times; 0 without any.
+  double BestCoveredTime(const std::vector<rpc::GnssEphemeris> &ephemerides, double span);
 
   struct SatelliteState {
     /// "G05", "E11"... or the id a direct satellite was placed with.

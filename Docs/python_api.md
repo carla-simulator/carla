@@ -4811,7 +4811,7 @@ Retrieves an object containing weather parameters currently active in the simula
 
 ##### Setters
 - <a name="carla.World.set_gnss_epoch"></a>**<font color="#7fb800">set_gnss_epoch</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**epoch**</font>)  
-Sets the UTC of simulation time zero for the GNSS satellites: at simulation time t the satellites are where they are at epoch + t. Without it, the epoch is the earliest time from which the most loaded satellites have a broadcast ephemeris RTKLIB uses (within its age limits) for at least ten minutes, not the file's first clock epoch, where most records are still too far from their reference time.  
+Sets the UTC of simulation time zero for the GNSS satellites: at simulation time t the satellites are where they are at epoch + t. Without it, the epoch is a time at which the most loaded satellites have a broadcast ephemeris RTKLIB uses (within its age limits) for at least ten minutes, the middle of the first such stretch, not the file's first clock epoch, where most records are still too far from their reference time.  
     - **Parameters:**
         - `epoch` (_datetime.datetime or float_) - UTC as a datetime (a naive one is taken as UTC) or as POSIX seconds.  
     - **Getter:** _[carla.World.get_gnss_epoch](#carla.World.get_gnss_epoch)_  

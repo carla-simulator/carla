@@ -55,6 +55,15 @@ namespace gnss {
 
 namespace detail {
 
+  bool IsModelled(const std::string &id) {
+    const int sat = satid2no(id.c_str());
+    return sat > 0 && IsEnabled(sat);
+  }
+
+  int GalileoClockSet(const rpc::GnssEphemeris &record) {
+    return record.System() == 'E' && (record.code & ((1 << 8) | (1 << 1))) != 0 ? 1 : 0;
+  }
+
   gtime_t ToGtime(double gpst) {
     const double week = std::floor(gpst / 604800.0);
     return gpst2time(static_cast<int>(week), gpst - week * 604800.0);
@@ -158,6 +167,80 @@ namespace detail {
   }
 
 } // namespace detail
+
+  double BestCoveredTime(
+      const std::vector<rpc::GnssEphemeris> &ephemerides, double span) {
+    // Each record is usable, as seleph() and satexclude() decide, over one
+    // interval of time; it covers [t, t + span] for t in [first, last].
+    struct Event {
+      double time;
+      int sat;
+      bool start;
+    };
+    std::vector<Event> events;
+    events.reserve(2u * ephemerides.size());
+    for (const auto &record : ephemerides) {
+      const int sat = satid2no(record.sat.c_str());
+      if (sat <= 0 || !IsEnabled(sat) || satexclude(sat, 0.0, record.svh, nullptr)) {
+        continue;
+      }
+      double first = 0.0, last = 0.0;
+      switch (satsys(sat, nullptr)) {
+        case SYS_GAL:  // only once issued (age of data > 0)
+          first = record.toe + 1.0;
+          last = record.toe + MAXDTOE_GAL;
+          break;
+        case SYS_QZS:
+          first = record.toe - MAXDTOE_QZS - 1.0;
+          last = record.toe + MAXDTOE_QZS + 1.0;
+          break;
+        case SYS_CMP:
+          first = record.toe - MAXDTOE_CMP - 1.0;
+          last = record.toe + MAXDTOE_CMP + 1.0;
+          break;
+        default:
+          first = record.toe - MAXDTOE - 1.0;
+          last = record.toe + MAXDTOE + 1.0;
+          break;
+      }
+      last -= span;
+      if (first <= last) {
+        events.push_back({first, sat, true});
+        events.push_back({last, sat, false});
+      }
+    }
+    if (events.empty()) {
+      return 0.0;
+    }
+    // Sweep in time, starts before ends at the same instant (closed
+    // intervals), counting satellites with at least one usable record. The
+    // middle of the first stretch with the most of them keeps clear of its
+    // edges, where the tables around the epoch would leave the intervals.
+    std::sort(events.begin(), events.end(), [](const Event &a, const Event &b) {
+      return a.time != b.time ? a.time < b.time : a.start > b.start;
+    });
+    std::vector<int> records(MAXSAT + 1, 0);
+    int covered = 0, best_covered = 0;
+    double best_begin = events.front().time, best_end = best_begin;
+    bool open = false;
+    for (const Event &event : events) {
+      if (event.start) {
+        covered += records[event.sat]++ == 0 ? 1 : 0;
+        if (covered > best_covered) {
+          best_covered = covered;
+          best_begin = best_end = event.time;
+          open = true;
+        }
+      } else {
+        if (open && covered == best_covered) {
+          best_end = event.time;
+          open = false;
+        }
+        covered -= --records[event.sat] == 0 ? 1 : 0;
+      }
+    }
+    return 0.5 * (best_begin + best_end);
+  }
 
   Ephemerides::Ephemerides()
     : _impl(std::make_unique<Impl>()) {}

@@ -62,11 +62,10 @@ namespace gnss {
       return opt;
     }
 
-    /// Masks below the horizon would hand pntpos() more observations than
-    /// its stack arrays hold; above 90 degrees nothing is tracked.
+    /// An elevation mask means something between the horizon and the zenith.
     ReceiverSettings Sanitized(ReceiverSettings settings) {
       if (!std::isfinite(settings.elevation_mask_deg)) {
-        settings.elevation_mask_deg = 5.0;
+        settings.elevation_mask_deg = ReceiverSettings{}.elevation_mask_deg;
       }
       settings.elevation_mask_deg = std::clamp(settings.elevation_mask_deg, 0.0, 90.0);
       return settings;
@@ -196,8 +195,8 @@ namespace gnss {
 
     csd::GnssData data;
     data.satellites.reserve(sky.size());
-    // Observations with the elevation they were received at.
-    std::vector<std::pair<double, obsd_t>> received;
+    std::vector<obsd_t> observations;
+    std::vector<double> elevation(MAXSAT + 1, 0.0);  // by satellite number
     for (size_t i = 0; i < sky.size(); ++i) {
       const SkySatellite &sat = sky[i];
       const SignalPath path = i < paths.size() ? paths[i] : SignalPath{};
@@ -252,19 +251,15 @@ namespace gnss {
       obs.code[0] = code;
       obs.P[0] = pseudorange;
       obs.SNR[0] = kSignalStrength;
-      received.emplace_back(sat.elevation, obs);
+      observations.push_back(obs);
+      elevation[sat.number] = sat.elevation;
     }
     // pntpos() keeps per-observation arrays of MAXOBS entries on its stack:
     // hand it the highest satellites only.
-    if (received.size() > static_cast<size_t>(MAXOBS)) {
-      std::partial_sort(received.begin(), received.begin() + MAXOBS, received.end(),
-          [](const auto &a, const auto &b) { return a.first > b.first; });
-      received.resize(MAXOBS);
-    }
-    std::vector<obsd_t> observations;
-    observations.reserve(received.size());
-    for (const auto &entry : received) {
-      observations.push_back(entry.second);
+    if (observations.size() > static_cast<size_t>(MAXOBS)) {
+      std::nth_element(observations.begin(), observations.begin() + MAXOBS, observations.end(),
+          [&](const obsd_t &a, const obsd_t &b) { return elevation[a.sat] > elevation[b.sat]; });
+      observations.resize(MAXOBS);
     }
     std::sort(observations.begin(), observations.end(),
         [](const obsd_t &a, const obsd_t &b) { return a.sat < b.sat; });

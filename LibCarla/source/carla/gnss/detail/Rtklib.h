@@ -50,6 +50,15 @@ namespace detail {
   /// constellation the model does not use.
   bool ToRtklib(const rpc::GnssEphemeris &record, eph_t &eph);
 
+  /// Whether @a id ("G05", "C59"...) is a satellite of a constellation the
+  /// model uses (GPS, Galileo, QZSS, BeiDou).
+  bool IsModelled(const std::string &id);
+
+  /// For a Galileo record, which of its two clocks it carries: 1 for F/NAV
+  /// or E5a data sources, 0 for I/NAV; always 0 for other constellations.
+  /// The set RTKLIB's uniqnav() tells Galileo duplicates apart by.
+  int GalileoClockSet(const rpc::GnssEphemeris &record);
+
   /// The record of an eph_t. False for a satellite of a constellation the
   /// model does not use (GLONASS, SBAS, NavIC).
   bool FromRtklib(const eph_t &eph, rpc::GnssEphemeris &record);
