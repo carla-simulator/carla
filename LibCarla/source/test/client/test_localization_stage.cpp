@@ -120,7 +120,7 @@ size_t WaypointsAliveAfter(
   ctm::Parameters parameters;
   std::vector<ctm::ActorId> marked_for_removal;
   ctm::LocalizationFrame output_array(1u);
-  ctm::RandomGenerator random_device(0u);
+  ctm::UniformPRNG random_device(0u);
 
   auto world_map = carla::MakeShared<carla::client::Map>("junction", RoadIntoJunction());
   ctm::LocalMapPtr local_map = std::make_shared<ctm::InMemoryMap>(world_map);
@@ -136,7 +136,6 @@ size_t WaypointsAliveAfter(
   state.velocity = carla::geom::Vector3D(0.0f, 0.0f, 0.0f);
   state.speed_limit = 50.0f;
   state.physics_enabled = true;
-  state.is_dormant = false;
   ctm::StaticAttributes attributes;
   attributes.actor_type = ctm::ActorType::Vehicle;
   attributes.half_length = 2.0f;

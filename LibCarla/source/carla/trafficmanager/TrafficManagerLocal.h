@@ -18,12 +18,11 @@
 #include "carla/client/World.h"
 #include "carla/Memory.h"
 #include "carla/rpc/Command.h"
-#include "carla/rpc/EpisodeSettings.h"
 
 #include "carla/trafficmanager/AtomicActorSet.h"
 #include "carla/trafficmanager/InMemoryMap.h"
 #include "carla/trafficmanager/Parameters.h"
-#include "carla/trafficmanager/RandomGenerator.h"
+#include "carla/trafficmanager/UniformPRNG.h"
 #include "carla/trafficmanager/SimulationState.h"
 #include "carla/trafficmanager/TrackTraffic.h"
 #include "carla/trafficmanager/TrafficManagerBase.h"
@@ -107,17 +106,13 @@ private:
   std::unique_ptr<std::thread> worker_thread;
   /// Last processed frame
   size_t last_frame{0};
-  /// Cached episode settings; they only change through world.apply_settings.
-  rpc::EpisodeSettings episode_settings;
-  /// Simulation time of the last episode settings refresh.
-  double last_settings_update {-std::numeric_limits<double>::infinity()};
   /// Starts at the limit so the first batch of an episode is waited for.
   uint64_t unwaited_control_batches {
       constants::WorldInfoRefresh::MAX_UNWAITED_CONTROL_BATCHES};
   /// Randomization seed.
   uint64_t seed {static_cast<uint64_t>(time(NULL))};
   /// Structure holding random devices per vehicle.
-  RandomGenerator random_device = RandomGenerator(seed);
+  UniformPRNG random_device = UniformPRNG(seed);
   std::vector<ActorId> marked_for_removal;
   /// Mutex to prevent vehicle registration during frame array re-allocation.
   std::mutex registration_mutex;
@@ -156,8 +151,12 @@ public:
   /// To release the traffic manager.
   void Release();
 
-  /// To reset the traffic manager.
-  void Reset();
+  /// To reset the traffic manager for the episode @a episode_id.
+  void Reset(uint64_t episode_id);
+
+  std::vector<ActorPtr> TakeReleasedActors() {
+    return registered_vehicles.TakeReleased();
+  }
 
   /// This method registers a vehicle with the traffic manager.
   void RegisterVehicles(const std::vector<ActorPtr> &actor_list);
@@ -276,15 +275,6 @@ public:
 
   /// Method to update an already set route.
   void UpdateImportedRoute(const ActorId &actor_id, const Route route);
-
-  /// Method to set automatic respawn of dormant vehicles.
-  void SetRespawnDormantVehicles(const bool mode_switch);
-
-  /// Method to set boundaries to respawn of dormant vehicles.
-  void SetBoundariesRespawnDormantVehicles(const float lower_bound, const float upper_bound);
-
-  /// Method to set limits for boundaries when respawning dormant vehicles.
-  void SetMaxBoundaries(const float lower, const float upper);
 
   /// Method to get the vehicle's next action.
   Action GetNextAction(const ActorId &actor_id);

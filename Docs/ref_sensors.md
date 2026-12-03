@@ -103,7 +103,9 @@ normalized = (R + G * 256 + B * 256 * 256) / (256 * 256 * 256 - 1)
 in_meters = 1000 * normalized
 ```
 
-Save the output [carla.Image](python_api.md#carla.Image) to disk with a [carla.ColorConverter](python_api.md#carla.ColorConverter), which turns the distance stored in the RGB channels into a `[0, 1]` float and then into grayscale. Two converters give a depth view, `Depth` and `LogarithmicDepth`; both are millimetric, and the logarithmic one reads better for close objects.
+For metric measurements, decode the original RGB channels as above or save the packed image losslessly with `carla.ColorConverter.Raw`. The 24-bit encoding has a step of about 0.06 mm over 1000 m. This is the encoding resolution, not a guarantee of camera accuracy.
+
+For visualization, `carla.ColorConverter.Depth` produces 8-bit linear grayscale (about 3.92 m per gray level over 1000 m). `LogarithmicDepth` devotes more gray levels to nearby surfaces. Both conversions discard the original packed depth values.
 
 ```py
 raw_image.save_to_disk("path/to/save/converted/image", carla.ColorConverter.Depth)
@@ -304,6 +306,8 @@ For a better realism, points in the cloud can be dropped off. This is an easy wa
 
 Additionally, the `noise_stddev` attribute makes for a noise model to simulate unexpected deviations that appear in real-life sensors. For positive values, each point is randomly perturbed along the vector of the laser ray. The result is a LIDAR sensor with perfect angular positioning, but noisy distance measurement.
 
+While no client listens to it, it is not enabled for ROS 2 and it saves no data to disk, the LIDAR skips its ray casts. After a late `listen()` it delivers data from the next tick with the scan angle where it would have been. The noise and drop-off of a frame depend only on `noise_seed` and the frame number, so a LIDAR listened to late delivers the same data as one listened to from the start.
+
 The rotation of the LIDAR can be tuned to cover a specific angle on every simulation step (using a [fixed time-step](core_synchrony.md)). For example, to rotate once per step (full circle output, as in the picture below), the rotation frequency and the simulated FPS should be equal. <br> __1.__ Set the sensor's frequency `sensors_bp['lidar'][0].set_attribute('rotation_frequency','10')`. <br> __2.__ Run the simulation using `python3 PythonAPI/util/config.py --fps 10`.
 
 ![LidarPointCloud](img/ref_sensors/sensor_lidar_bev.webp)
@@ -331,6 +335,9 @@ The rotation of the LIDAR can be tuned to cover a specific angle on every simula
 | `sensor_tick`      | float  | 0.0   | Simulation seconds between sensor captures (ticks). |
 | `noise_stddev`     | float  | 0.0   | Standard deviation of the noise model to disturb each point along the vector of its raycast. |
 | `noise_seed`       | int    | 0     | Seed of the random generator behind the drop-off and the noise. Set it to make a run reproducible. |
+| `azimuth_direction` | str   | counterclockwise | Direction, seen from above, in which the `azimuth` field of the ROS 2 extended (Autoware XYZIRCAEDT) point cloud grows: `counterclockwise` or `clockwise`. Zero is the sensor's forward axis. All LiDAR blueprints accept these three attributes. |
+| `azimuth_range_start` | float | -180.0 | Start, in degrees, of the interval that `azimuth` is reported in. |
+| `azimuth_range_end` | float | 180.0 | End, in degrees, of that interval. It must be 360 degrees after `azimuth_range_start`, otherwise both keep their defaults. The defaults give `atan2(y, x)` in the ROS frame. Autoware's LiDAR drivers report `clockwise` in [0, 360). |
 
 
 
@@ -389,6 +396,11 @@ Two independent drop-off mechanisms simulate point loss:
 The `noise_stddev` attribute applies per-ray Gaussian noise along the laser
 direction, leaving angular position unaffected.
 
+While no client listens to it, it is not enabled for ROS 2 and it saves no
+data to disk, the sensor skips its ray casts. Its noise and drop-off depend
+only on `noise_seed` and the frame number, so a sensor listened to late
+delivers the same data as one listened to from the start.
+
 ![HSSLidarOnCamera](img/ref_sensors/sensor_hss_lidar_on_camera.webp)
 <div class="img-caption">One HSS LiDAR scan projected on the RGB image, coloured by range (128 channels, 120&deg; horizontal field of view).</div>
 
@@ -413,6 +425,9 @@ direction, leaving angular position unaffected.
 | `noise_stddev` | float | 0.0 | Stddev of per-point Gaussian distance noise. |
 | `noise_seed` | int | 0 | Seed for the per-sensor random engine. |
 | `sensor_tick` | float | 0.0 | Simulated seconds between captures. 0 means every tick. |
+| `azimuth_direction` | str | counterclockwise | Same as for `sensor.lidar.ray_cast`. Applies to ROS 2 layouts with an `azimuth` field; this sensor's current ROS 2 layout has none, so it is accepted for consistency and has no effect yet. |
+| `azimuth_range_start` | float | -180.0 | Same as for `sensor.lidar.ray_cast` (see `azimuth_direction`). |
+| `azimuth_range_end` | float | 180.0 | Same as for `sensor.lidar.ray_cast` (see `azimuth_direction`). |
 
 #### Output attributes
 
@@ -479,6 +494,8 @@ This raw data provided by the radar sensor can be easily converted to a format m
 points = np.frombuffer(radar_data.raw_data, dtype=np.dtype('f4'))
 points = np.reshape(points, (len(radar_data), 4))
 ```
+
+While no client listens to it, it is not enabled for ROS 2 and nothing in the editor reads it, the radar skips its ray casts. Its random ray directions depend only on the frame number, so after a late `listen()` it delivers the same data as a radar listened to from the start.
 
 The provided script `manual_control.py` uses this sensor to show the points being detected and paint them white when static, red when moving towards the object and blue when moving away:
 
@@ -587,7 +604,25 @@ where the camera otherwise keeps motion blur off.
 | `carla.Camera.FNumber` | `2.0` | Lens f-number used to turn the auto exposure into an exposure time. |
 | `carla.Camera.MinExposureMs` | `0.05` | Shortest exposure time in milliseconds. |
 | `carla.Camera.MaxExposureMs` | `20` | Longest exposure time in milliseconds. |
-| `carla.Camera.ExposureLog` | `0` | `1` logs each capture's exposure, exposure time and motion blur amount. |
+| `carla.Camera.ExposureLog` | `0` | `1` logs each capture's exposure, exposure time and motion blur amount, and its EV100 and bloom. |
+
+#### Exposure-linked bloom
+
+A camera's glare comes from light much brighter than what its exposure maps to white. By day the exposure is short
+and almost nothing gets there but the sun; at night it is long, and street lamps, headlights and lit windows flare.
+CARLA's lamps and emissive materials keep the same brightness by day and by night, so the RGB camera scales the bloom
+and lens flare of its post-process profile with its own exposure: the profile's full value at night (EV100 at or
+below `carla.Camera.BloomNightEV100`), `carla.Camera.BloomDayScale` of it in daylight (EV100 at or above
+`carla.Camera.BloomDayEV100`), and a smooth blend at dusk, in tunnels or under heavy cloud. In Town10HD_Opt a camera
+meters about EV100 10 to 11 at `ClearNoon` and about 4 at `ClearNight`. A bloom or lens flare intensity set through
+the profile or the `bloom_intensity` attribute is the night value the scale starts from.
+
+| Console variable | Default | Description |
+| --- | --- | --- |
+| `carla.Camera.ExposureBloom` | `1` | `1` scales the bloom and lens flare with the exposure; `0` leaves those of the post-process profile as they are. |
+| `carla.Camera.BloomDayScale` | `0.25` | Fraction of the profile's bloom and lens flare kept in daylight. |
+| `carla.Camera.BloomNightEV100` | `5` | EV100 at or below which the full bloom is used. |
+| `carla.Camera.BloomDayEV100` | `10` | EV100 at or above which only `BloomDayScale` of it is used. |
 
 #### Auto exposure of a new camera
 
@@ -811,7 +846,7 @@ distance_sensor.listen(on_distance)
 * __Blueprint:__ sensor.camera.rt_lens_instance
 * __Output:__ [carla.Image](python_api.md#carla.Image) per step (unless `sensor_tick` says otherwise).
 
-The labelling twin of [`sensor.camera.rt_lens`](#ray-traced-lens-camera): same shared lens attribute surface as the distance camera above, but the geometry AOV it renders is the primary hit's CARLA tag rather than a distance. The output byte layout is identical to the [instance segmentation camera](#instance-segmentation-camera): red channel `R` carries the semantic label, and the green/blue channels carry the 16-bit instance id (`G` low byte, `B` high byte). The id is the __engine's internal actor unique id__ used to build the tag on the GPU, not the id returned by the Python `actor.id` property — treat it as an opaque per-instance key within one episode, not as a value to compare against `actor.id`.
+The labelling twin of [`sensor.camera.rt_lens`](#ray-traced-lens-camera): same shared lens attribute surface as the distance camera above, but the geometry AOV it renders is the primary hit's CARLA tag rather than a distance. The output byte layout is identical to the [instance segmentation camera](#instance-segmentation-camera): red channel `R` carries the semantic label, and the green/blue channels carry the 16-bit instance id (`G` low byte, `B` high byte). The id is the __engine's internal actor unique id__ used to build the tag on the GPU, not the id returned by the Python `actor.id` property — treat it as an opaque per-instance key within one episode, not as a value to compare against `actor.id`. Rays that hit nothing are tagged `Sky` (`11`) with id `0xFFFF`, the same bytes the raster cameras write for sky pixels.
 
 Depth of field is disabled (a defocused ray would blend two actors' ids into one pixel), and — like the distance camera — `samples_per_pixel`/`enable_denoiser` default to `1`/`False` (the AOV is an exact integer read off the primary hit, nothing for a denoiser to do) and post-process attributes are not present.
 
@@ -845,6 +880,8 @@ This sensor simulates a rotating LIDAR implemented using ray-casting that expose
 	*   The cosine between the angle of incidence and the normal of the surface hit.
 	*   Instance and semantic ground-truth. Basically the index of the CARLA object hit, and its semantic tag.
 *   The semantic LIDAR does not include neither intensity, drop-off nor noise model attributes.
+
+While no client listens to it and it is not enabled for ROS 2, the semantic LIDAR skips its ray casts. After a late `listen()` it delivers data from the next tick with the scan angle where it would have been; it draws no random numbers, so its data matches a sensor listened to from the start.
 
 The points are computed by adding a laser for each channel distributed in the vertical FOV. The rotation is simulated computing the horizontal angle that the LIDAR rotated in a frame. The point cloud is calculated by doing a ray-cast for each laser in every step.
 ```text
@@ -885,6 +922,9 @@ __2.__ Run the simulation using `python3 PythonAPI/util/config.py --fps 10`.
 | `lower_fov`        | float | -30.0 | Angle in degrees of the lowest laser.     |
 | `horizontal_fov`   | float | 360.0 | Horizontal field of view in degrees, 0 - 360. |
 | `sensor_tick`      | float | 0.0  | Simulation seconds between sensor captures (ticks).   |
+| `azimuth_direction` | str | counterclockwise | Same as for `sensor.lidar.ray_cast`. Applies to ROS 2 layouts with an `azimuth` field; this sensor's current ROS 2 layout has none, so it is accepted for consistency and has no effect yet. |
+| `azimuth_range_start` | float | -180.0 | Same as for `sensor.lidar.ray_cast` (see `azimuth_direction`). |
+| `azimuth_range_end` | float | 180.0 | Same as for `sensor.lidar.ray_cast` (see `azimuth_direction`). |
 
 
 
@@ -1239,6 +1279,20 @@ Triggering conditions according to ETSI standard:
 - Speed change > 5 m/s
 - Time elapsed > CAM Generation time (configurable)
 - Low Frequency Container Time Elapsed > 500 ms
+
+Values in the message returned by `get()` are ETSI integer codes, not SI units, each rounded to the field's unit. Speed, vehicle length and vehicle width above their field's range are sent as its out-of-range code.
+
+| Field | Unit |
+|-------|------|
+| Latitude, longitude | 0.1 microdegree |
+| Altitude | 0.01 m |
+| Heading | 0.1° from north, clockwise |
+| Speed | 0.01 m/s |
+| Longitudinal acceleration | 0.1 m/s² |
+| Yaw rate | 0.01°/s |
+| Vehicle length, vehicle width | 0.1 m (a 4.89 m car is sent as 49) |
+
+For an actor's exact size, read [`actor.bounding_box`](python_api.md#carla.Actor.bounding_box) rather than the CAM.
 
 For the CAM V2X sensor, additional blueprint attributes apply:
 

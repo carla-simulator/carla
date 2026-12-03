@@ -30,6 +30,7 @@ set (
   rpc
   png_static
   zlibstatic
+  ${CARLA_PUGIXML_TARGET}
   Boost::asio
   Boost::python${Python3_VERSION_MAJOR}${Python3_VERSION_MINOR}
   Boost::geometry
@@ -37,6 +38,7 @@ set (
   RecastNavigation::Recast
   RecastNavigation::Detour
   RecastNavigation::DetourCrowd
+  ${CARLA_IMAGE_LIBRARY_TARGETS}
 )
 
 get_target_property (
@@ -378,6 +380,7 @@ foreach (EXTRA_PYTHON_VERSION ${CARLA_PYTHON_VERSIONS})
       -DPython3_EXECUTABLE=${EXTRA_PYTHON_EXECUTABLE}
       -DPython_EXECUTABLE=${EXTRA_PYTHON_EXECUTABLE}
       -DCARLA_PYTHON_VERSIONS=
+      -DCARLA_RELEASE_VERSION=${CARLA_RELEASE_VERSION}
       -DCARLA_PYTHON_API_DIST_PATH=${CARLA_PYTHON_API_DIST_PATH}
       ${CARLA_PYTHON_API_FETCHCONTENT_ARGS}
     BUILD_COMMAND

@@ -7,6 +7,7 @@
 #include "Carla/Sensor/Radar.h"
 #include "Carla.h"
 #include "Carla/Actor/ActorBlueprintFunctionLibrary.h"
+#include "Carla/Game/CarlaStatics.h"
 
 #include <util/disable-ue4-macros.h>
 #include <carla/geom/Math.h>
@@ -80,6 +81,11 @@ void ARadar::PostPhysTick(UWorld *World, ELevelTick TickType, float DeltaTime)
   TRACE_CPUPROFILER_EVENT_SCOPE(ARadar::PostPhysTick);
   CalculateCurrentVelocity(DeltaTime);
 
+  if (CanSkipRayCastSimulation())
+  {
+    return;
+  }
+
   RadarData.Reset();
   SendLineTraces(DeltaTime);
 
@@ -136,6 +142,7 @@ void ARadar::SendLineTraces(float DeltaTime)
   const int NumPoints = (int)(PointsPerSecond * DeltaTime);
 
   // Generate the parameters of the rays in a deterministic way
+  SeedRandomEngineForFrame();
   Rays.clear();
   Rays.resize(NumPoints);
   for (int i = 0; i < Rays.size(); i++) {
@@ -156,11 +163,14 @@ void ARadar::SendLineTraces(float DeltaTime)
       float Sin, Cos;
       FMath::SinCos(&Sin, &Cos, Angle);
 
-      const FVector EndLocation = RadarLocation + TransformRotator.RotateVector({
+      // Same direction as before, but every ray is exactly Range long, so
+      // off-axis rays no longer reach past the configured range.
+      const FVector Direction = FVector(
         Range,
         MaxRx * Radius * Cos,
         MaxRy * Radius * Sin
-      });
+      ).GetSafeNormal();
+      const FVector EndLocation = RadarLocation + TransformRotator.RotateVector(Direction * Range);
 
       const bool Hitted = GetWorld()->ParallelLineTraceSingleByChannel(
         OutHit,
@@ -218,4 +228,18 @@ float ARadar::CalculateRelativeVelocity(const FHitResult& OutHit, const FVector&
   const float V = TO_METERS * FVector::DotProduct(DeltaVelocity, Direction);
 
   return V;
+}
+
+void ARadar::GetMirrorState(carla::multigpu::SensorState &State) const
+{
+  State.radar_previous_location = std::array<double, 3>{PrevLocation.X, PrevLocation.Y, PrevLocation.Z};
+}
+
+void ARadar::SetMirrorState(const carla::multigpu::SensorState &State)
+{
+  if (State.radar_previous_location)
+  {
+    const auto &World = *State.radar_previous_location;
+    PrevLocation = FVector(World[0], World[1], World[2]);
+  }
 }

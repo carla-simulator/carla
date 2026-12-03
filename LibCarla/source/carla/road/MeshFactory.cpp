@@ -6,6 +6,9 @@
 
 #include <carla/road/MeshFactory.h>
 
+#include <algorithm>
+#include <cmath>
+#include <optional>
 #include <vector>
 
 #include <carla/geom/Vector3D.h>
@@ -723,332 +726,98 @@ std::map<road::Lane::LaneType , std::vector<std::unique_ptr<Mesh>>> MeshFactory:
   {
     for (auto&& lane_section : road.GetLaneSections()) {
       for (auto&& lane : lane_section.GetLanes()) {
-        if (lane.first != 0) {
-          if(lane.second.GetType() == road::Lane::LaneType::Driving ){
-            GenerateLaneMarksForNotCenterLine(lane_section, lane.second, inout, outinfo);
-            outinfo.push_back("white");
-          }
-        } else {
-          if(lane.second.GetType() == road::Lane::LaneType::None ){
-            GenerateLaneMarksForCenterLine(road, lane_section, lane.second, inout, outinfo);
-            outinfo.push_back("yellow");
-          }
+        // Shoulders, parking and turn lanes carry painted lines too; only sidewalks never do.
+        if (lane.first == 0 || lane.second.GetType() != road::Lane::LaneType::Sidewalk) {
+          GenerateLaneMarksForLane(lane_section, lane.second, inout, outinfo);
         }
       }
     }
   }
 
-  void MeshFactory::GenerateLaneMarksForNotCenterLine(
+  void MeshFactory::GenerateLaneMarksForLane(
     const road::LaneSection& lane_section,
     const road::Lane& lane,
     std::vector<std::unique_ptr<Mesh>>& inout,
-    std::vector<std::string>& /*outinfo*/ ) const {
-    Mesh out_mesh;
-    const double s_start = lane_section.GetDistance();
-    const double s_end = lane_section.GetDistance() + lane_section.GetLength();
-    double s_current = s_start;
-    std::vector<geom::Vector3D> vertices;
-    std::vector<size_t> indices;
-
-    do {
-      //Get Lane info
-      const carla::road::element::RoadInfoMarkRecord* road_info_mark = lane.GetInfo<carla::road::element::RoadInfoMarkRecord>(s_current);
-      if (road_info_mark != nullptr) {
-        carla::road::element::LaneMarking lane_mark_info(*road_info_mark);
-
-        switch (lane_mark_info.type) {
-          case carla::road::element::LaneMarking::Type::Solid: {
-            size_t currentIndex = out_mesh.GetVertices().size() + 1;
-
-            std::pair<geom::Vector3D, geom::Vector3D> edges =
-              ComputeEdgesForLanemark(lane_section, lane, s_current, lane_mark_info.width, 0.0f);
-
-            out_mesh.AddVertex(edges.first);
-            out_mesh.AddVertex(edges.second);
-
-            // Close this step's quad against a rung one resolution-step
-            // ahead instead of leaning on the *next* do-while iteration to
-            // supply it (as a bare "add 2 vertices, index 4" would): if the
-            // mark type changes to one this switch treats as a no-op (None,
-            // SolidSolid, SolidBroken, ...), that iteration adds no
-            // vertices at all, so these dangling indices used to only get
-            // resolved by the post-loop closing block below -- using
-            // s_end/the overshot s_current -- which stretched this rung
-            // into one long, warped quad spanning however much unmarked
-            // road followed. Self-close every Solid step, same as Broken
-            // already does.
-            s_current += road_param.resolution;
-            if (s_current > s_end) {
-              s_current = s_end;
-            }
-
-            edges = ComputeEdgesForLanemark(lane_section, lane, s_current, lane_mark_info.width, 0.0f);
-
-            out_mesh.AddVertex(edges.first);
-            out_mesh.AddVertex(edges.second);
-
-            out_mesh.AddIndex(currentIndex);
-            out_mesh.AddIndex(currentIndex + 1);
-            out_mesh.AddIndex(currentIndex + 2);
-
-            out_mesh.AddIndex(currentIndex + 1);
-            out_mesh.AddIndex(currentIndex + 3);
-            out_mesh.AddIndex(currentIndex + 2);
-
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::Broken: {
-            size_t currentIndex = out_mesh.GetVertices().size() + 1;
-
-            std::pair<geom::Vector3D, geom::Vector3D> edges =
-              ComputeEdgesForLanemark(lane_section, lane, s_current, lane_mark_info.width, road_param.extra_lane_width);
-
-            out_mesh.AddVertex(edges.first);
-            out_mesh.AddVertex(edges.second);
-
-            s_current += road_param.resolution * 3;
-            if (s_current > s_end)
-            {
-              s_current = s_end;
-            }
-
-            edges = ComputeEdgesForLanemark(lane_section, lane, s_current, lane_mark_info.width, road_param.extra_lane_width);
-
-            out_mesh.AddVertex(edges.first);
-            out_mesh.AddVertex(edges.second);
-
-            out_mesh.AddIndex(currentIndex);
-            out_mesh.AddIndex(currentIndex + 1);
-            out_mesh.AddIndex(currentIndex + 2);
-
-            out_mesh.AddIndex(currentIndex + 1);
-            out_mesh.AddIndex(currentIndex + 3);
-            out_mesh.AddIndex(currentIndex + 2);
-
-            s_current += road_param.resolution * 3;
-
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::SolidSolid: {
-            s_current += road_param.resolution;
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::SolidBroken: {
-            s_current += road_param.resolution;
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::BrokenSolid: {
-            s_current += road_param.resolution;
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::BrokenBroken: {
-            s_current += road_param.resolution;
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::BottsDots: {
-            s_current += road_param.resolution;
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::Grass: {
-            s_current += road_param.resolution;
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::Curb: {
-            s_current += road_param.resolution;
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::Other: {
-            s_current += road_param.resolution;
-            break;
-          }
-          default: {
-            s_current += road_param.resolution;
-            break;
-          }
-        }
-      }
-    } while (s_current < s_end);
-
-    if (out_mesh.IsValid()) {
-      const carla::road::element::RoadInfoMarkRecord* road_info_mark = lane.GetInfo<carla::road::element::RoadInfoMarkRecord>(s_current);
-      if (road_info_mark != nullptr) {
-        carla::road::element::LaneMarking lane_mark_info(*road_info_mark);
-
-        std::pair<geom::Vector3D, geom::Vector3D> edges =
-              ComputeEdgesForLanemark(lane_section, lane, s_end, lane_mark_info.width, 0.0f);
-
-        out_mesh.AddVertex(edges.first);
-        out_mesh.AddVertex(edges.second);
-      }
-      inout.push_back(std::make_unique<Mesh>(out_mesh));
-    }
-  }
-
-  void MeshFactory::GenerateLaneMarksForCenterLine(
-    const road::Road& road,
-    const road::LaneSection& lane_section,
-    const road::Lane& lane,
-    std::vector<std::unique_ptr<Mesh>>& inout,
-    std::vector<std::string>& /*outinfo*/ ) const
+    std::vector<std::string>& outinfo ) const
   {
-    Mesh out_mesh;
+    using road::element::LaneMarking;
+    // One mesh per colour, so each mesh pushed comes with its own colour tag.
+    Mesh white_mesh;
+    Mesh yellow_mesh;
     const double s_start = lane_section.GetDistance();
-    const double s_end = lane_section.GetDistance() + lane_section.GetLength();
-    double s_current = s_start;
-    std::vector<geom::Vector3D> vertices;
-    std::vector<size_t> indices;
+    const double s_end = s_start + lane_section.GetLength();
+    const double step = road_param.resolution;
+    const double dash_period = 6.0 * step;
 
-    do {
-      //Get Lane info
-      const carla::road::element::RoadInfoMarkRecord* road_info_mark = lane.GetInfo<carla::road::element::RoadInfoMarkRecord>(s_current);
-      if (road_info_mark != nullptr) {
-        carla::road::element::LaneMarking lane_mark_info(*road_info_mark);
+    for (double s = s_start; s < s_end - EPSILON; s += step) {
+      const double s_next = std::min(s + step, s_end);
+      const auto *record = lane.GetInfo<road::element::RoadInfoMarkRecord>(s);
+      if (record == nullptr) {
+        continue;
+      }
+      const LaneMarking mark(*record);
 
-        switch (lane_mark_info.type) {
-          case carla::road::element::LaneMarking::Type::Solid: {
-            size_t currentIndex = out_mesh.GetVertices().size() + 1;
+      // Lines listed from the inside out, or from left to right on lane 0; true means broken.
+      std::vector<bool> lines;
+      switch (mark.type) {
+        case LaneMarking::Type::Solid:        lines = {false};        break;
+        case LaneMarking::Type::Broken:       lines = {true};         break;
+        case LaneMarking::Type::SolidSolid:   lines = {false, false}; break;
+        case LaneMarking::Type::SolidBroken:  lines = {false, true};  break;
+        case LaneMarking::Type::BrokenSolid:  lines = {true, false};  break;
+        case LaneMarking::Type::BrokenBroken: lines = {true, true};   break;
+        default: break;
+      }
+      if (lines.empty()) {
+        continue;
+      }
 
-            carla::road::element::DirectedPoint rightpoint = road.GetDirectedPointIn(s_current);
-            carla::road::element::DirectedPoint leftpoint = rightpoint;
+      const auto border = ComputeLaneMarkBorder(lane_section, lane, s);
+      const auto border_next = ComputeLaneMarkBorder(lane_section, lane, s_next);
+      if (!border || !border_next) {
+        continue;
+      }
 
-            rightpoint.ApplyLateralOffset(static_cast<float>(lane_mark_info.width * 0.5));
-            leftpoint.ApplyLateralOffset(static_cast<float>(lane_mark_info.width * -0.5));
+      const float width = static_cast<float>(mark.width > 0.0 ? mark.width : 0.15);
+      // Right lanes grow outwards to the right; left lanes, and lane 0's left-to-right order, to the left.
+      const float outwards = lane.GetId() < 0 ? 1.0f : -1.0f;
+      const bool in_dash = std::fmod(s - s_start, dash_period) < 0.5 * dash_period;
+      Mesh &mesh = mark.color == LaneMarking::Color::Yellow ? yellow_mesh : white_mesh;
 
-            // Unreal's Y axis hack
-            rightpoint.location.y *= -1;
-            leftpoint.location.y *= -1;
-
-            out_mesh.AddVertex(rightpoint.location);
-            out_mesh.AddVertex(leftpoint.location);
-
-            // Close this step's quad against a rung one resolution-step
-            // ahead instead of leaning on the *next* do-while iteration to
-            // supply it -- see the matching comment on the Solid case in
-            // GenerateLaneMarksForNotCenterLine. Without this, a centerline
-            // that turns into a no-op mark type (None, SolidSolid,
-            // SolidBroken double-yellow, ...) partway down the lane left
-            // this rung's quad dangling until the post-loop closing block
-            // stitched it to s_end/the overshot s_current instead, warping
-            // it into one long quad spanning however much unmarked road
-            // followed.
-            s_current += road_param.resolution;
-            if (s_current > s_end) {
-              s_current = s_end;
-            }
-
-            rightpoint = road.GetDirectedPointIn(s_current);
-            leftpoint = rightpoint;
-
-            rightpoint.ApplyLateralOffset(static_cast<float>(lane_mark_info.width * 0.5));
-            leftpoint.ApplyLateralOffset(static_cast<float>(lane_mark_info.width * -0.5));
-
-            rightpoint.location.y *= -1;
-            leftpoint.location.y *= -1;
-
-            out_mesh.AddVertex(rightpoint.location);
-            out_mesh.AddVertex(leftpoint.location);
-
-            out_mesh.AddIndex(currentIndex);
-            out_mesh.AddIndex(currentIndex + 1);
-            out_mesh.AddIndex(currentIndex + 2);
-
-            out_mesh.AddIndex(currentIndex + 1);
-            out_mesh.AddIndex(currentIndex + 3);
-            out_mesh.AddIndex(currentIndex + 2);
-
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::Broken: {
-            size_t currentIndex = out_mesh.GetVertices().size() + 1;
-
-            std::pair<geom::Vector3D, geom::Vector3D> edges =
-              ComputeEdgesForLanemark(lane_section, lane, s_current, lane_mark_info.width, road_param.extra_lane_width);
-
-            out_mesh.AddVertex(edges.first);
-            out_mesh.AddVertex(edges.second);
-
-            s_current += road_param.resolution * 3;
-            if (s_current > s_end) {
-              s_current = s_end;
-            }
-
-            edges = ComputeEdgesForLanemark(lane_section, lane, s_current, lane_mark_info.width, road_param.extra_lane_width);
-
-            out_mesh.AddVertex(edges.first);
-            out_mesh.AddVertex(edges.second);
-
-            out_mesh.AddIndex(currentIndex);
-            out_mesh.AddIndex(currentIndex + 1);
-            out_mesh.AddIndex(currentIndex + 2);
-
-            out_mesh.AddIndex(currentIndex + 1);
-            out_mesh.AddIndex(currentIndex + 3);
-            out_mesh.AddIndex(currentIndex + 2);
-
-            s_current += road_param.resolution * 3;
-
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::SolidSolid: {
-            s_current += road_param.resolution;
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::SolidBroken: {
-            s_current += road_param.resolution;
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::BrokenSolid: {
-            s_current += road_param.resolution;
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::BrokenBroken: {
-            s_current += road_param.resolution;
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::BottsDots: {
-            s_current += road_param.resolution;
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::Grass: {
-            s_current += road_param.resolution;
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::Curb: {
-            s_current += road_param.resolution;
-            break;
-          }
-          case carla::road::element::LaneMarking::Type::Other: {
-            s_current += road_param.resolution;
-            break;
-          }
-          default: {
-            s_current += road_param.resolution;
-            break;
+      for (size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i] && !in_dash) {
+          continue;
+        }
+        // Two lines sit one line width apart, centred on the border.
+        float centre = 0.0f;
+        if (lines.size() == 2) {
+          centre = (i == 0 ? -1.0f : 1.0f) * width;
+          if (lane.GetId() == 0) {
+            centre = -centre;
           }
         }
+        const float right_offset = outwards * centre;
+        const size_t first_index = mesh.GetVerticesNum() + 1;
+        for (const auto *frame : {&*border, &*border_next}) {
+          mesh.AddVertex(frame->first + frame->second * (right_offset + 0.5f * width));
+          mesh.AddVertex(frame->first + frame->second * (right_offset - 0.5f * width));
+        }
+        mesh.AddIndex(first_index);
+        mesh.AddIndex(first_index + 1);
+        mesh.AddIndex(first_index + 2);
+        mesh.AddIndex(first_index + 1);
+        mesh.AddIndex(first_index + 3);
+        mesh.AddIndex(first_index + 2);
       }
-    } while (s_current < s_end);
+    }
 
-    if (out_mesh.IsValid()) {
-      const carla::road::element::RoadInfoMarkRecord* road_info_mark = lane.GetInfo<carla::road::element::RoadInfoMarkRecord>(s_current);
-      if (road_info_mark != nullptr)
-      {
-        carla::road::element::LaneMarking lane_mark_info(*road_info_mark);
-        carla::road::element::DirectedPoint rightpoint = road.GetDirectedPointIn(s_current);
-        carla::road::element::DirectedPoint leftpoint = rightpoint;
-
-        rightpoint.ApplyLateralOffset(static_cast<float>(lane_mark_info.width * 0.5));
-        leftpoint.ApplyLateralOffset(static_cast<float>(lane_mark_info.width * -0.5));
-
-        // Unreal's Y axis hack
-        rightpoint.location.y *= -1;
-        leftpoint.location.y *= -1;
-
-        out_mesh.AddVertex(rightpoint.location);
-        out_mesh.AddVertex(leftpoint.location);
-
-      }
-      inout.push_back(std::make_unique<Mesh>(out_mesh));
+    if (white_mesh.GetVerticesNum() > 0 && white_mesh.IsValid()) {
+      inout.push_back(std::make_unique<Mesh>(white_mesh));
+      outinfo.push_back("white");
+    }
+    if (yellow_mesh.GetVerticesNum() > 0 && yellow_mesh.IsValid()) {
+      inout.push_back(std::make_unique<Mesh>(yellow_mesh));
+      outinfo.push_back("yellow");
     }
   }
 
@@ -1177,41 +946,43 @@ std::map<road::Lane::LaneType , std::vector<std::unique_ptr<Mesh>>> MeshFactory:
   }
 
 
-  std::pair<geom::Vector3D, geom::Vector3D> MeshFactory::ComputeEdgesForLanemark(
+  std::optional<std::pair<geom::Vector3D, geom::Vector3D>> MeshFactory::ComputeLaneMarkBorder(
       const road::LaneSection& lane_section,
       const road::Lane& lane,
-      const double s_current,
-      const double lanemark_width,
-      const float extra_width) const {
-    std::pair<geom::Vector3D, geom::Vector3D> edges =
-      lane.GetCornerPositions(s_current, extra_width);
+      const double s) const {
+    // A lane's mark sits on its outer border; lane 0's on the inner border of lane -1 or 1.
+    const road::Lane *reference = &lane;
+    bool use_right_corner = lane.GetId() < 0;
+    if (lane.GetId() == 0) {
+      reference = lane_section.GetLane(-1);
+      use_right_corner = false;
+      if (reference == nullptr) {
+        reference = lane_section.GetLane(1);
+        use_right_corner = true;
+      }
+      if (reference == nullptr) {
+        return std::nullopt;
+      }
+    }
+    const auto corners = reference->GetCornerPositions(s, 0.0f);
+    const geom::Vector3D border = use_right_corner ? corners.first : corners.second;
 
-    geom::Vector3D director;
-    if (edges.first != edges.second) {
-      // `!=` is an exact floating-point compare, so two corners that are
-      // technically distinct but only a few nanometers apart still take
-      // this branch; the old `director /= director.Length()` then divides
-      // by a near-zero length and blows the vector up to a huge magnitude.
-      // MakeUnitVector() guards that: below its epsilon it returns the
-      // (still tiny) input unchanged instead of exploding, so a degenerate
-      // cross-section just yields a near-zero-length marking segment
-      // instead of a vertex millions of meters away (which was corrupting
-      // the OBJ handed to RecastBuilder and blowing up its voxel-grid
-      // sizing -- see the RecastBuilder-hang investigation).
-      director = (edges.second - edges.first).MakeUnitVector();
-    } else {
-      const std::map<road::LaneId, road::Lane> & lanes = lane_section.GetLanes();
-      for (const auto& lane_pair : lanes) {
-        std::pair<geom::Vector3D, geom::Vector3D> another_edge =
-          lane_pair.second.GetCornerPositions(s_current, extra_width);
-        if (another_edge.first != another_edge.second) {
-          director = (another_edge.second - another_edge.first).MakeUnitVector();
+    // Unit vector to the right of the road; a lane of zero width borrows it from another lane.
+    geom::Vector3D right = corners.first - corners.second;
+    if (right.Length() < 1e-3f) {
+      for (const auto &other : lane_section.GetLanes()) {
+        const auto other_corners = other.second.GetCornerPositions(s, 0.0f);
+        right = other_corners.first - other_corners.second;
+        if (right.Length() >= 1e-3f) {
           break;
         }
       }
+      if (right.Length() < 1e-3f) {
+        return std::nullopt;
+      }
     }
-    geom::Vector3D endmarking = edges.first + director * static_cast<float>(lanemark_width);
-    return std::make_pair(edges.first, endmarking);
+    right.z = 0.0f;
+    return std::make_pair(border, right.MakeUnitVector());
   }
 
 } // namespace geom

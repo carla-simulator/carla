@@ -109,9 +109,18 @@ Cause: headless `-nullrhi` server (no window), or you're viewing a different
 client's camera.
 Solution: use a windowed/packaged server; the spectator is that view.
 
+**Problem: the followed camera is jerky**
+Cause: asynchronous mode. The server renders at its own varying rate while the
+client re-aims whenever its round trip lands, so the camera lags the car by a
+varying number of frames.
+Solution: none needed: `follow` takes a synchronous clock (`--delta`, 20 Hz by
+default) when the world is asynchronous, re-aims once per tick, and restores
+the settings on exit. `--no-sync` opts out.
+
 **Problem: `follow` doesn't track in sync mode**
-Cause: it updates on world ticks; in sync mode nothing ticks unless a client does.
-Solution: run the tick loop (set-world-settings), or follow in async mode.
+Cause: the world was already synchronous, so `follow` only observes; nothing
+ticks unless the client that owns the clock does.
+Solution: keep that client (a traffic holder, a capture) running.
 
 **Problem: "can I attach the spectator to the car?"**
 Answer: not directly — the API can't reparent the spectator. `follow` gives the

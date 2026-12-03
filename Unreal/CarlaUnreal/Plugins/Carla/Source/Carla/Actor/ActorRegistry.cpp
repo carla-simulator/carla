@@ -11,11 +11,16 @@
 #include "Carla/Traffic/TrafficLightBase.h"
 #include "Carla/Util/BoundingBoxCalculator.h"
 #include "Carla/Sensor/Sensor.h"
+#include "Carla/Sensor/WholeSnapshotBuilder.h"
 
 #include <util/disable-ue4-macros.h>
 #include "carla/streaming/Token.h"
 #include "carla/streaming/detail/Token.h"
 #include <util/enable-ue4-macros.h>
+
+#include <util/ue-header-guard-begin.h>
+#include "Engine/Level.h"
+#include <util/ue-header-guard-end.h>
 
 
 namespace crp = carla::rpc;
@@ -70,6 +75,7 @@ FString CarlaGetRelevantTagAsString(const TSet<crp::CityObjectLabel> &SemanticTa
 
 FCarlaActor* FActorRegistry::Register(AActor &Actor, FActorDescription Description, IdType DesiredId)
 {
+  FWholeSnapshotBuilder::MarkStaticActorsChanged();
 
   FCarlaActor* CarlaActor = FindCarlaActor(DesiredId);
   bool IsDormant = CarlaActor && (CarlaActor->IsDormant());
@@ -150,14 +156,14 @@ void FActorRegistry::Deregister(IdType Id)
   FCarlaActor* CarlaActor = FindCarlaActor(Id);
 
   if(!CarlaActor) return;
+  FWholeSnapshotBuilder::MarkStaticActorsChanged();
 
   AActor *Actor = CarlaActor->GetActor();
+  CarlaActor->TheActor = nullptr;
 
   ActorDatabase.Remove(Id);
   Actors.Remove(Id);
   Ids.Remove(Actor);
-
-  CarlaActor->TheActor = nullptr;
 
   check(static_cast<size_t>(Actors.Num()) == ActorDatabase.Num());
 }
@@ -210,11 +216,14 @@ TSharedPtr<FCarlaActor> FActorRegistry::MakeCarlaActor(
         Id, &Actor,
         std::move(Info), Type,
         InState, Actor.GetWorld());
+  const ULevel *Level = Actor.GetLevel();
+  CarlaActor->bInPersistentLevel = (Level != nullptr) && Level->IsPersistentLevel();
   return CarlaActor;
 }
 
 void FActorRegistry::PutActorToSleep(FCarlaActor::IdType Id, UCarlaEpisode* CarlaEpisode)
 {
+  FWholeSnapshotBuilder::MarkStaticActorsChanged();
   FCarlaActor* CarlaActor = FindCarlaActor(Id);
 
   // update id maps
@@ -267,20 +276,31 @@ void FActorRegistry::WakeActorUp(FCarlaActor::IdType Id, UCarlaEpisode* CarlaEpi
   }
 }
 
-FString FActorRegistry::GetDescriptionFromStream(carla::streaming::detail::stream_id_type Id)
+FCarlaActor* FActorRegistry::FindCarlaActorFromStream(carla::streaming::detail::stream_id_type Id)
 {
   for (auto &Item : ActorDatabase)
   {
-    // check for a sensor
-    ASensor *Sensor = Cast<ASensor>(Item.Value->GetActor());
-    if (Sensor == nullptr) continue;
-
-    carla::streaming::detail::token_type token(Sensor->GetToken());
-    if (token.get_stream_id() == Id)
+    const ASensor *Sensor = Cast<ASensor>(Item.Value->GetActor());
+    if (Sensor == nullptr)
     {
-      const FActorInfo *Info = Item.Value->GetActorInfo();
-      return Info->Description.Id;
+      continue;
+    }
+
+    const carla::streaming::detail::token_type Token(Sensor->GetToken());
+    if (Token.get_stream_id() == Id)
+    {
+      return Item.Value.Get();
     }
   }
-  return FString("");
+  return nullptr;
+}
+
+FString FActorRegistry::GetDescriptionFromStream(carla::streaming::detail::stream_id_type Id)
+{
+  const FCarlaActor *CarlaActor = FindCarlaActorFromStream(Id);
+  if (CarlaActor == nullptr)
+  {
+    return FString("");
+  }
+  return CarlaActor->GetActorInfo()->Description.Id;
 }

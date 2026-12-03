@@ -287,6 +287,70 @@ namespace road {
     return GetLane(waypoint).GetType();
   }
 
+  /// The limit of the last maximum speed sign (274) passed on this road
+  /// that applies to the waypoint's lane, in km/h. A later sign replaces an
+  /// earlier one, and leaving the road ends it.
+  static std::optional<double> GetPassedSpeedSignLimit(
+      const Road &road,
+      const Lane &lane,
+      const Waypoint &waypoint) {
+    const bool forward = lane.IsPositiveDirection();
+    const RoadInfoSignal *closest = nullptr;
+    std::optional<double> limit;
+    for (const auto *info : road.GetInfos<RoadInfoSignal>()) {
+      const Signal *signal = info->GetSignal();
+      if (signal == nullptr) {
+        continue;
+      }
+      const auto sign_limit = signal->GetSpeedLimitKmh();
+      if (!sign_limit.has_value()) {
+        continue;
+      }
+      const double s = info->GetS();
+      if (forward ? (s > waypoint.s) : (s < waypoint.s)) {
+        continue;
+      }
+      if (closest != nullptr &&
+          (forward ? (s <= closest->GetS()) : (s >= closest->GetS()))) {
+        continue;
+      }
+      const auto &validities = info->GetValidities();
+      const bool is_valid = std::any_of(validities.begin(), validities.end(),
+          [&](const LaneValidity &validity) {
+            return waypoint.lane_id >= validity._from_lane &&
+                   waypoint.lane_id <= validity._to_lane;
+          });
+      if (!is_valid) {
+        continue;
+      }
+      closest = info;
+      limit = sign_limit;
+    }
+    return limit;
+  }
+
+  std::optional<double> Map::GetSpeedLimit(const Waypoint waypoint) const {
+    const auto &lane = GetLane(waypoint);
+    RELEASE_ASSERT(lane.GetRoad() != nullptr);
+    const Road &road = *lane.GetRoad();
+
+    std::optional<double> limit;
+    const auto lane_speed = lane.GetInfo<RoadInfoSpeed>(waypoint.s);
+    const auto road_speed = road.GetInfo<RoadInfoSpeed>(waypoint.s);
+    if (lane_speed != nullptr && lane_speed->GetSpeed() > 0.0) {
+      limit = lane_speed->GetSpeedKmh();
+    } else if (road_speed != nullptr && road_speed->GetSpeed() > 0.0) {
+      limit = road_speed->GetSpeedKmh();
+    }
+
+    // Both are maximums, so the lower one is in force.
+    const auto sign_limit = GetPassedSpeedSignLimit(road, lane, waypoint);
+    if (sign_limit.has_value()) {
+      limit = limit.has_value() ? std::min(*limit, *sign_limit) : *sign_limit;
+    }
+    return limit;
+  }
+
   double Map::GetLaneWidth(const Waypoint waypoint) const {
     const auto s = waypoint.s;
 
@@ -533,51 +597,35 @@ namespace road {
       std::vector<const RoadInfoCrosswalk *> crosswalks = road.GetInfos<RoadInfoCrosswalk>();
       if (crosswalks.size() > 0) {
         for (auto crosswalk : crosswalks) {
-          // waypoint only at start position
-          std::vector<geom::Location> points;
-          Waypoint waypoint;
-          geom::Transform base;
-          for (const auto &section : road.GetLaneSectionsAt(crosswalk->GetS())) {
-            // get the section with the center lane
-            for (const auto &lane : section.GetLanes()) {
-              // is the center line
-              if (lane.first == 0) {
-                // get the center point
-                waypoint.road_id = pair.first;
-                waypoint.section_id = section.GetId();
-                waypoint.lane_id = 0;
-                waypoint.s = crosswalk->GetS();
-                base = ComputeTransform(waypoint);
-              }
-            }
-          }
+          // OpenDRIVE gives an object's s and t on the road's reference line,
+          // before <laneOffset> moves lane 0 off it, and its hdg relative to
+          // the reference line's heading. Step t along the road's normal, not
+          // along the object's own heading: crosswalks cross the road, so their
+          // hdg is near +-90 degrees, and the old step moved them along s.
+          const double s0 = crosswalk->GetS();
+          element::DirectedPoint origin = road.GetDirectedPointInNoLaneOffset(s0);
+          const float road_heading_deg =
+              geom::Math::ToDegrees<float>(static_cast<float>(origin.tangent));
+          // ApplyLateralOffset(k) places the point at OpenDRIVE t = -k.
+          origin.ApplyLateralOffset(-static_cast<float>(crosswalk->GetT()));
 
           // The outline corners are given at height 0 above the road surface.
-          // Placing them with the full centre-line transform at the crosswalk's
-          // s applies that one point's pitch and roll to the whole outline, which
-          // on a graded road tilts the slab about the pivot: the corners ahead of
-          // it stand 10-60 cm proud of the asphalt and the ones behind it sink.
+          // Placing them with the full transform at the crosswalk's s applies
+          // that one point's pitch and roll to the whole outline, which on a
+          // graded road tilts the slab about the pivot: the corners ahead of it
+          // stand 10-60 cm proud of the asphalt and the ones behind it sink.
           // Rotate the outline in the horizontal plane only and give every corner
           // the road's own elevation at that corner's s.
-          geom::Transform pivot = base;
-          pivot.rotation.pitch = 0.0f;
-          pivot.rotation.roll = 0.0f;
+          // Unreal's Y axis hack: flip y and the yaw.
           const float heading_deg =
               geom::Math::ToDegrees<float>(static_cast<float>(crosswalk->GetHeading()));
-
-          // move perpendicular ('t')
-          pivot.rotation.yaw -= heading_deg;
-          pivot.rotation.yaw -= 90;   // move perpendicular to 's' for the lateral offset
-          geom::Vector3D v(static_cast<float>(crosswalk->GetT()), 0.0f, 0.0f);
-          pivot.TransformPoint(v);
-          // restore pivot position and orientation (yaw only)
-          pivot.location = v;
-          pivot.rotation.yaw += 90;
+          const geom::Transform pivot(
+              geom::Location(origin.location.x, -origin.location.y, origin.location.z),
+              geom::Rotation(0.0f, -road_heading_deg - heading_deg, 0.0f));
 
           // s direction of the road at the crosswalk, in the horizontal plane
           const geom::Vector3D forward =
-              geom::Rotation(0.0f, base.rotation.yaw, 0.0f).GetForwardVector();
-          const double s0 = crosswalk->GetS();
+              geom::Rotation(0.0f, -road_heading_deg, 0.0f).GetForwardVector();
           const double road_length = road.GetLength();
           const double z0 = road.GetElevationOn(s0).Evaluate(s0);
 
@@ -596,11 +644,11 @@ namespace road {
             pivot.TransformPoint(v2);
             // elevation of the road at this corner's own s (not the pivot's)
             const double ds =
-                static_cast<double>((v2.x - base.location.x) * forward.x +
-                                    (v2.y - base.location.y) * forward.y);
+                static_cast<double>((v2.x - pivot.location.x) * forward.x +
+                                    (v2.y - pivot.location.y) * forward.y);
             const double s_corner = geom::Math::Clamp(s0 + ds, 0.0, road_length);
             const double z_corner = road.GetElevationOn(s_corner).Evaluate(s_corner);
-            v2.z = base.location.z + static_cast<float>(z_corner - z0) +
+            v2.z = pivot.location.z + static_cast<float>(z_corner - z0) +
                    static_cast<float>(corner.z);
             result.push_back(v2);
           }

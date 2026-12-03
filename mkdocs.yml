@@ -35,6 +35,7 @@ nav:
     - 'Actors and Blueprints': 'core_actors.md'
     - Maps and Navigation:
       - 'core_map.md'
+      - 'Geographic coordinates': 'core_geocoordinates.md'
       - 'Large maps': 'core_large_maps.md'
       - 'OpenDRIVE standalone mode': 'core_opendrive.md'
     - 'Multi-GPU': 'core_multigpu.md'
@@ -91,6 +92,7 @@ nav:
     - 'Vehicle materials': 'content_authoring_vehicles_materials.md'
     - 'Collision meshes': 'content_authoring_vehicles_colliders.md'
     - 'Suspension': 'content_authoring_vehicles_suspension.md'
+  - 'Pedestrians': 'content_authoring_pedestrians.md'
   - 'Props': 'content_authoring_props.md'
   - 'Material customization': 'content_authoring_materials.md'
   - 'Lights': 'content_authoring_lights.md'
@@ -149,9 +151,10 @@ nav:
     - 'Running the tests': 'dev_testing.md'
     - 'Make a release': 'dev_make_release.md'
 
-# Shipped as the README of the package (Unreal/Package/CopyCarlaAdditionalFiles.cmake), not a site page
+# Shipped as the README of the package (Unreal/Package/CopyCarlaAdditionalFiles.cmake, one per platform), not a site page
 not_in_nav: |
   /release_readme.md
+  /release_readme_windows.md
 
 # section-index: a section whose first page has no title opens that page from the section title
 plugins:

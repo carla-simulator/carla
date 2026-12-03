@@ -83,6 +83,7 @@ set (
   Eigen3::Eigen
   zlibstatic
   png_static
+  ${CARLA_PUGIXML_TARGET}
   rpc
 )
 
@@ -286,6 +287,26 @@ set (
   ${CARLA_UNREAL_OPTIONS_FILE_NAME}
   ${CARLA_UNREAL_DEFINITIONS_FILE_NAME}
 )
+
+# Keep Unreal's generated definition files synchronized even when a prior
+# build left regular files at the plugin paths.  create_symlink alone cannot
+# replace those files, which can silently leave Unreal linking stale archives.
+foreach (DEF_FILE ${CARLA_UNREAL_DEF_FILES})
+  file (REMOVE
+    ${CARLA_UE_CARLA_PATH}/${DEF_FILE}
+    ${CARLA_UE_CARLA_TOOLS_PATH}/${DEF_FILE}
+  )
+  file (CREATE_LINK
+    ${CMAKE_CURRENT_BINARY_DIR}/${DEF_FILE}
+    ${CARLA_UE_CARLA_PATH}/${DEF_FILE}
+    SYMBOLIC
+  )
+  file (CREATE_LINK
+    ${CMAKE_CURRENT_BINARY_DIR}/${DEF_FILE}
+    ${CARLA_UE_CARLA_TOOLS_PATH}/${DEF_FILE}
+    SYMBOLIC
+  )
+endforeach ()
 
 foreach (DEF_FILE ${CARLA_UNREAL_DEF_FILES})
   list (
@@ -565,6 +586,8 @@ base content folder."
       -DCARLA_PACKAGE_ARCHIVE_PATH=${CARLA_PACKAGE_ARCHIVE_PATH}
       -DCARLA_UE_PROJECT_PATH=${CARLA_UE_PROJECT_PATH}
       -DCARLA_PYTHON_API_DIST_PATH=${CARLA_PYTHON_API_DIST_PATH}
+      -DCARLA_DLSS_SDK_RESOLVED=${CARLA_DLSS_SDK_RESOLVED}
+      -DCARLA_VERSION=${CARLA_VERSION}
       -P${CMAKE_CURRENT_SOURCE_DIR}/Package/CopyCarlaAdditionalFiles.cmake
     COMMAND ${CMAKE_COMMAND} -E echo "********** PACKAGE COPYING CARLA ADDITIONAL FILES COMPLETED **********"
 

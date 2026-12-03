@@ -40,6 +40,12 @@ carla_option (
 )
 
 carla_option (
+  BUILD_LIBCARLA_MULTIGPU_TESTS
+  "Build the Multi-GPU LibCarla tests (test_multigpu_*). Off for now while the Multi-GPU work stabilises."
+  OFF
+)
+
+carla_option (
   ENABLE_PYTORCH
   "Enable PyTorch for CARLA."
   OFF
@@ -125,8 +131,8 @@ carla_option (
 
 carla_string_option (
   LIBCARLA_IMAGE_SUPPORTED_FORMATS
-  "Semicolon-separated list of supported image formats by LibCarla. Available formats: png, jpeg, tiff."
-  "png"
+  "Semicolon-separated list of supported image formats by LibCarla. Available formats: png, jpeg, tiff, bmp, tga, pnm."
+  "png;jpeg;tiff;bmp;tga;pnm"
 )
 
 carla_option (
@@ -314,6 +320,15 @@ set (
 Empty means carla-<CARLA_VERSION>-<UE_SYSTEM_NAME>, e.g. carla-1.0-Linux."
 )
 
+set (
+  CARLA_RELEASE_VERSION
+  ""
+  CACHE STRING
+  "Version string carla::version() reports (client and server), e.g. 1.0. \
+Set by the release CI. Empty means the git tag at HEAD if there is one, \
+otherwise <CARLA_VERSION>-<short commit hash>, with -dirty for local changes."
+)
+
 
 
 # ================================
@@ -364,19 +379,44 @@ carla_string_option (
 
 # ==== LIBPNG ====
 
-# We can not upgrade any further due to ZLIB.
-# See https://github.com/madler/zlib/issues/1019
-# Once this is resolved we can target 1.6.50
 carla_string_option (
   CARLA_LIBPNG_VERSION
   "Target libpng version."
-  1.6.40
+  1.6.58
 )
 
 carla_string_option (
   CARLA_LIBPNG_TAG
   "Target libpng git tag."
   v${CARLA_LIBPNG_VERSION}
+)
+
+# ==== LIBJPEG-TURBO ====
+
+carla_string_option (
+  CARLA_LIBJPEG_TURBO_VERSION
+  "Target libjpeg-turbo version."
+  3.1.2
+)
+
+carla_string_option (
+  CARLA_LIBJPEG_TURBO_TAG
+  "Target libjpeg-turbo git tag."
+  ${CARLA_LIBJPEG_TURBO_VERSION}
+)
+
+# ==== LIBTIFF ====
+
+carla_string_option (
+  CARLA_LIBTIFF_VERSION
+  "Target libtiff version."
+  4.7.1
+)
+
+carla_string_option (
+  CARLA_LIBTIFF_TAG
+  "Target libtiff git tag."
+  v${CARLA_LIBTIFF_VERSION}
 )
 
 # ==== PROJ ====
@@ -414,13 +454,13 @@ carla_string_option (
 carla_string_option (
   CARLA_SQLITE_VERSION
   "Target SQLite version (major[1].minor[2].patch[2].revision[2])."
-  3.50.04.00
+  3.53.04.00
 )
 
 carla_string_option (
   CARLA_SQLITE_RELEASE_YEAR
   "Year corresponding to the target SQLite release."
-  2025
+  2026
 )
 
 # ==== XERCESC ====
@@ -442,7 +482,7 @@ carla_string_option (
 carla_string_option (
   CARLA_ZLIB_VERSION
   "Target zlib git tag."
-  1.3.1
+  1.3.2
 )
 
 carla_string_option (
@@ -484,7 +524,7 @@ carla_string_option (
 carla_string_option (
   CARLA_FASTDDS_VERSION
   "Target Fast-DDS version."
-  2.14.6
+  2.14.7
 )
 
 carla_string_option (

@@ -11,9 +11,29 @@ set (
   ${CARLA_WORKSPACE_PATH}/LibCarla/source
 )
 
-carla_two_step_configure_file (
-  ${LIBCARLA_SOURCE_PATH}/carla/Version.h
-  ${LIBCARLA_SOURCE_PATH}/carla/Version.h.in
+# Version.h: the release version, the tag at HEAD, or <version>-<commit>.
+# Written now so it exists before anything compiles, and again by the
+# carla-version target on every build so the commit stays current.
+set (CARLA_VERSION_SOURCE ${LIBCARLA_SOURCE_PATH}/carla/Version.h.in)
+set (CARLA_VERSION_DESTINATION ${LIBCARLA_SOURCE_PATH}/carla/Version.h)
+set (CARLA_VERSION_GIT_DIR ${CARLA_WORKSPACE_PATH})
+include (${CARLA_WORKSPACE_PATH}/CMake/CarlaVersion.cmake)
+message (STATUS "CARLA version string: ${CARLA_VERSION_STRING}")
+
+carla_add_custom_target (
+  carla-version
+  "Refresh LibCarla/source/carla/Version.h from git (release version, tag or commit)."
+  COMMAND
+    ${CMAKE_COMMAND}
+    -DCARLA_VERSION=${CARLA_VERSION}
+    -DCARLA_RELEASE_VERSION=${CARLA_RELEASE_VERSION}
+    -DCARLA_VERSION_GIT_DIR=${CARLA_VERSION_GIT_DIR}
+    -DCARLA_VERSION_SOURCE=${CARLA_VERSION_SOURCE}
+    -DCARLA_VERSION_DESTINATION=${CARLA_VERSION_DESTINATION}
+    -P ${CARLA_WORKSPACE_PATH}/CMake/CarlaVersion.cmake
+  BYPRODUCTS
+    ${CARLA_VERSION_DESTINATION}
+  VERBATIM
 )
 
 if (WIN32)
@@ -166,7 +186,6 @@ if (BUILD_CARLA_SERVER)
     LIBCARLA_SERVER_SOURCES_THIRD_PARTY
     ${LIBCARLA_SOURCE_PATH}/third-party/odrSpiral/*.cpp
     ${LIBCARLA_SOURCE_PATH}/third-party/moodycamel/*.cpp
-    ${LIBCARLA_SOURCE_PATH}/third-party/pugixml/*.cpp
   )
 
   list (
@@ -226,7 +245,6 @@ if (BUILD_CARLA_SERVER)
     LIBCARLA_SERVER_HEADERS_THIRD_PARTY
     ${LIBCARLA_SOURCE_PATH}/third-party/odrSpiral/*.h
     ${LIBCARLA_SOURCE_PATH}/third-party/moodycamel/*.h
-    ${LIBCARLA_SOURCE_PATH}/third-party/pugixml/*.hpp
   )
 
   list (
@@ -261,6 +279,7 @@ if (BUILD_CARLA_SERVER)
     RecastNavigation::DetourCrowd
     png_static
     zlibstatic
+    pugixml::static
     rpc
   )
   
@@ -343,8 +362,6 @@ if (BUILD_CARLA_CLIENT)
     LIBCARLA_CLIENT_HEADERS_THIRD_PARTY
     ${LIBCARLA_SOURCE_PATH}/third-party/odrSpiral/*.h
     ${LIBCARLA_SOURCE_PATH}/third-party/moodycamel/*.h
-    ${LIBCARLA_SOURCE_PATH}/third-party/pugixml/*.hpp
-    ${LIBCARLA_SOURCE_PATH}/third-party/pugixml/*.h
   )
 
   file (
@@ -394,7 +411,6 @@ if (BUILD_CARLA_CLIENT)
     GLOB
     LIBCARLA_CLIENT_SOURCES_THIRD_PARTY
     ${LIBCARLA_SOURCE_PATH}/third-party/odrSpiral/*.cpp
-    ${LIBCARLA_SOURCE_PATH}/third-party/pugixml/*.cpp
   )
 
   list (
@@ -429,7 +445,9 @@ if (BUILD_CARLA_CLIENT)
     RecastNavigation::DetourCrowd
     png_static
     zlibstatic
+    pugixml::static
     rpc
+    ${CARLA_IMAGE_LIBRARY_TARGETS}
   )
   target_include_directories (
     carla-client PUBLIC
@@ -463,6 +481,19 @@ if (BUILD_CARLA_CLIENT)
   )
 
   install (
+    TARGETS ${CARLA_PUGIXML_TARGET}
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  )
+
+  install (
+    FILES
+      ${pugixml_SOURCE_DIR}/src/pugiconfig.hpp
+      ${pugixml_SOURCE_DIR}/src/pugixml.hpp
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+  )
+
+  install (
     DIRECTORY   ${LIBCARLA_SOURCE_PATH}/carla
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     FILES_MATCHING
@@ -479,6 +510,12 @@ if (BUILD_CARLA_CLIENT)
 
   string (REPLACE ";" " " CARLA_EXPORTED_DEFINITIONS
     "${CARLA_COMMON_DEFINITIONS};${CARLA_EXCEPTION_DEFINITIONS};${CARLA_RTTI_DEFINITIONS}")
+
+  if (PUGIXML_NO_EXCEPTIONS)
+    set (CARLA_PUGIXML_EXPORTED_DEFINITIONS PUGIXML_NO_EXCEPTIONS)
+  else ()
+    set (CARLA_PUGIXML_EXPORTED_DEFINITIONS)
+  endif ()
 
   configure_package_config_file (
     ${CARLA_WORKSPACE_PATH}/CMake/CarlaConfig.cmake.in
@@ -515,6 +552,10 @@ if (BUILD_LIBCARLA_TESTS)
     ${LIBCARLA_SOURCE_PATH}/test/common/*.cpp
   )
 
+  if (NOT BUILD_LIBCARLA_MULTIGPU_TESTS)
+    list (FILTER LIBCARLA_TEST_COMMON_SOURCES EXCLUDE REGEX "/test_multigpu_[^/]*\\.cpp$")
+  endif ()
+
   if (BUILD_CARLA_SERVER)
 
     file (
@@ -522,6 +563,10 @@ if (BUILD_LIBCARLA_TESTS)
       LIBCARLA_TEST_SERVER_SOURCES
       ${LIBCARLA_SOURCE_PATH}/test/server/*.cpp
     )
+
+    if (NOT BUILD_LIBCARLA_MULTIGPU_TESTS)
+      list (FILTER LIBCARLA_TEST_SERVER_SOURCES EXCLUDE REGEX "/test_multigpu_[^/]*\\.cpp$")
+    endif ()
 
     if (NOT ENABLE_ROS2)
       list (
@@ -632,3 +677,11 @@ if (BUILD_LIBCARLA_TESTS)
   endif ()
 
 endif ()
+
+
+
+foreach (TARGET_NAME carla-server carla-client)
+  if (TARGET ${TARGET_NAME})
+    add_dependencies (${TARGET_NAME} carla-version)
+  endif ()
+endforeach ()

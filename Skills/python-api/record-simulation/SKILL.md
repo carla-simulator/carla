@@ -66,7 +66,8 @@ python3 scripts/record.py start --file /tmp/run.log --extra
 ```
 
 Use an **absolute** `--file` so you know where the log lands (a relative name
-goes under the server's `CarlaUE4/Saved/`).
+goes under the server's `CarlaUnreal/Saved/`, or `CarlaUE4/Saved/` on a
+UE4 server).
 
 ### Verify
 
@@ -79,6 +80,12 @@ python3 ../query-recording/scripts/query.py info --file /tmp/run.log
 
 A valid log shows a frame count and a duration. Zero frames means nothing ran
 between start and stop, or the path was wrong.
+
+### Then: sensors on a replayed car
+
+To replay the clip with cameras or a sensor rig on a replayed car, go
+straight to replay-recording `capture` (its Example 3):
+`python3 ../replay-recording/scripts/replay.py capture --file /tmp/run.log --follow <id> --type camera.rgb,camera.semantic_segmentation --seconds 5 --out ./capture`.
 
 ## Examples
 
@@ -107,7 +114,8 @@ Solution: expected — re-attach sensors and replay with `--replay-sensors`
 (replay-recording skill) to regenerate them.
 
 **Problem: file not found where I expected**
-Cause: relative name resolves on the server, under CarlaUE4/Saved/.
+Cause: relative name resolves on the server, under CarlaUnreal/Saved/
+(CarlaUE4/Saved/ on a UE4 server).
 Solution: pass an absolute path, and remember it is on the server machine.
 
 ## Outputs

@@ -8,7 +8,6 @@
 #include "TrafficLightState.h"
 #include "Carla/Vehicle/CarlaWheeledVehicle.h"
 #include "Carla/Game/CarlaStatics.h"
-#include "Carla/MapGen/LargeMapManager.h"
 
 #include <util/disable-ue4-macros.h>
 #include <carla/road/element/RoadInfoSpeed.h>
@@ -69,7 +68,8 @@ void UStopSignComponent::InitializeSign(const carla::road::Map &Map)
         double LaneDistance = Map.GetLane(box_waypoint).GetDistance();
         // Safe distance to avoid overlapping the bounding box with the intersection
         float AdditionalDistance = 1.5f;
-        if(lane < 0)
+        // Step back against the lane's direction of travel, which left-hand traffic reverses.
+        if(Map.GetLane(box_waypoint).IsPositiveDirection())
         {
           box_waypoint.s = FMath::Clamp(box_waypoint.s - (BoxLength + AdditionalDistance),
               LaneDistance + epsilon, LaneDistance + LaneLength - epsilon);
@@ -80,11 +80,6 @@ void UStopSignComponent::InitializeSign(const carla::road::Map &Map)
               LaneDistance + epsilon, LaneDistance + LaneLength - epsilon);
         }
         FTransform BoxTransform = Map.ComputeTransform(box_waypoint);
-        ALargeMapManager* LargeMapManager = UCarlaStatics::GetLargeMapManager(GetWorld());
-        if (LargeMapManager)
-        {
-          BoxTransform = LargeMapManager->GlobalToLocalTransform(BoxTransform);
-        }
         GenerateStopBox(BoxTransform, FVector(100*BoxLength, 100*BoxWidth, 100*BoxHeight));
 
         auto Predecessors = Map.GetPredecessors(signal_waypoint);
@@ -139,11 +134,6 @@ void UStopSignComponent::InitializeSign(const carla::road::Map &Map)
             float UEBoxSize = 100*BoxSize;
 
             FTransform BoxTransform = Map.ComputeTransform(NextWaypoint);
-            ALargeMapManager* LargeMapManager = UCarlaStatics::GetLargeMapManager(GetWorld());
-            if (LargeMapManager)
-            {
-              BoxTransform = LargeMapManager->GlobalToLocalTransform(BoxTransform);
-            }
             GenerateCheckBox(BoxTransform, UEBoxSize);
             while (true)
             {
@@ -158,10 +148,6 @@ void UStopSignComponent::InitializeSign(const carla::road::Map &Map)
                 break;
               }
               BoxTransform = Map.ComputeTransform(NextWaypoint);
-              if (LargeMapManager)
-              {
-                BoxTransform = LargeMapManager->GlobalToLocalTransform(BoxTransform);
-              }
               GenerateCheckBox(BoxTransform, UEBoxSize);
             }
             // Cover the road before the junction

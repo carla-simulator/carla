@@ -17,7 +17,13 @@ import argparse
 import logging
 import math
 import random
-import invertedai as iai
+import sys
+
+try:
+    import invertedai as iai
+except ImportError:
+    sys.exit('invertedai is not installed. examples/requirements.txt only installs it '
+             'on Linux with Python < 3.13.')
 import numpy as np
 import imageio
 
@@ -27,6 +33,53 @@ from dataclasses import dataclass, field
 from invertedai.common import AgentProperties, AgentState, TrafficLightState, Point, RecurrentState
 from carla import command, Location
 from typing import List, Tuple, Any, Optional
+
+# Actors this script spawns and the client that spawned them, so the exit path
+# can destroy them and hand the clock back even after an error or Ctrl+C.
+SPAWNED_ACTOR_IDS = []
+CLEANUP_STATE = {"client": None, "recording": False, "traffic_lights": None}
+
+
+class MapFrame:
+    """InvertedAI's x/y frame for the map, relative to CARLA's: the same, or rotated 180 degrees.
+    InvertedAI serves carla:Town15 rotated 180 degrees (x and y negated, headings turned by 180
+    degrees; issue #10389) and the other towns in CARLA's frame. main() detects it from the traffic
+    lights (see detect_map_frame), so this keeps working if InvertedAI fixes the map. The rotation
+    is its own inverse, so each method converts both ways."""
+
+    def __init__(self, rotated=False):
+        self.rotated, self.sign = False, 1.0
+        self.carla_map = None  # CARLA's map, for the height of the road (ground_z)
+        self.set_rotated(rotated)
+
+    def set_rotated(self, rotated):
+        """Choose the frame: rotated 180 degrees from CARLA's, or not."""
+        self.rotated = rotated
+        self.sign = -1.0 if rotated else 1.0
+
+    def xy(self, x, y):
+        """x/y from one frame to the other."""
+        return self.sign * x, self.sign * y
+
+    def yaw_to_carla(self, orientation):
+        """CARLA yaw (degrees) for an InvertedAI orientation (radians)."""
+        return math.degrees(orientation) + (180.0 if self.rotated else 0.0)
+
+    def yaw_to_iai(self, yaw):
+        """InvertedAI orientation (radians) for a CARLA yaw (degrees)."""
+        return math.radians(yaw + (180.0 if self.rotated else 0.0))
+
+    def ground_z(self, x, y):
+        """Height of the road nearest to CARLA's (x, y). InvertedAI gives no height, and roads
+        are far from z = 0 on hilly maps (100 to 160 m on Town15)."""
+        if self.carla_map is None:
+            return 0.0
+        waypoint = self.carla_map.get_waypoint(carla.Location(x, y, 0.0), project_to_road=True)
+        return waypoint.transform.location.z if waypoint else 0.0
+
+
+# Set by main() once the frame is detected
+MAP_FRAME = MapFrame()
 
 #---------
 # CARLA Utils
@@ -109,7 +162,7 @@ def argument_parser():
     argparser.add_argument(
         '--location',
         type=str,
-        help=f"IAI formatted map on which to create simulate (default: carla:Town10HD, only tested there)",
+        help="IAI formatted map on which to create simulate (default: carla:Town10HD)",
         default='carla:Town10HD')
     argparser.add_argument(
         '--capacity',
@@ -130,7 +183,7 @@ def argument_parser():
         '--map-center',
         type=int,
         nargs='+',
-        help=f"Center of the area to initialize",
+        help=f"Center of the area to initialize, in CARLA coordinates",
         default=tuple([-50,20]))
     argparser.add_argument(
         '--iai-async',
@@ -142,6 +195,12 @@ def argument_parser():
         type=str,
         help=f"IAI API model version",
         default="nBu1")
+    argparser.add_argument(
+        '--traffic-lights',
+        choices=['carla', 'iai'],
+        default='carla',
+        help="Who runs the traffic lights: CARLA's light cycle, sent to InvertedAI every step, or InvertedAI's "
+             "server, applied to CARLA's frozen lights. Both sides always see the same states")
     argparser.add_argument(
         '--iai-log',
         action="store_true",
@@ -439,14 +498,16 @@ class SimulationData:
                 self.all_agent_data[agent_id].recurrent_state = agent_recurrent_states[agent_id]
 
     # Update transforms of CARLA agents driven by IAI and tick the world
-    def update_carla_states_from_iai(self):
+    def update_carla_states_from_iai(self, agent_states=None):
         """
         Tick the carla simulation forward one time step
         Assume carla_actors is a list of carla actors controlled by IAI
+        agent_states: states to show instead of the agents' current ones (same order)
         """
-        for agent in self.all_agent_data:
+        for agent_id, agent in enumerate(self.all_agent_data):
             if not agent.type == AgentType.CARLA:
-                agent_transform = transform_iai_to_carla(agent.state)
+                state = agent_states[agent_id] if agent_states is not None else agent.state
+                agent_transform = transform_iai_to_carla(state)
                 try:     
                     agent.carla_actor.set_transform(agent_transform)
                 except:
@@ -481,6 +542,12 @@ def setup_carla_environment(host, port, location):
     client = carla.Client(host, port)
     client.set_timeout(200.0)
 
+    # InvertedAI names the map after the original town (carla:Town10HD), while
+    # CARLA on UE 5 only ships its layered variant (Town10HD_Opt)
+    available_maps = [m.split("/")[-1] for m in client.get_available_maps()]
+    if map_name not in available_maps and map_name + "_Opt" in available_maps:
+        map_name = map_name + "_Opt"
+
     # Configure the simulation environment
     world = client.load_world(map_name)
     world_settings = carla.WorldSettings(
@@ -503,9 +570,8 @@ def initialize_iai_agent(actor, agent_type):
     speed = math.sqrt(vel.x**2. + vel.y**2. +vel.z**2.)
 
     agent_state = AgentState.fromlist([
-        transf.location.x,
-        transf.location.y,
-        math.radians(transf.rotation.yaw),
+        *MAP_FRAME.xy(transf.location.x, transf.location.y),
+        MAP_FRAME.yaw_to_iai(transf.rotation.yaw),
         speed
     ])
 
@@ -568,6 +634,7 @@ def spawn_pedestrians(
             logging.error(results[i].error)
         else:
             walkers_list.append({"id": results[i].actor_id})
+            SPAWNED_ACTOR_IDS.append(results[i].actor_id)
 
     # Spawn CARLA IA controllers for pedestrians
     batch = []
@@ -575,6 +642,7 @@ def spawn_pedestrians(
     for i in range(len(walkers_list)):
         batch.append(command.SpawnActor(walker_controller_bp, carla.Transform(), walkers_list[i]["id"]))
     results = client.apply_batch_sync(batch, True)
+    SPAWNED_ACTOR_IDS.extend(r.actor_id for r in results if not r.error)
 
     world.tick()
 
@@ -621,14 +689,11 @@ def get_actor_blueprints(
 
 # Get CARLA transform from IAI transform
 def transform_iai_to_carla(agent_state):
+    x, y = MAP_FRAME.xy(agent_state.center.x, agent_state.center.y)
     agent_transform = carla.Transform(
-        carla.Location(
-            agent_state.center.x,
-            agent_state.center.y,
-            0.1
-        ),
+        carla.Location(x, y, MAP_FRAME.ground_z(x, y) + 0.1),
         carla.Rotation(
-            yaw=math.degrees(agent_state.orientation)
+            yaw=MAP_FRAME.yaw_to_carla(agent_state.orientation)
         )
     )
 
@@ -656,6 +721,7 @@ def assign_carla_blueprints_to_agents(
             actor = world.try_spawn_actor(blueprint,agent_transform)
             
             if actor is not None:
+                SPAWNED_ACTOR_IDS.append(actor.id)
                 bb = actor.bounding_box.extent
                 actor.set_simulate_physics(False)
 
@@ -690,17 +756,24 @@ def initialize_simulation(
     existing_agent_properties=None
 ):
     
-    traffic_lights_states, carla2iai_tl = initialize_tl_states(world)
-
     #################################################################################################
     # Initialize IAI Agents
-    map_center = args.map_center
+    map_center = tuple(MAP_FRAME.xy(*args.map_center))  # InvertedAI's frame
     print(f"Call location info.")
     location_info_response = iai.location_info(
         location = args.location,
         include_map_source=True,
         rendering_center = map_center
     )
+
+    traffic_lights = TrafficLightSync(world, location_info_response, args.traffic_lights)
+    CLEANUP_STATE["traffic_lights"] = traffic_lights
+    if args.traffic_lights == "iai":
+        traffic_lights.freeze()  # From here on only InvertedAI changes CARLA's lights
+        traffic_light_state_history = None  # The server picks the initial light states
+    else:
+        carla_states = traffic_lights.states_from_carla()
+        traffic_light_state_history = [carla_states] if carla_states else None
     print(f"Begin initialization.") 
     # Acquire a grid of 100x100m regions in which to initialize vehicles to be controlled by IAI.
     regions = iai.get_regions_default(
@@ -713,11 +786,15 @@ def initialize_simulation(
     response = iai.large_initialize(
         location = args.location,
         regions = regions,
-        traffic_light_state_history = [traffic_lights_states],
+        traffic_light_state_history = traffic_light_state_history,
         agent_states = existing_agent_states,
         agent_properties = existing_agent_properties,
         random_seed = seed
     )
+    if args.traffic_lights == "iai" and not response.traffic_lights_states:
+        # carla:Town15 lists its lights but its server does not run them
+        raise RuntimeError(f"InvertedAI does not run the traffic lights of {args.location} (it returned no "
+                           "light states), use --traffic-lights carla.")
 
     num_sampled_agents = len(response.agent_properties)
     agent_data += [AgentData(
@@ -744,7 +821,11 @@ def initialize_simulation(
     response.agent_properties = agent_properties
     response.recurrent_states = agent_recurrent_states
 
-    return response, carla2iai_tl, location_info_response, agent_data
+    if args.traffic_lights == "iai":
+        # The agents were placed for these lights: CARLA shows them from the first frame
+        traffic_lights.apply_iai_states(response.traffic_lights_states)
+
+    return response, traffic_lights, location_info_response, agent_data
 
 #---------
 # Ego Simulator-in-the-Loop Integration
@@ -755,6 +836,7 @@ def convert_ego_states_to_iai_format(
     ego_states: List
 ) -> List[AgentState]:
     agent_states = []
+    # Positions and headings go into InvertedAI's frame: MAP_FRAME.xy() and MAP_FRAME.yaw_to_iai()
 
     pass
 
@@ -795,18 +877,184 @@ def tick_ego_vehicle() -> Tuple[List[AgentState],List[AgentProperties]]:
 # Synchronize InvertedAI and CARLA traffic lights
 #---------
 
-# Mapping between CARLA and IAI traffic lights IDs
-def get_traffic_lights_mapping(world):
-    tls = world.get_actors().filter('traffic.traffic_light*')
-    tl_ids = sorted([tl.id for tl in list(tls)])
-    carla2iai_tl = {}
-    # ID for IAI traffic lights, only valid for Town10 for now (in both UE4 and UE5 versions of the map)
-    iai_tl_id = 4364
-    for carla_tl_id in tl_ids:
-        carla2iai_tl[str(carla_tl_id)] = [str(iai_tl_id), str(iai_tl_id+1000)]
-        iai_tl_id+=1
+# IAI numbers its traffic lights independently of CARLA's actor ids, and the order of the actor ids
+# is not stable across builds, so lights are matched along the lane: an IAI light belongs to the
+# nearest CARLA stop waypoint on its lane (or the line between two lanes), facing the same way, just
+# before it. On Town01-07 and Town10HD, IAI lights sit 0-14 m past CARLA's stop waypoints.
+#
+# One side owns the lights and the other follows it, so both always show the same states:
+#   carla  CARLA's light cycle runs; after every tick its states are sent to Inverted AI.
+#   iai    Inverted AI's server runs the lights; CARLA's lights are frozen and set to the states
+#          the IAI agents acted on.
+# A light only one side has is shown as off on the other side where possible. Both modes check
+# every step and count mismatches.
+TL_LATERAL_DISTANCE = 2.5        # Max distance from the stop waypoint's lane centre, in metres
+TL_ALONG_DISTANCE = (-2.0, 20.0) # Max distance before/past the stop waypoint along the lane, in metres
+TL_YAW_DIFFERENCE = 45.0         # Max heading difference, in degrees
 
-    return carla2iai_tl
+# Most restrictive first, to break ties between IAI per-lane lights of one CARLA light
+TL_RESTRICTIVE_ORDER = [carla.TrafficLightState.Red, carla.TrafficLightState.Yellow,
+                        carla.TrafficLightState.Green, carla.TrafficLightState.Off]
+
+def get_lane_distance(light, stop_transform, frame):
+    """Distance from a CARLA stop waypoint to an IAI light on the same lane and heading just past
+    it, or None if the light is not there. The light is in InvertedAI's `frame`."""
+    forward = stop_transform.get_forward_vector()
+    light_x, light_y = frame.xy(light.center.x, light.center.y)
+    dx = light_x - stop_transform.location.x
+    dy = light_y - stop_transform.location.y
+    along = dx * forward.x + dy * forward.y
+    lateral = -dx * forward.y + dy * forward.x
+    yaw_difference = (frame.yaw_to_carla(light.orientation) - stop_transform.rotation.yaw + 180.0) % 360.0 - 180.0
+    if (abs(lateral) <= TL_LATERAL_DISTANCE and TL_ALONG_DISTANCE[0] <= along <= TL_ALONG_DISTANCE[1]
+            and abs(yaw_difference) <= TL_YAW_DIFFERENCE):
+        return math.hypot(dx, dy)
+    return None
+
+def match_traffic_lights(world, iai_lights, frame):
+    """CARLA light id -> the IAI light ids on its lanes, plus the unpaired IAI and CARLA lights."""
+    stop_waypoints = [(tl.id, wp.transform) for tl in world.get_actors().filter('traffic.traffic_light*')
+                      for wp in tl.get_stop_waypoints()]
+    carla2iai, unpaired_iai = {}, []
+    for light in iai_lights:
+        candidates = [(distance, carla_id) for carla_id, transform in stop_waypoints
+                      for distance in [get_lane_distance(light, transform, frame)] if distance is not None]
+        if candidates:
+            carla2iai.setdefault(min(candidates)[1], set()).add(str(light.actor_id))
+        else:
+            unpaired_iai.append(str(light.actor_id))
+    # An IAI light id can come once per signal head, so ids are kept once
+    carla2iai = {carla_id: sorted(iai_ids) for carla_id, iai_ids in carla2iai.items()}
+    paired_iai = {iai_id for iai_ids in carla2iai.values() for iai_id in iai_ids}
+    unpaired_iai = sorted(set(unpaired_iai) - paired_iai)
+    unpaired_carla = sorted({carla_id for carla_id, _ in stop_waypoints} - set(carla2iai))
+    return carla2iai, unpaired_iai, unpaired_carla
+
+def get_iai_traffic_lights(location_info_response):
+    """The traffic lights of a location_info response."""
+    return [actor for actor in (location_info_response.static_actors or [])
+            if str(actor.agent_type).endswith("traffic_light")]
+
+def detect_map_frame(world, location, iai_lights):
+    """The MapFrame in which InvertedAI's lights pair with CARLA's. Raises if neither frame pairs
+    at least half of them: the maps do not line up, and the vehicles would drive off CARLA's roads."""
+    if not iai_lights:
+        print(f"{location} has no InvertedAI traffic lights: its frame is assumed to be CARLA's, unchecked.")
+        return MapFrame()
+    total = len({str(light.actor_id) for light in iai_lights})
+    paired = {}
+    for frame in (MapFrame(), MapFrame(rotated=True)):
+        _, unpaired_iai, _ = match_traffic_lights(world, iai_lights, frame)
+        paired[frame.rotated] = total - len(unpaired_iai)
+    rotated = paired[True] > paired[False]
+    if 2 * paired[rotated] < total:
+        raise RuntimeError(f"{location} does not line up with the loaded CARLA map: at most "
+                           f"{paired[rotated]} of its {total} traffic lights sit on a CARLA lane, as given "
+                           "or rotated 180 degrees.")
+    if rotated:
+        print(f"{location} is served rotated 180 degrees from CARLA's map ({paired[True]}/{total} lights "
+              f"pair rotated, {paired[False]} as given): converting positions both ways (issue #10389).")
+    return MapFrame(rotated)
+
+def get_group_traffic_light_state(carla_states):
+    """One CARLA state for the IAI lights of one CARLA light. They only differ where IAI has
+    per-lane lights (e.g. a free turn lane on Town06), which one CARLA light cannot show:
+    take the majority, ties to the most restrictive."""
+    return max(set(carla_states),
+               key=lambda state: (carla_states.count(state), -TL_RESTRICTIVE_ORDER.index(state)))
+
+class TrafficLightSync:  # pylint: disable=too-many-instance-attributes
+    """Pairs CARLA's and InvertedAI's traffic lights and keeps their states identical."""
+
+    def __init__(self, world, location_info_response, mode):
+        self.mode = mode
+        self.world = world
+        self.carla_lights = {tl.id: tl for tl in world.get_actors().filter('traffic.traffic_light*')}
+        self.carla2iai, self.unpaired_iai, self.unpaired_carla = {}, [], []
+        self.applied = {}
+        self.frozen = False
+        self.counts = {"checks": 0, "mismatches": 0, "split": 0}
+        iai_lights = get_iai_traffic_lights(location_info_response)
+        if not iai_lights:
+            if mode == "iai":
+                raise RuntimeError("This InvertedAI map has no traffic lights, use --traffic-lights carla.")
+            print("This InvertedAI map has no traffic lights: the IAI agents will ignore CARLA's lights.")
+            return
+        self.carla2iai, self.unpaired_iai, self.unpaired_carla = match_traffic_lights(world, iai_lights, MAP_FRAME)
+        if self.unpaired_iai:
+            print(f"InvertedAI traffic lights with no CARLA light: {self.unpaired_iai}. "
+                  + ("They are sent as off." if mode == "carla" else "CARLA cannot show them."))
+        if self.unpaired_carla:
+            print(f"CARLA traffic lights with no InvertedAI light: {self.unpaired_carla}. "
+                  + ("The IAI agents ignore them." if mode == "carla" else "They are switched off."))
+
+    def summary(self):
+        """One line: the mode, the pairs, the unpaired lights and the check results."""
+        if not self.carla2iai:
+            return "Traffic lights not synchronized (no InvertedAI traffic lights)."
+        text = (f"Traffic lights ({self.mode}): {len(self.carla2iai)} CARLA <-> "
+                f"{sum(len(ids) for ids in self.carla2iai.values())} InvertedAI")
+        if self.unpaired_iai or self.unpaired_carla:
+            text += f" ({len(self.unpaired_iai)} InvertedAI and {len(self.unpaired_carla)} CARLA unpaired)"
+        text += f", {self.counts['mismatches']} mismatches in {self.counts['checks']} checks"
+        if self.counts["split"]:
+            text += (f", {self.counts['split']} steps where InvertedAI per-lane lights of one CARLA light"
+                     " differed (CARLA showed the majority)")
+        return text + "."
+
+    def states_from_carla(self):
+        """carla mode: IAI states for every IAI light, from one read of CARLA's lights."""
+        if not self.carla2iai:
+            return None
+        states = {iai_id: get_traffic_light_state_from_carla(self.carla_lights[carla_id].state)
+                  for carla_id, iai_ids in self.carla2iai.items() for iai_id in iai_ids}
+        states.update({iai_id: TrafficLightState.none for iai_id in self.unpaired_iai})  # No CARLA light there
+        return states
+
+    def check_echo(self, sent, seen):
+        """carla mode: the states the server says the agents saw must be the ones sent."""
+        if sent is None:
+            return
+        seen = {str(iai_id): state for iai_id, state in (seen or {}).items()}  # the SDK returns int ids
+        self.counts["checks"] += 1
+        if any(seen.get(iai_id) != state for iai_id, state in sent.items()):
+            self.counts["mismatches"] += 1
+
+    def freeze(self):
+        """iai mode: stop CARLA's light cycle so only InvertedAI changes the lights."""
+        for tl in self.carla_lights.values():
+            tl.freeze(True)
+        self.frozen = True
+
+    def apply_iai_states(self, states):
+        """iai mode: set every CARLA light to its IAI lights' state, and the CARLA lights IAI does
+        not have to off. It shows from the next tick."""
+        states = {str(iai_id): state for iai_id, state in (states or {}).items()}  # the SDK returns int ids
+        self.applied = {carla_id: carla.TrafficLightState.Off for carla_id in self.unpaired_carla}
+        split = False
+        for carla_id, iai_ids in self.carla2iai.items():
+            if any(iai_id not in states for iai_id in iai_ids):
+                self.counts["mismatches"] += 1  # The server left out a light it has
+            carla_states = [get_traffic_light_state_from_iai(states.get(iai_id)) for iai_id in iai_ids]
+            split |= len(set(carla_states)) != 1
+            self.applied[carla_id] = get_group_traffic_light_state(carla_states)
+        self.counts["split"] += split
+        for carla_id, carla_state in self.applied.items():
+            self.carla_lights[carla_id].set_state(carla_state)
+
+    def check_carla(self):
+        """iai mode, after a tick: CARLA's lights must show the states applied."""
+        self.counts["checks"] += 1
+        if any(self.carla_lights[carla_id].state != state for carla_id, state in self.applied.items()):
+            self.counts["mismatches"] += 1
+
+    def release(self):
+        """Give the lights back to CARLA's own cycle."""
+        if self.frozen:
+            for tl in self.carla_lights.values():
+                tl.freeze(False)
+            self.world.reset_all_traffic_lights()
+            self.frozen = False
 
 # Returns IAI traffic light state based on CARLA traffic light state
 def get_traffic_light_state_from_carla(carla_tl_state):
@@ -821,38 +1069,41 @@ def get_traffic_light_state_from_carla(carla_tl_state):
         return TrafficLightState.green
 
     else:  # Unknown state, turn off traffic light
-        return TrafficLightState.Off
+        return TrafficLightState.none
 
-# Assign IAI traffic lights based on the CARLA ones
-def assign_iai_traffic_lights_from_carla(
-    world, 
-    iai_tl, 
-    carla2iai_tl
-):
+def get_traffic_light_state_from_iai(iai_tl_state):
+    """CARLA traffic light state for an IAI one; anything else turns the light off."""
+    return {
+        TrafficLightState.red: carla.TrafficLightState.Red,
+        TrafficLightState.yellow: carla.TrafficLightState.Yellow,
+        TrafficLightState.green: carla.TrafficLightState.Green,
+    }.get(iai_tl_state, carla.TrafficLightState.Off)
 
-    traffic_lights = world.get_actors().filter('traffic.traffic_light*')
-    
-    carla_tl_dict = {}
-    for tl in traffic_lights:
-        carla_tl_dict[str(tl.id)]=tl.state
 
-    for carla_tl_id, carla_state in carla_tl_dict.items():
-        iai_tl_id_pair = carla2iai_tl[carla_tl_id]
-        for iai_tl_id in iai_tl_id_pair:
-            iai_tl[iai_tl_id] = get_traffic_light_state_from_carla(carla_state)
-
-    return iai_tl
-
-# Initialize traffic lights states
-def initialize_tl_states(world):
-    carla2iai_tl = get_traffic_lights_mapping(world)
-    iai_tl_states = {}
-    for tlpair in carla2iai_tl.values():
-        for tl in tlpair:
-            iai_tl_states[tl] = TrafficLightState.red # Initialize to given value
-
-    iai_tl_states = assign_iai_traffic_lights_from_carla(world, iai_tl_states, carla2iai_tl)
-    return iai_tl_states, carla2iai_tl
+def cleanup():
+    """Stop the recorder, destroy what this script spawned (walker controllers
+    first) and put the world back in asynchronous mode, so it is not left frozen
+    waiting for ticks that will never come."""
+    client = CLEANUP_STATE["client"]
+    if client is None:
+        return
+    try:
+        if CLEANUP_STATE["recording"]:
+            client.stop_recorder()
+        if CLEANUP_STATE["traffic_lights"] is not None:
+            CLEANUP_STATE["traffic_lights"].release()
+        world = client.get_world()
+        settings = world.get_settings()
+        settings.synchronous_mode = False
+        settings.fixed_delta_seconds = None
+        world.apply_settings(settings)
+        actors = world.get_actors(SPAWNED_ACTOR_IDS)
+        for controller in actors.filter('controller.ai.walker'):
+            controller.stop()
+        client.apply_batch_sync([command.DestroyActor(a.id) for a in actors])
+        print(f"Destroyed {len(actors)} actors and restored asynchronous mode.")
+    except RuntimeError as e:
+        print(f"Cleanup failed: {e}")
 
 
 def get_distance(point1, point2):
@@ -871,6 +1122,7 @@ def main():
         args.port, 
         args.location
     )
+    CLEANUP_STATE["client"] = client
 
     # Specify the IAI API key. Prefer the IAI_API_KEY environment variable and
     # fall back to the --iai-key argument. Registering it explicitly avoids
@@ -882,6 +1134,11 @@ def main():
     else:
         print("\n\tYou need to indicate the InvertedAI API key with the argument --iai-key or the IAI_API_KEY environment variable. To obtain one, please go to https://www.inverted.ai \n")
 
+    # InvertedAI's frame for this map, before any position is sent or received
+    MAP_FRAME.carla_map = world.get_map()
+    MAP_FRAME.set_rotated(detect_map_frame(
+        world, args.location, get_iai_traffic_lights(iai.location_info(location=args.location))).rotated)
+
     num_pedestrians = args.number_of_walkers
 
     FPS = int(1./world.get_settings().fixed_delta_seconds)
@@ -892,6 +1149,7 @@ def main():
             os.system("mkdir "+logfolder)
         logfile = logfolder+"carla_record.log"
         client.start_recorder(logfile)
+        CLEANUP_STATE["recording"] = True
         print("Recording on file: %s" % logfile)
 
     seed = args.seed if args.seed is not None else int(time.time())
@@ -933,7 +1191,7 @@ def main():
     
     sim_pre_data = SimulationData(agent_data)
     # Initialize InvertedAI co-simulation
-    response, carla2iai_tl, location_info_response, agent_data = initialize_simulation(
+    response, traffic_lights, location_info_response, agent_data = initialize_simulation(
         args=args, 
         world=world,
         seed=seed,
@@ -948,8 +1206,8 @@ def main():
     print(f"Number of agents initialized: {len(response.agent_states)}")
 
     wp_manager = iai.WaypointManager(
-        location_info_response = location_info_response,
         cfg = iai.WaypointManagerConfig(
+            lanelet_map=location_info_response.get_lanelet_map(),
             random_seed=seed,
             fail_soft=True
         )
@@ -1002,7 +1260,6 @@ def main():
             # Perform CARLA simulation tick to spawn sensors
             world.tick()
         for frame in tqdm(range(args.sim_length * FPS)):
-            traffic_lights_states = assign_iai_traffic_lights_from_carla(world, response.traffic_lights_states, carla2iai_tl)
             agent_properties = wp_manager.update(
                 response = response,
                 agent_properties = agent_properties,
@@ -1020,6 +1277,14 @@ def main():
             world.tick()
             time.sleep(1/FPS)
 
+            # The light states the IAI agents act on in this step are the ones CARLA shows now
+            if args.traffic_lights == "iai":
+                traffic_lights.check_carla()
+                traffic_lights_states = None
+            else:
+                traffic_lights_states = traffic_lights.states_from_carla()
+            shown_agent_states = list(response.agent_states)
+
             # Update spectator view if there is hero vehicle
             if args.capture_video:
                 sensor_manager.update_all_sensors()
@@ -1034,11 +1299,21 @@ def main():
                 agent_properties = agent_properties,
                 recurrent_states = response.recurrent_states,
                 traffic_lights_states = traffic_lights_states,
+                light_recurrent_states = response.light_recurrent_states if args.traffic_lights == "iai" else None,
                 single_call_agent_limit = args.capacity,
                 async_api_calls = args.iai_async,
                 api_model_version = args.api_model,
                 random_seed = seed
             )
+
+            if args.traffic_lights == "iai":
+                # The server steps its lights at the start of the call and the agents react to them, so
+                # they are only known now. CARLA shows them with the positions the agents reacted from
+                # (the call's input), and the new positions follow on the next step, so every frame
+                # pairs positions with the lights acted on, as in carla mode.
+                traffic_lights.apply_iai_states(response.traffic_lights_states)
+            else:
+                traffic_lights.check_echo(traffic_lights_states, response.traffic_lights_states)
 
             #=================================================
             #=================================================
@@ -1059,7 +1334,8 @@ def main():
                 agent_recurrent_states = response.recurrent_states
             )
 
-            sim_agent_data.update_carla_states_from_iai()
+            sim_agent_data.update_carla_states_from_iai(
+                shown_agent_states if args.traffic_lights == "iai" else None)
             sim_agent_data.update_iai_states_from_carla()
 
             response.agent_states = sim_agent_data.get_all_states()
@@ -1073,6 +1349,7 @@ def main():
             #=================================================
 
         time.sleep(0.5)
+        print(traffic_lights.summary())
 
         if args.capture_video:
             print(f"Writing sensor videos to disk.")
@@ -1082,6 +1359,7 @@ def main():
         
         if args.record:
             client.stop_recorder()
+            CLEANUP_STATE["recording"] = False
 
         if args.iai_log:
             print(f"Writing log data.")
@@ -1095,12 +1373,12 @@ def main():
                 direction_vec = True,
                 velocity_vec = False,
                 plot_frame_number = True,
-                map_center = args.map_center,
+                map_center = tuple(MAP_FRAME.xy(*args.map_center)),
                 left_hand_coordinates = True,
                 agent_ids = list(range(len(agent_properties)))
             )
     except Exception as e:
-        print(f"{e}")
+        print(f"{type(e).__name__}: {e}")
 
 
 if __name__ == '__main__':
@@ -1110,4 +1388,5 @@ if __name__ == '__main__':
     except KeyboardInterrupt:
         pass
     finally:
+        cleanup()
         print('\ndone.')

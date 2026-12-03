@@ -7,7 +7,9 @@
 #include "Carla/Server/CarlaServer.h"
 #include "Carla.h"
 #include "Carla/Server/CarlaServerResponse.h"
+#include "Carla/Traffic/SignComponent.h"
 #include "Carla/Traffic/TrafficLightGroup.h"
+#include "Carla/Traffic/TrafficSignBase.h"
 #include "Carla/OpenDrive/OpenDrive.h"
 #include "Carla/OpenDrive/OpenDriveGenerator.h"
 #include "Carla/Util/DebugShapeDrawer.h"
@@ -15,6 +17,9 @@
 #include "Carla/Util/RayTracer.h"
 #include "Carla/Vehicle/CarlaWheeledVehicle.h"
 #include "Carla/Sensor/CustomV2XSensor.h"
+#include "Carla/Sensor/SceneCaptureSensor.h"
+#include "Carla/Sensor/SceneCaptureSensor_WideAngleLens.h"
+#include "Carla/Sensor/WholeSnapshotBuilder.h"
 #include "Carla/Walker/WalkerController.h"
 #include "Carla/Walker/WalkerBase.h"
 #include "Carla/Weather/SkyLightMap.h"
@@ -59,6 +64,7 @@
 #include <carla/rpc/MapLayer.h>
 #include <carla/rpc/Response.h>
 #include <carla/rpc/Server.h>
+#include <carla/rpc/StaticActor.h>
 #include <carla/rpc/String.h>
 #include <carla/rpc/Transform.h>
 #include <carla/rpc/Vector2D.h>
@@ -83,6 +89,7 @@
 #include <util/ue-header-guard-begin.h>
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Misc/App.h"
 #include "Misc/FileHelper.h"
 #include "Animation/PoseSnapshot.h"
 #include <util/ue-header-guard-end.h>
@@ -118,6 +125,27 @@ static carla::rpc::ContentPackInfo MakeContentPackInfo(const FCarlaContentPack &
     Info.maps.emplace_back(carla::rpc::FromFString(Map.Name));
   }
   return Info;
+}
+
+/// True when the stream belongs to a camera and this process has no RHI
+/// (-nullrhi): a local token for it could never deliver a frame, so the
+/// camera must be owned by a rendering Multi-GPU secondary instead.
+static bool IsUnrenderableLocalSensorStream(
+    UCarlaEpisode &Episode,
+    carla::streaming::detail::stream_id_type StreamId)
+{
+  if (FApp::CanEverRender())
+  {
+    return false;
+  }
+  const FCarlaActor *CarlaActor = Episode.FindCarlaActorFromStream(StreamId);
+  if (CarlaActor == nullptr)
+  {
+    return false;
+  }
+  const AActor *Actor = CarlaActor->GetActor();
+  return Actor != nullptr &&
+      (Actor->IsA<ASceneCaptureSensor>() || Actor->IsA<ASceneCaptureSensor_WideAngleLens>());
 }
 
 /// Resolve the AWalkerController behind a walker-navigation RPC actor id.
@@ -195,6 +223,10 @@ public:
 
   std::atomic_size_t TickCuesReceived { 0u };
 
+  /// Set once, when the engine starts as a Multi-GPU secondary; read by RPC
+  /// handlers, which may already be serving then.
+  std::atomic_bool bIsSecondaryServer { false };
+
 private:
 
   void BindActions();
@@ -227,6 +259,14 @@ private:
     if (!GameMode) \
     { \
       RESPOND_ERROR("unable to find CARLA game mode"); \
+    }
+
+// A Multi-GPU secondary only mirrors the primary: a call that would change its
+// world (or that only the primary can answer) would make it diverge.
+#define REQUIRE_PRIMARY_SERVER() \
+    if (bIsSecondaryServer) \
+    { \
+      RESPOND_ERROR("this is a Multi-GPU secondary server: it mirrors the primary and answers read-only calls only; send this call to the primary server"); \
     }
 
 static std::vector<std::string> MakeStringVector(const TArray<FString> &Names)
@@ -347,6 +387,7 @@ void FCarlaServer::FPimpl::BindActions()
   /// Add a new Traffic Manager running on <IP, port>
   BIND_SYNC(add_traffic_manager_running) << [this] (std::pair<std::string, uint16_t> trafficManagerInfo) ->R<bool>
   {
+    REQUIRE_PRIMARY_SERVER();
     uint16_t port = trafficManagerInfo.second;
     auto it = TrafficManagerInfo.find(port);
     if(it == TrafficManagerInfo.end()) {
@@ -360,6 +401,7 @@ void FCarlaServer::FPimpl::BindActions()
 
   BIND_SYNC(destroy_traffic_manager) << [this] (uint16_t port) ->R<bool>
   {
+    REQUIRE_PRIMARY_SERVER();
     auto it = TrafficManagerInfo.find(port);
     if(it != TrafficManagerInfo.end()) {
       TrafficManagerInfo.erase(it);
@@ -377,6 +419,7 @@ void FCarlaServer::FPimpl::BindActions()
 
   BIND_SYNC(tick_cue) << [this]() -> R<uint64_t>
   {
+    REQUIRE_PRIMARY_SERVER();
     TRACE_CPUPROFILER_EVENT_SCOPE(TickCueReceived);
     auto Current = FCarlaEngine::GetFrameCounter();
     (void)TickCuesReceived.fetch_add(1, std::memory_order_release);
@@ -412,6 +455,7 @@ void FCarlaServer::FPimpl::BindActions()
   BIND_SYNC(load_new_episode) << [this](const std::string &map_name, const bool reset_settings, cr::MapLayer MapLayers) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
 
     UCarlaGameInstance* GameInstance = UCarlaStatics::GetGameInstance(Episode->GetWorld());
     if (!GameInstance)
@@ -474,6 +518,7 @@ void FCarlaServer::FPimpl::BindActions()
 
   BIND_SYNC(unmount_content_pack) << [this](const std::string &name) -> R<bool>
   {
+    REQUIRE_PRIMARY_SERVER();
     CARLA_ENSURE_GAME_THREAD();
     UCarlaContentPackManager *ContentPacks = UCarlaContentPackManager::Get();
     if (ContentPacks == nullptr)
@@ -493,6 +538,7 @@ void FCarlaServer::FPimpl::BindActions()
   BIND_SYNC(load_map_layer) << [this](cr::MapLayer MapLayers) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
 
     ACarlaGameModeBase* GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
     if (!GameMode)
@@ -507,6 +553,7 @@ void FCarlaServer::FPimpl::BindActions()
   BIND_SYNC(unload_map_layer) << [this](cr::MapLayer MapLayers) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
 
     ACarlaGameModeBase* GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
     if (!GameMode)
@@ -521,6 +568,7 @@ void FCarlaServer::FPimpl::BindActions()
   BIND_SYNC(copy_opendrive_to_file) << [this](const std::string &opendrive, cr::OpendriveGenerationParameters Params) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     if (!Episode->LoadNewOpendriveEpisode(cr::ToLongFString(opendrive), Params))
     {
       RESPOND_ERROR("opendrive could not be correctly parsed");
@@ -534,6 +582,7 @@ void FCarlaServer::FPimpl::BindActions()
     const cr::TextureColor& Texture) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     ::ApplyTextureToActor(Episode, ActorId, MaterialParameter, Texture);
     return R<void>::Success();
   };
@@ -544,6 +593,7 @@ void FCarlaServer::FPimpl::BindActions()
     const cr::TextureFloatColor& Texture) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     ::ApplyTextureToActor(Episode, ActorId, MaterialParameter, Texture);
     return R<void>::Success();
   };
@@ -554,6 +604,7 @@ void FCarlaServer::FPimpl::BindActions()
       const cr::TextureColor& Texture) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     ACarlaGameModeBase* GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
     if (!GameMode)
     {
@@ -592,6 +643,7 @@ void FCarlaServer::FPimpl::BindActions()
       const cr::TextureFloatColor& Texture) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     ACarlaGameModeBase* GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
     if (!GameMode)
     {
@@ -671,6 +723,12 @@ void FCarlaServer::FPimpl::BindActions()
   BIND_SYNC(get_navigation_mesh) << [this]() -> R<std::vector<uint8_t>>
   {
     REQUIRE_CARLA_EPISODE();
+    // A Multi-GPU secondary builds no navigation mesh for a world generated
+    // from OpenDRIVE; the one in a shared Saved/ folder can be another run's.
+    if (bIsSecondaryServer && Episode->GetMapName().Equals(TEXT("OpenDriveMap"), ESearchCase::IgnoreCase))
+    {
+      return std::vector<uint8_t>{};
+    }
     // A generated OpenDRIVE world builds its navmesh in the background.
     UCarlaEpisode::WaitForPendingNavigationBuild(60.0);
     auto FileContents = FNavigationMesh::Load(Episode->GetMapName());
@@ -708,6 +766,50 @@ void FCarlaServer::FPimpl::BindActions()
       IFileManager::Get().FindFilesRecursive(Files, *folderDir, *(fileName + ".bin"), true, false, false);
     }
 
+    // Also serve the map's files from its pack's Content/Maps/, unless the base content already has that kind.
+    const UCarlaContentPackManager *MapPacks = UCarlaContentPackManager::Get();
+    if (!bGeneratedWorld && MapPacks != nullptr)
+    {
+      const auto KindOf = [](const FString &InFile, const FString &Root)
+      {
+        FString Relative = FPaths::ConvertRelativePathToFull(InFile);
+        Relative.RemoveFromStart(Root / TEXT(""));
+        FString Kind, Rest;
+        if (!Relative.Split(TEXT("/"), &Kind, &Rest))
+        {
+          Kind.Reset();
+        }
+        return Kind.ToLower() + TEXT("|") + FPaths::GetExtension(InFile).ToLower();
+      };
+      TSet<FString> FoundKinds;
+      for (const FString &File : Files)
+      {
+        FoundKinds.Add(KindOf(File, mapDir));
+      }
+      const FString MapName = Episode->GetMapName();
+      for (const FCarlaContentPack &Pack : MapPacks->GetPacks())
+      {
+        if (!Pack.bMounted || !Pack.Manifest.GetMapNames().Contains(MapName))
+        {
+          continue;
+        }
+        const FString PackMapsDir = Pack.ContentDir / TEXT("Maps");
+        const FString PackFolderDir = PackMapsDir / UTF8_TO_TCHAR(folder.c_str());
+        TArray<FString> PackFiles;
+        IFileManager::Get().FindFilesRecursive(PackFiles, *PackFolderDir, *(MapName + TEXT(".xodr")), true, false, false);
+        IFileManager::Get().FindFilesRecursive(PackFiles, *PackFolderDir, *(MapName + TEXT(".bin")), true, false, false);
+        for (const FString &File : PackFiles)
+        {
+          const FString Kind = KindOf(File, PackMapsDir);
+          if (!FoundKinds.Contains(Kind))
+          {
+            FoundKinds.Add(Kind);
+            Files.Add(File);
+          }
+        }
+      }
+    }
+
     // Generated OpenDRIVE worlds keep their xodr/nav in Saved/; they are
     // served under the conventional Carla/Maps/{OpenDrive,Nav}/ names and
     // filtered by the requested sub-folder like the content walk above.
@@ -723,10 +825,12 @@ void FCarlaServer::FPimpl::BindActions()
         // may still be running (bounded wait, logs on failure).
         UCarlaEpisode::WaitForPendingNavigationBuild(60.0);
       }
-      const FString SavedXODR = SavedDir / TEXT("OpenDrive") / (Episode->GetMapName() + TEXT(".xodr"));
+      // Where this server keeps the xodr: a Multi-GPU secondary has its own
+      // folder, and builds no navigation mesh.
+      const FString SavedXODR = UOpenDrive::GetSavedXODRPath(Episode->GetMapName());
       const FString SavedNav = SavedDir / TEXT("Nav") / (Episode->GetMapName() + TEXT(".bin"));
       if (bWantXODR && IFileManager::Get().FileExists(*SavedXODR)) Files.Add(SavedXODR);
-      if (bWantNav && IFileManager::Get().FileExists(*SavedNav)) Files.Add(SavedNav);
+      if (bWantNav && !bIsSecondaryServer && IFileManager::Get().FileExists(*SavedNav)) Files.Add(SavedNav);
     }
 
     // Remove the start of the path until the content folder and put each file
@@ -743,7 +847,12 @@ void FCarlaServer::FPimpl::BindActions()
     std::vector<std::string> result;
     for (auto File : Files) {
       File = FPaths::ConvertRelativePathToFull(File);
-      if (File.StartsWith(SavedDir))
+      if (File.StartsWith(SavedDir) && File.EndsWith(TEXT(".xodr")))
+      {
+        // Under its conventional name, whatever folder this server keeps it in.
+        File = TEXT("Carla/Maps/OpenDrive") / FPaths::GetCleanFilename(File);
+      }
+      else if (File.StartsWith(SavedDir))
       {
         File.RemoveFromStart(SavedDir);
         File = TEXT("Carla/Maps") / File;
@@ -815,8 +924,17 @@ void FCarlaServer::FPimpl::BindActions()
                (SavedRelative.StartsWith(TEXT("OpenDrive/")) || SavedRelative.StartsWith(TEXT("Nav/"))))
       {
         const FString SavedDir = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()) / TEXT("");
-        const FString SavedPath = FPaths::ConvertRelativePathToFull(SavedDir / SavedRelative);
-        if (SavedPath.StartsWith(SavedDir) && IFileManager::Get().FileExists(*SavedPath))
+        // The xodr from where this server keeps it (a Multi-GPU secondary has
+        // a folder of its own); a secondary builds no navigation mesh, and the
+        // one in a shared Saved/ folder can be another run's.
+        const bool bOwnXODR = bIsSecondaryServer &&
+            (FPaths::GetPath(SavedRelative) == TEXT("OpenDrive")) &&
+            FPaths::GetExtension(SavedRelative).Equals(TEXT("xodr"), ESearchCase::IgnoreCase);
+        const FString SavedPath = bOwnXODR ?
+            UOpenDrive::GetSavedXODRPath(FPaths::GetBaseFilename(SavedRelative)) :
+            FPaths::ConvertRelativePathToFull(SavedDir / SavedRelative);
+        if (SavedPath.StartsWith(SavedDir) && IFileManager::Get().FileExists(*SavedPath) &&
+            !(bIsSecondaryServer && SavedRelative.StartsWith(TEXT("Nav/"))))
         {
           path = SavedPath;
         }
@@ -842,6 +960,7 @@ void FCarlaServer::FPimpl::BindActions()
       const cr::EpisodeSettings &settings) -> R<uint64_t>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     Episode->ApplySettings(settings);
     StreamingServer.SetSynchronousMode(settings.synchronous_mode);
 
@@ -850,12 +969,6 @@ void FCarlaServer::FPimpl::BindActions()
     {
       RESPOND_ERROR("unable to find CARLA game mode");
     }
-    ALargeMapManager* LargeMap = GameMode->GetLMManager();
-    if (LargeMap)
-    {
-      LargeMap->ConsiderSpectatorAsEgo(settings.spectator_as_ego);
-    }
-
     if (ATrafficLightManager* TrafficLightManager = GameMode->GetTrafficLightManager())
     {
       TrafficLightManager->SetAdjustSignsHeightToGround(
@@ -892,14 +1005,6 @@ void FCarlaServer::FPimpl::BindActions()
       RESPOND_ERROR("unable to find CARLA game mode");
     }
     Result = GameMode->GetAllBBsOfLevel(QueriedTag);
-    ALargeMapManager* LargeMap = GameMode->GetLMManager();
-    if (LargeMap)
-    {
-      for(auto& Box : Result)
-      {
-        Box.Origin = LargeMap->LocalToGlobalLocation(Box.Origin);
-      }
-    }
     return MakeVectorFromTArray<cg::BoundingBox>(Result);
   };
 
@@ -912,20 +1017,13 @@ void FCarlaServer::FPimpl::BindActions()
       RESPOND_ERROR("unable to find CARLA game mode");
     }
     TArray<FEnvironmentObject> Result = GameMode->GetEnvironmentObjects(QueriedTag);
-    ALargeMapManager* LargeMap = GameMode->GetLMManager();
-    if (LargeMap)
-    {
-      for(auto& Object : Result)
-      {
-        Object.Transform = LargeMap->LocalToGlobalTransform(Object.Transform);
-      }
-    }
     return MakeVectorFromTArray<cr::EnvironmentObject>(Result);
   };
 
   BIND_SYNC(enable_environment_objects) << [this](std::vector<uint64_t> EnvObjectIds, bool Enable) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     ACarlaGameModeBase* GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
     if (!GameMode)
     {
@@ -960,6 +1058,7 @@ void FCarlaServer::FPimpl::BindActions()
       const cr::WeatherParameters &weather) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     auto *Weather = Episode->GetWeather();
     if (Weather == nullptr)
     {
@@ -977,6 +1076,7 @@ void FCarlaServer::FPimpl::BindActions()
       const cr::TextureFloatColor &panorama, float intensity, int32_t face_size) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     if (panorama.GetWidth() < 2 || panorama.GetHeight() < 2)
     {
       RESPOND_ERROR("set_sky_light_map: panorama must be at least 2x2");
@@ -1000,6 +1100,7 @@ void FCarlaServer::FPimpl::BindActions()
   BIND_SYNC(clear_sky_light_map) << [this]() -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     AWeather::ClearSkyLightMap(Episode->GetWorld());
     return R<void>::Success();
   };
@@ -1022,6 +1123,7 @@ void FCarlaServer::FPimpl::BindActions()
   BIND_SYNC(set_imu_gravity) << [this](float new_imu_gravity) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     REQUIRE_CARLA_GAME_MODE()
     GameMode->IMUSensorGravity = new_imu_gravity;
     return R<void>::Success();
@@ -1044,6 +1146,7 @@ void FCarlaServer::FPimpl::BindActions()
   {
     #if defined(WITH_ROS2)
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     auto ROS2 = carla::ros2::ROS2::GetInstance();
     if (ROS2 && ROS2->IsEnabled()) {
       ROS2->SetPublishTF(publish_tf);
@@ -1096,11 +1199,53 @@ void FCarlaServer::FPimpl::BindActions()
     return Result;
   };
 
+  // The actors left out of the episode state because they cannot move (see
+  // FWholeSnapshotBuilder::IsStaticActor) or follow their walker (see
+  // FWholeSnapshotBuilder::FollowsItsWalker); clients call this when the episode
+  // state says the set changed.
+  BIND_SYNC(get_static_actors) << [this]() -> R<std::vector<cr::StaticActor>>
+  {
+    REQUIRE_CARLA_EPISODE();
+    // The next episode state then carries the version of the list sent here.
+    FWholeSnapshotBuilder::MarkStaticActorsChanged();
+    const FActorRegistry &Registry = Episode->GetActorRegistry();
+    std::vector<cr::StaticActor> Result;
+    for (auto &&It : Registry)
+    {
+      const FCarlaActor *View = It.Value.Get();
+      uint32 WalkerId = 0u;
+      if (View != nullptr && (FWholeSnapshotBuilder::IsStaticActor(*View) ||
+                              FWholeSnapshotBuilder::FollowsItsWalker(*View, Registry, WalkerId)))
+      {
+        cr::StaticActor Item;
+        Item.id = View->GetActorId();
+        Item.transform = cr::Transform(View->GetActorGlobalTransform());
+        Item.parent_id = WalkerId;
+        if (View->GetActorType() == FCarlaActor::ActorType::TrafficLight)
+        {
+          FWholeSnapshotBuilder::GetTrafficLightConstants(*View, Registry, Item);
+        }
+        else
+        {
+          const auto *Sign = Cast<ATrafficSignBase>(View->GetActor());
+          const auto *SignComponent = Sign ? Sign->FindComponentByClass<USignComponent>() : nullptr;
+          if (SignComponent != nullptr)
+          {
+            Item.sign_id = cr::FromFString(SignComponent->GetSignId());
+          }
+        }
+        Result.emplace_back(Item);
+      }
+    }
+    return Result;
+  };
+
   BIND_SYNC(spawn_actor) << [this](
       cr::ActorDescription Description,
       const cr::Transform &Transform) -> R<cr::Actor>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
 
     auto Result = Episode->SpawnActorWithInfo(Transform, std::move(Description));
 
@@ -1110,13 +1255,11 @@ void FCarlaServer::FPimpl::BindActions()
       RESPOND_ERROR_FSTRING(FActorSpawnResult::StatusToString(Result.Key));
     }
 
-    ALargeMapManager* LargeMap = UCarlaStatics::GetLargeMapManager(Episode->GetWorld());
-    if(LargeMap)
-    {
-      LargeMap->OnActorSpawned(*Result.Value);
-    }
-
-    return Episode->SerializeActor(Result.Value);
+    cr::Actor SerializedActor = Episode->SerializeActor(Result.Value);
+    // RPCs run before the frame counter advances, so the next snapshot is the
+    // first one that can contain this actor.
+    SerializedActor.spawn_frame = FCarlaEngine::GetFrameCounter();
+    return SerializedActor;
   };
 
   BIND_SYNC(spawn_actor_with_parent) << [this](
@@ -1126,6 +1269,7 @@ void FCarlaServer::FPimpl::BindActions()
       cr::AttachmentType InAttachmentType) -> R<cr::Actor>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
 
     auto Result = Episode->SpawnActorWithInfo(Transform, std::move(Description));
     if (Result.Key != EActorSpawnResultStatus::Success)
@@ -1150,31 +1294,7 @@ void FCarlaServer::FPimpl::BindActions()
     CarlaActor->SetAttachmentType(InAttachmentType);
     ParentCarlaActor->AddChildren(CarlaActor->GetActorId());
 
-    #if defined(WITH_ROS2)
-    auto ROS2 = carla::ros2::ROS2::GetInstance();
-    if (ROS2->IsEnabled())
-    {
-      FCarlaActor* CurrentActor = ParentCarlaActor;
-      while(CurrentActor)
-      {
-        for (const auto &Attr : CurrentActor->GetActorInfo()->Description.Variations)
-        {
-          if (Attr.Key == "ros_name")
-          {
-            ROS2->AddActorParentRosName(static_cast<void*>(CarlaActor->GetActor()), static_cast<void*>(CurrentActor->GetActor()));
-          }
-          // NOTE: tier4 also propagated each ancestor's ros_topic_name onto the
-          // child here, but their AddActorRosTopicName used map::insert, so the
-          // dispatcher's earlier per-actor registration (own override or "")
-          // always won and the call was a no-op. Our AddActorRosTopicName is
-          // insert_or_assign (re-registration idempotency), which made the
-          // propagation live and clobbered every attached sensor's own
-          // ros_topic_name with its ancestor's — so it is dropped entirely.
-        }
-        CurrentActor = Episode->FindCarlaActor(CurrentActor->GetParent());
-      }
-    }
-    #endif
+    Episode->AddRosParentNames(*CarlaActor);
 
     // Only is possible to attach if the actor has been really spawned and
     // is not in dormant state
@@ -1190,24 +1310,38 @@ void FCarlaServer::FPimpl::BindActions()
       Episode->PutActorToSleep(CarlaActor->GetActorId());
     }
 
-    return Episode->SerializeActor(CarlaActor);
+    cr::Actor SerializedActor = Episode->SerializeActor(CarlaActor);
+    SerializedActor.spawn_frame = FCarlaEngine::GetFrameCounter();
+    return SerializedActor;
   };
 
   BIND_SYNC(destroy_actor) << [this](cr::ActorId ActorId) -> R<bool>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if ( !CarlaActor )
     {
       RESPOND_ERROR("unable to destroy actor: not found");
     }
     UE_LOG(LogCarla, Log, TEXT("CarlaServer destroy_actor %d"), ActorId);
+    std::optional<carla::streaming::detail::stream_id_type> SensorStreamId;
+    const ASensor *Sensor = Cast<ASensor>(CarlaActor->GetActor());
+    if (Sensor != nullptr && Episode->bIsPrimaryServer)
+    {
+      SensorStreamId = carla::streaming::detail::token_type(Sensor->GetToken()).get_stream_id();
+    }
     // We need to force the actor state change, since dormant actors
     //  will ignore the FCarlaActor destruction
     CarlaActor->SetActorState(cr::ActorState::PendingKill);
+    FWholeSnapshotBuilder::MarkStaticActorsChanged();
     if (!Episode->DestroyActor(ActorId))
     {
       RESPOND_ERROR("internal error: unable to destroy actor");
+    }
+    if (SensorStreamId && SecondaryServer)
+    {
+      SecondaryServer->GetCommander().ForgetSensor(*SensorStreamId);
     }
     return true;
   };
@@ -1215,6 +1349,7 @@ void FCarlaServer::FPimpl::BindActions()
   BIND_SYNC(console_command) << [this](std::string cmd) -> R<bool>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     APlayerController* PController= UGameplayStatics::GetPlayerController(Episode->GetWorld(), 0);
     if( PController )
     {
@@ -1243,9 +1378,26 @@ void FCarlaServer::FPimpl::BindActions()
       ForceInPrimary = true;
     }
 
+    // A Multi-GPU secondary serves its own world snapshots, which every client
+    // of it subscribes to in get_world(); the sensor streams are the primary's
+    // to route.
+    const bool bOwnWorldObserver = (sensor_id ==
+        carla::streaming::detail::token_type(BroadcastStream.token()).get_stream_id());
+    if (!bOwnWorldObserver)
+    {
+      REQUIRE_PRIMARY_SERVER();
+    }
+
     // collision sensor always in primary server in multi-gpu
     FString Desc = Episode->GetActorDescriptionFromStream(sensor_id);
     if (Desc == "" || Desc == "sensor.other.collision")
+    {
+      ForceInPrimary = true;
+    }
+
+    // V2X sensors too: they exchange messages between the primary's own
+    // actors and keep per-process state, so a mirror could never match them.
+    if (Desc == "sensor.other.v2x" || Desc == "sensor.other.v2x_custom")
     {
       ForceInPrimary = true;
     }
@@ -1254,11 +1406,28 @@ void FCarlaServer::FPimpl::BindActions()
     {
       // multi-gpu
       UE_LOG(LogCarla, Log, TEXT("Sensor %d '%s' created in secondary server"), sensor_id, *Desc);
-      return SecondaryServer->GetCommander().GetToken(sensor_id);
+      const FCarlaActor *SensorActor = Episode->FindCarlaActorFromStream(sensor_id);
+      if (SensorActor == nullptr)
+      {
+        RESPOND_ERROR("sensor stream has no actor");
+      }
+      auto Token = SecondaryServer->GetCommander().GetToken(sensor_id, SensorActor->GetActorId());
+      if (!Token)
+      {
+        RESPOND_ERROR("no secondary server could provide a token for this sensor");
+      }
+      return *Token;
     }
     else
     {
       // single-gpu
+      if (IsUnrenderableLocalSensorStream(*Episode, sensor_id))
+      {
+        UE_LOG(LogCarla, Warning,
+            TEXT("Sensor %d '%s' refused: this server cannot render (-nullrhi) and no secondary server is connected"),
+            sensor_id, *Desc);
+        RESPOND_ERROR("this server cannot render (-nullrhi) and no rendering secondary server is connected to own this camera sensor");
+      }
       UE_LOG(LogCarla, Log, TEXT("Sensor %d '%s' created in primary server"), sensor_id, *Desc);
       return StreamingServer.GetToken(sensor_id);
     }
@@ -1268,6 +1437,7 @@ void FCarlaServer::FPimpl::BindActions()
                                  R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     bool ForceInPrimary = false;
 
     // check for the world observer (always in primary server)
@@ -1286,11 +1456,26 @@ void FCarlaServer::FPimpl::BindActions()
     if (SecondaryServer->HasClientsConnected() && !ForceInPrimary)
     {
       // multi-gpu
-      SecondaryServer->GetCommander().EnableForROS(sensor_id);
+      const FCarlaActor *SensorActor = Episode->FindCarlaActorFromStream(sensor_id);
+      if (SensorActor == nullptr)
+      {
+        RESPOND_ERROR("sensor stream has no actor");
+      }
+      if (!SecondaryServer->GetCommander().EnableForROS(sensor_id, SensorActor->GetActorId()))
+      {
+        RESPOND_ERROR("no secondary server could enable ROS for this sensor");
+      }
     }
     else
     {
       // single-gpu
+      if (IsUnrenderableLocalSensorStream(*Episode, sensor_id))
+      {
+        UE_LOG(LogCarla, Warning,
+            TEXT("ROS 2 for sensor %d '%s' refused: this server cannot render (-nullrhi) and no secondary server is connected"),
+            sensor_id, *Desc);
+        RESPOND_ERROR("this server cannot render (-nullrhi) and no rendering secondary server is connected to publish this camera sensor");
+      }
       StreamingServer.EnableForROS(sensor_id);
     }
     return R<void>::Success();
@@ -1300,6 +1485,7 @@ void FCarlaServer::FPimpl::BindActions()
                                  R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     bool ForceInPrimary = false;
 
     // check for the world observer (always in primary server)
@@ -1364,6 +1550,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::CustomV2XBytes Data) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1400,6 +1587,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::Location Location) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1419,6 +1607,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::Transform Transform) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1439,6 +1628,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       float Speed) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1469,6 +1659,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::Vector3D vector) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1494,6 +1685,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::Vector3D vector) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1519,6 +1711,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::Vector3D vector) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1545,6 +1738,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::ActorId ActorId) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1572,6 +1766,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::Vector3D vector) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1598,6 +1793,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::ActorId ActorId) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1625,6 +1821,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::Vector3D vector) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1652,6 +1849,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::Vector3D location) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1661,12 +1859,6 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
           " Actor Id: " + FString::FromInt(ActorId));
     }
     FVector UELocation = location.ToCentimeters().ToFVector();
-    ACarlaGameModeBase* GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
-    ALargeMapManager* LargeMap = GameMode->GetLMManager();
-    if (LargeMap)
-    {
-      UELocation = LargeMap->GlobalToLocalLocation(UELocation);
-    }
     ECarlaServerResponse Response =
         CarlaActor->AddActorImpulseAtLocation(impulse.ToCentimeters().ToFVector(), UELocation);
     if (Response != ECarlaServerResponse::Success)
@@ -1685,6 +1877,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::Vector3D vector) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1711,6 +1904,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::Vector3D location) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1720,12 +1914,6 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
           " Actor Id: " + FString::FromInt(ActorId));
     }
     FVector UELocation = location.ToCentimeters().ToFVector();
-    ACarlaGameModeBase* GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
-    ALargeMapManager* LargeMap = GameMode->GetLMManager();
-    if (LargeMap)
-    {
-      UELocation = LargeMap->GlobalToLocalLocation(UELocation);
-    }
     ECarlaServerResponse Response =
         CarlaActor->AddActorForceAtLocation(force.ToCentimeters().ToFVector(), UELocation);
     if (Response != ECarlaServerResponse::Success)
@@ -1743,6 +1931,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::Vector3D vector) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -1768,6 +1957,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::Vector3D vector) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2046,6 +2236,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::ActorId ActorId) -> R<cr::VehicleTelemetryData>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2097,6 +2288,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::VehiclePhysicsControl PhysicsControl) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2122,6 +2314,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::VehicleLightState LightState) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2148,6 +2341,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::VehicleDoor DoorIdx) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2173,6 +2367,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::VehicleDoor DoorIdx) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2199,6 +2394,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
     float AngleInDeg) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if(!CarlaActor){
       return RespondError(
@@ -2251,6 +2447,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
     float AngleInDeg) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if(!CarlaActor){
       return RespondError(
@@ -2303,6 +2500,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
     float Offset) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if(!CarlaActor){
       return RespondError(
@@ -2354,6 +2552,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
     bool bEnabled) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if(!CarlaActor){
       return RespondError(
@@ -2377,6 +2576,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       bool bEnabled) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2402,6 +2602,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       bool bEnabled) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2426,6 +2627,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::ActorId ActorId) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2451,6 +2653,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       bool bEnabled) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2502,6 +2705,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::VehicleControl Control) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2527,6 +2731,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::VehicleAckermannControl Control) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2577,6 +2782,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::AckermannControllerSettings AckermannSettings) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2602,6 +2808,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::WalkerControl Control) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2664,6 +2871,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       carla::rpc::WalkerBoneControlIn Bones) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2711,12 +2919,6 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
     {
       return Sentinel;
     }
-    ACarlaGameModeBase *GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
-    ALargeMapManager *LargeMap = GameMode ? GameMode->GetLMManager() : nullptr;
-    if (LargeMap)
-    {
-      Location = LargeMap->LocalToGlobalLocation(Location);
-    }
     return cr::Location(Location);
   };
 
@@ -2741,6 +2943,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::ActorId ActorId) -> R<bool>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     auto *Controller = ResolveWalkerNavController(Episode->FindCarlaActor(ActorId));
     return EnsureWalkerNavigationStarted(Episode, Controller);
   };
@@ -2750,19 +2953,13 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::Location Location) -> R<bool>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     auto *Controller = ResolveWalkerNavController(Episode->FindCarlaActor(ActorId));
     if (!EnsureWalkerNavigationStarted(Episode, Controller))
     {
       return false;
     }
-    FVector UELocation = Location;
-    ACarlaGameModeBase *GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
-    ALargeMapManager *LargeMap = GameMode ? GameMode->GetLMManager() : nullptr;
-    if (LargeMap)
-    {
-      UELocation = LargeMap->GlobalToLocalLocation(UELocation);
-    }
-    return Controller->GoToNavLocation(UELocation);
+    return Controller->GoToNavLocation(Location);
   };
 
   BIND_SYNC(walker_set_max_speed) << [this](
@@ -2770,6 +2967,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       float SpeedMPerSec) -> R<bool>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     auto *Controller = ResolveWalkerNavController(Episode->FindCarlaActor(ActorId));
     constexpr float MeterToCentimeter = 100.0f;
     return (Controller != nullptr) &&
@@ -2779,6 +2977,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   BIND_SYNC(walker_stop_navigation) << [this](cr::ActorId ActorId) -> R<bool>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     auto *Controller = ResolveWalkerNavController(Episode->FindCarlaActor(ActorId));
     return (Controller != nullptr) && Controller->StopNavigation();
   };
@@ -2786,6 +2985,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   BIND_SYNC(set_pedestrians_cross_factor) << [this](float CrossFactor) -> R<bool>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     // Applies to walkers whose navigation starts after this call (legacy
     // semantics); a no-op success when no navmesh exists.
     Episode->SetPedestriansCrossFactor(CrossFactor);
@@ -2795,6 +2995,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   BIND_SYNC(set_pedestrians_seed) << [this](uint32_t Seed) -> R<bool>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     Episode->SetPedestriansSeed(Seed);
     return true;
   };
@@ -2804,6 +3005,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       float Blend) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2829,6 +3031,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::ActorId ActorId) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2855,6 +3058,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       bool bEnabled) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2880,6 +3084,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       bool bEnabled) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2905,6 +3110,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       std::string SimfilePath) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2930,6 +3136,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       bool bEnabled) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2960,6 +3167,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       std::string BaseJSONPath) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -2992,6 +3200,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::TrafficLightState trafficLightState) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -3018,6 +3227,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       float GreenTime) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -3043,6 +3253,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       float YellowTime) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -3068,6 +3279,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       float RedTime) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -3093,6 +3305,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       bool Freeze) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -3117,6 +3330,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       cr::ActorId ActorId) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
@@ -3140,6 +3354,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   BIND_SYNC(reset_all_traffic_lights) << [this]() -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     for (TActorIterator<ATrafficLightGroup> It(Episode->GetWorld()); It; ++It)
     {
       It->ResetGroup();
@@ -3151,6 +3366,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       (bool frozen) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     auto* GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
     if (!GameMode)
     {
@@ -3268,6 +3484,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   BIND_SYNC(get_gbuffer_token) << [this](const cr::ActorId ActorId, uint32_t GBufferId) -> R<std::vector<unsigned char>>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if(!CarlaActor)
     {
@@ -3291,7 +3508,22 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
         ECarlaServerResponse::ActorTypeMismatch,
         " Actor Id: " + FString::FromInt(ActorId));
     }
+    if (!FApp::CanEverRender())
+    {
+      return RespondError(
+          "get_gbuffer_token",
+          "this server cannot render (-nullrhi), GBuffer streams are not available",
+          " Actor Id: " + FString::FromInt(ActorId));
+    }
 
+#ifndef CARLA_HAS_GBUFFER_API
+    // G-buffer streams are never opened here; GetToken() would crash (#10329).
+    return RespondError(
+        "get_gbuffer_token",
+        "GBuffer capture is not available in this build (its Unreal Engine has no GBufferView.h)",
+        " Actor Id: " + FString::FromInt(ActorId) +
+        ", GBuffer Id: " + FString::FromInt(GBufferId));
+#else
     switch (GBufferId)
     {
       case 0:
@@ -3363,6 +3595,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
         UE_LOG(LogCarla, Error, TEXT("Requested invalid GBuffer ID %u"), GBufferId);
         return {};
     }
+#endif
   };
 
   // ~~ Logging and playback ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3370,12 +3603,14 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   BIND_SYNC(start_recorder) << [this](std::string name, bool AdditionalData, bool StopReplayer) -> R<std::string>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     return R<std::string>(Episode->StartRecorder(name, AdditionalData, StopReplayer));
   };
 
   BIND_SYNC(stop_recorder) << [this]() -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     Episode->GetRecorder()->Stop();
     return R<void>::Success();
   };
@@ -3425,6 +3660,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       std::string map_override) -> R<std::string>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     return R<std::string>(Episode->GetRecorder()->ReplayFile(
         name,
         start,
@@ -3439,6 +3675,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   BIND_SYNC(set_replayer_time_factor) << [this](double time_factor) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     Episode->GetRecorder()->SetReplayerTimeFactor(time_factor);
     return R<void>::Success();
   };
@@ -3446,6 +3683,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   BIND_SYNC(set_replayer_ignore_hero) << [this](bool ignore_hero) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     Episode->GetRecorder()->SetReplayerIgnoreHero(ignore_hero);
     return R<void>::Success();
   };
@@ -3453,6 +3691,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   BIND_SYNC(set_replayer_ignore_spectator) << [this](bool ignore_spectator) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     Episode->GetRecorder()->SetReplayerIgnoreSpectator(ignore_spectator);
     return R<void>::Success();
   };
@@ -3460,6 +3699,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   BIND_SYNC(stop_replayer) << [this](bool keep_actors) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     Episode->GetRecorder()->StopReplayer(keep_actors);
     return R<void>::Success();
   };
@@ -3469,6 +3709,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   BIND_SYNC(draw_debug_shape) << [this](const cr::DebugShape &shape) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     auto *World = Episode->GetWorld();
     check(World != nullptr);
     FDebugShapeDrawer Drawer(*World);
@@ -3481,6 +3722,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   BIND_SYNC(clear_debug_shape) << [this]() -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     auto *World = Episode->GetWorld();
     check(World != nullptr);
     FDebugShapeDrawer Drawer(*World);
@@ -3496,6 +3738,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
       std::string material) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     auto *World = Episode->GetWorld();
     check(World != nullptr);
     if (vertices.empty() || (vertices.size() % 3u) != 0u)
@@ -3605,6 +3848,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   BIND_SYNC(clear_debug_string) << [this]() -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     auto *World = Episode->GetWorld();
     check(World != nullptr);
     APlayerController *PlayerController = World->GetFirstPlayerController();
@@ -3723,6 +3967,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
     (std::string client, const std::vector<cr::LightState>& lights, bool discard_client) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     auto *World = Episode->GetWorld();
     if(World) {
       UCarlaLightSubsystem* CarlaLightSubsystem = World->GetSubsystem<UCarlaLightSubsystem>();
@@ -3735,6 +3980,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
     (std::string client, const bool active) -> R<void>
   {
     REQUIRE_CARLA_EPISODE();
+    REQUIRE_PRIMARY_SERVER();
     auto *World = Episode->GetWorld();
     if(World) {
       UCarlaLightSubsystem* CarlaLightSubsystem = World->GetSubsystem<UCarlaLightSubsystem>();
@@ -3753,14 +3999,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
     REQUIRE_CARLA_EPISODE();
     auto *World = Episode->GetWorld();
     constexpr float meter_to_centimeter = 100.0f;
-    FVector UELocation = Location;
-    ACarlaGameModeBase* GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
-    ALargeMapManager* LargeMap = GameMode->GetLMManager();
-    if (LargeMap)
-    {
-      UELocation = LargeMap->GlobalToLocalLocation(UELocation);
-    }
-    return URayTracer::ProjectPoint(UELocation, Direction.ToFVector(),
+    return URayTracer::ProjectPoint(Location, Direction.ToFVector(),
         meter_to_centimeter * SearchDistance, World);
   };
 
@@ -3770,15 +4009,6 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   {
     REQUIRE_CARLA_EPISODE();
     auto *World = Episode->GetWorld();
-    FVector UEStartLocation = StartLocation;
-    FVector UEEndLocation = EndLocation;
-    ACarlaGameModeBase* GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
-    ALargeMapManager* LargeMap = GameMode->GetLMManager();
-    if (LargeMap)
-    {
-      UEStartLocation = LargeMap->GlobalToLocalLocation(UEStartLocation);
-      UEEndLocation = LargeMap->GlobalToLocalLocation(UEEndLocation);
-    }
     return URayTracer::CastRay(StartLocation, EndLocation, World);
   };
 
@@ -3827,6 +4057,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
 
 #undef BIND_ASYNC
 #undef BIND_SYNC
+#undef REQUIRE_PRIMARY_SERVER
 #undef REQUIRE_CARLA_EPISODE
 #undef RESPOND_ERROR_FSTRING
 #undef RESPOND_ERROR
@@ -3930,6 +4161,12 @@ void FCarlaServer::Tick()
   (void)Pimpl->TickCuesReceived.fetch_add(1, std::memory_order_release);
 }
 
+void FCarlaServer::SetIsSecondaryServer(bool bIsSecondary)
+{
+  check(Pimpl != nullptr);
+  Pimpl->bIsSecondaryServer = bIsSecondary;
+}
+
 bool FCarlaServer::TickCueReceived()
 {
   TRACE_CPUPROFILER_EVENT_SCOPE(FCarlaServer::TickCueReceived);
@@ -3938,6 +4175,14 @@ bool FCarlaServer::TickCueReceived()
   if (!flag)
     (void)Pimpl->TickCuesReceived.fetch_add(1, std::memory_order_release);
   return flag;
+}
+
+void FCarlaServer::ResetTickCues()
+{
+  if (Pimpl != nullptr)
+  {
+    Pimpl->TickCuesReceived.store(0u, std::memory_order_release);
+  }
 }
 
 void FCarlaServer::Stop()
