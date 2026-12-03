@@ -585,6 +585,7 @@ private:
   // ULightDefaultsJsonUtils::ApplyVehicleLightsRuntimeState.
   bool bHasSavedVehicleLightDefault = false;
   float SavedVehicleLightIntensity = 1.0f;
+  float SavedVehicleSirenIntensity = 1.0f;
   TMap<FString, float> SavedVehicleLightGroupIntensity;
   void ApplyVehicleLightDefaultsForCurrentState();
 
