@@ -54,6 +54,16 @@ public:
 
   const TArray<UBoxComponent*> GetEffectTriggerVolume() const;
 
+  // Whether an effect box already sits at this location; lanes that share an approach would stack copies.
+  bool HasEffectTriggerVolumeAt(const FVector &Location) const;
+
+  // The boxes on the crossing lanes that a stop or yield watches for traffic.
+  void AddCheckTriggerVolume(UBoxComponent* TriggerVolume);
+
+  const TArray<UBoxComponent*> GetCheckTriggerVolume() const;
+
+  bool HasCheckTriggerVolumeAt(const FVector &Location) const;
+
 protected:
   // Called when the game starts
   virtual void BeginPlay() override;
@@ -81,5 +91,8 @@ private:
 
   UPROPERTY()
   TArray<TObjectPtr<UBoxComponent>> EffectTriggerVolumes;
+
+  UPROPERTY()
+  TArray<TObjectPtr<UBoxComponent>> CheckTriggerVolumes;
 
 };

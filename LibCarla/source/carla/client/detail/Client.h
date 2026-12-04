@@ -475,6 +475,9 @@ namespace detail {
     std::vector<geom::BoundingBox> GetTriggerVolumes(
         rpc::ActorId traffic_sign) const;
 
+    std::vector<geom::BoundingBox> GetCheckVolumes(
+        rpc::ActorId traffic_sign) const;
+
     /// Returns a list of pairs where the firts element is the vehicle ID
     /// and the second one is the light state
     rpc::VehicleLightStateList GetVehiclesLightStates();

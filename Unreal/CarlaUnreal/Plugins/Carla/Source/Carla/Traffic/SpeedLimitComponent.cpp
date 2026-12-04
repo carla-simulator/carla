@@ -49,8 +49,13 @@ void USpeedLimitComponent::InitializeSign(const carla::road::Map &Map)
         if(lane == 0)
           continue;
 
-        auto signal_waypoint = Map.GetWaypoint(
-            RoadId, lane, SignalReference->GetS()).value();
+        auto signal_waypoint_optional = Map.GetWaypoint(RoadId, lane, SignalReference->GetS());
+        if (!signal_waypoint_optional)
+        {
+          carla::log_warning("SpeedLimitComponent: no lane", lane, "on road", RoadId, "at s", SignalReference->GetS(), "; ignored");
+          continue;
+        }
+        auto signal_waypoint = signal_waypoint_optional.value();
 
         if(Map.GetLane(signal_waypoint).GetType() != cr::Lane::LaneType::Driving)
           continue;
@@ -77,6 +82,10 @@ void USpeedLimitComponent::InitializeSign(const carla::road::Map &Map)
         }
         float UnrealBoxSize = 100*BoxSize;
         FTransform BoxTransform = Map.ComputeTransform(signal_waypoint);
+        if (HasEffectTriggerVolumeAt(BoxTransform.GetLocation()))
+        {
+          continue;
+        }
         GenerateSpeedBox(BoxTransform, UnrealBoxSize);
       }
     }

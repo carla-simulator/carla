@@ -773,7 +773,13 @@
     - def_name: get_trigger_volumes
       return: list(carla.BoundingBox)
       doc: >
-        Returns every trigger box of the traffic sign, in world coordinates. A carla.Actor inside any of them is affected by the sign. A sign placed from the OpenDRIVE file has one box per lane it controls.
+        Returns every trigger box of the traffic sign, in world coordinates. A carla.Actor inside any of them is affected by the sign. A sign placed from the OpenDRIVE file has one box per lane it controls. The check boxes of a stop or yield are returned by get_check_volumes().
+      warning: This method does call the simulator.
+    # --------------------------------------
+    - def_name: get_check_volumes
+      return: list(carla.BoundingBox)
+      doc: >
+        Returns the check boxes of a stop or yield, in world coordinates: boxes laid along the junction lanes that cross its own, where it watches for incoming traffic before it lets a stopped vehicle go. Other signs return an empty list.
       warning: This method does call the simulator.
     # --------------------------------------
     - def_name: get_stop_waypoints
