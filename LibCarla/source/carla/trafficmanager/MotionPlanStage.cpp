@@ -465,9 +465,7 @@ bool MotionPlanStage::SafeAfterJunction(const LocalizationData &localization,
     ActorIdSet passing_junction_end_point = track_traffic.GetPassingVehicles(junction_end_point->GetId());
     cg::Location mid_point = (junction_end_point->GetLocation() + safe_point->GetLocation())/2.0f;
 
-    // Only check for vehicles that have the safe point in their passing waypoint, but not
-    // the junction end point. ActorIdSet is unordered, so std::set_difference cannot be
-    // used here: it requires sorted ranges.
+    // Vehicles passing the safe point but not the junction end point (no std::set_difference: ActorIdSet is unordered).
     for (const ActorId &blocking_id: passing_safe_point) {
       if (passing_junction_end_point.count(blocking_id) > 0) {
         continue;
