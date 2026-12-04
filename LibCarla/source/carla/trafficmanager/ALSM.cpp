@@ -121,8 +121,7 @@ void ALSM::Update() {
       RemoveActor(actor_id, true);
     }
   }
-  // Outside OSM mode the marks are dropped: a vehicle at a dead end is marked
-  // again on every step, so keeping them would grow the list without bound.
+  // Clear the marks every step, otherwise they grow without bound outside OSM mode.
   marked_for_removal.clear();
 
   // Update dynamic state and static attributes for unregistered actors.

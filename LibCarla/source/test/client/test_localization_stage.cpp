@@ -246,8 +246,7 @@ TEST(LocalizationStage, dead_end_warning_is_printed_once_outside_osm_mode) {
   }
   std::cout.rdbuf(original);
 
-  // The vehicle is still marked on every step (ALSM decides what to do with
-  // the marks), but the warning is printed only once.
+  // The vehicle is marked on every step, but the warning is printed only once.
   EXPECT_EQ(marked_for_removal.size(), kSteps);
   const std::string output = captured.str();
   const std::string warning = "This map has dead-end roads";

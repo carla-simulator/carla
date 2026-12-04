@@ -51,9 +51,7 @@ private:
   /// Whether the dead-end warning was printed since the last Reset().
   bool dead_end_warning_printed = false;
 
-  /// Marks a vehicle whose path reached a dead end for removal (ALSM removes
-  /// it only in OSM mode). Outside OSM mode, warns once that the map has
-  /// dead ends.
+  /// Marks a vehicle at a dead end for removal and warns once outside OSM mode.
   void MarkDeadEnd(const ActorId actor_id);
 
   SimpleWaypointPtr AssignLaneChange(const ActorId actor_id,
