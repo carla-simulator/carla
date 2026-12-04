@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# Builds the opposite-traffic copy of a CARLA level: dumps the level, adds the signals its signs lack to a copy
+# of its OpenDRIVE file, converts that file, plans the edits, and (unless --dry-run) applies them in a headless
+# editor and verifies the result.
+#
+#   bash convert_level.sh SOURCE_MAP TARGET_MAP [--dry-run] [--force] [--map-defaults] [--keep-signals]
+#                         [--boxes auto|xodr|mirror] [--suffix S] [--xodr EDITED.xodr --ops OPS.json] [--work DIR]
+#
+#   SOURCE_MAP / TARGET_MAP   map names under Content/Carla/Maps, e.g. Town10HD_Opt Town10HD_Opt_LHT; the new
+#                             level goes next to the source one (World Partition maps sit in a folder of their own)
+#   --dry-run                 stop after the plan: report.md and plan.json, nothing in the project changes
+#   --force                   overwrite an existing TARGET_MAP and its marking meshes
+#   --map-defaults            also copy the source map's entry in Config/Weather/MapDefaults.json
+#   --keep-signals            convert the OpenDRIVE file as it is, without adding the signals its signs lack
+#   --boxes MODE              trigger boxes of lights, stops, yields and speed limits: auto (default) lets the server
+#                             build each actor's from its signal when that signal governs a driving lane, else mirrors
+#                             the hand-placed ones; xodr builds them all; mirror mirrors them all and adds no signals
+#   --suffix S                name suffix of the new marking meshes, which go to Static/RoadLine/TARGET_MAP/
+#                             (default: the part of TARGET_MAP after SOURCE_MAP, without the leading underscore)
+#   --xodr / --ops            use an already converted (and maybe hand-edited) OpenDRIVE file and its
+#                             --ops file instead of converting again; its source is taken to be WORK/source.xodr
+#                             when that exists, the map's own file otherwise
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ "${SKIP_PREFLIGHT:-0}" != "1" ]; then
+  out="$(bash "${HERE}/check_env.sh" 2>&1)" && prc=0 || prc=$?
+  echo "${out}" | grep -E '^(WARN|FAIL)|prerequisites' || true
+  [ "${prc}" -ne 0 ] && exit 7
+fi
+# shellcheck disable=SC1091
+source "${HERE}/env.sh" >/dev/null
+
+usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[ $# -ge 2 ] || usage
+SOURCE="$1"; TARGET="$2"; shift 2
+DRY=0; FORCE=0; DEFAULTS=0; KEEP_SIGNALS=0; BOXES=auto; SUFFIX=""; XODR=""; OPS=""; WORK=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY=1 ;;
+    --force) FORCE=1 ;;
+    --map-defaults) DEFAULTS=1 ;;
+    --keep-signals) KEEP_SIGNALS=1 ;;
+    --boxes) BOXES="$2"; shift ;;
+    --suffix) SUFFIX="$2"; shift ;;
+    --xodr) XODR="$2"; shift ;;
+    --ops) OPS="$2"; shift ;;
+    --work) WORK="$2"; shift ;;
+    *) usage ;;
+  esac
+  shift
+done
+case "${BOXES}" in auto|xodr|mirror) ;; *) echo "error: --boxes takes auto, xodr or mirror" >&2; exit 2 ;; esac
+[ -z "${SUFFIX}" ] && SUFFIX="${TARGET#"${SOURCE}"}" && SUFFIX="${SUFFIX#_}"
+[ -n "${SUFFIX}" ] || { echo "error: pass --suffix; TARGET_MAP does not extend SOURCE_MAP" >&2; exit 2; }
+
+ROOT="${CARLA_UE58_ROOT:?CARLA_UE58_ROOT is not set}"
+CONTENT="${ROOT}/Unreal/CarlaUnreal/Content/Carla"
+MAPS="${CONTENT}/Maps"
+EDITOR="${CARLA_UNREAL_ENGINE_PATH:?CARLA_UNREAL_ENGINE_PATH is not set}/Engine/Binaries/Linux/UnrealEditor"
+PROJECT="${ROOT}/Unreal/CarlaUnreal/CarlaUnreal.uproject"
+UMAPS="$(find "${MAPS}" -name "${SOURCE}.umap")"
+[ -n "${UMAPS}" ] || { echo "error: no level ${SOURCE}.umap under ${MAPS}" >&2; exit 1; }
+[ "$(echo "${UMAPS}" | wc -l)" -eq 1 ] || { echo "error: several levels named ${SOURCE}: ${UMAPS}" >&2; exit 1; }
+DIR="$(dirname "${UMAPS}")"
+REL_DIR="${DIR#"${MAPS}"}"
+SOURCE_LEVEL="/Game/Carla/Maps${REL_DIR}/${SOURCE}"
+TARGET_LEVEL="/Game/Carla/Maps${REL_DIR}/${TARGET}"
+# The OpenDRIVE file and the pedestrian navigation live in Maps/ or in the level's own folder.
+SRC_XODR="${MAPS}/OpenDrive/${SOURCE}.xodr"
+[ -f "${SRC_XODR}" ] || SRC_XODR="${DIR}/OpenDrive/${SOURCE}.xodr"
+DST_XODR="$(dirname "${SRC_XODR}")/${TARGET}.xodr"
+SRC_NAV="${MAPS}/Nav/${SOURCE}.bin"
+[ -f "${SRC_NAV}" ] || SRC_NAV="${DIR}/Nav/${SOURCE}.bin"
+WORK="${WORK:-$(mktemp -d "${TMPDIR:-/tmp}/convert-level-XXXXXX")}"
+mkdir -p "${WORK}"
+[ -f "${SRC_XODR}" ] || { echo "error: no OpenDRIVE file ${SOURCE}.xodr in ${MAPS}/OpenDrive or ${DIR}/OpenDrive" >&2; exit 1; }
+if [ "${DRY}" -eq 0 ] && [ "${FORCE}" -eq 0 ] && { [ -e "${DIR}/${TARGET}.umap" ] || [ -e "${DST_XODR}" ]; }; then
+  echo "error: ${TARGET} already exists (level or OpenDRIVE file); pass --force to overwrite it" >&2; exit 1
+fi
+if pgrep -f "[U]nrealEditor.*CarlaUnreal.uproject" >/dev/null && [ "${DRY}" -eq 0 ]; then
+  echo "warning: an editor or server of this project is running; it keeps its own copy of the level in memory" >&2
+fi
+
+# Runs a script of editor/ in a headless editor; the script reports through files in its out directory.
+run_editor() {
+  local script="$1" job="$2" out="$3" log="$4"
+  mkdir -p "${out}"
+  : > "${out}/error.txt"
+  LHT_JOB="${job}" timeout 3600 "${EDITOR}" "${PROJECT}" -run=pythonscript -Script="${HERE}/editor/${script}" \
+    -unattended -nullrhi -stdout >"${log}" 2>&1 || true
+  if [ -s "${out}/error.txt" ]; then
+    echo "error: ${script} failed:" >&2; cat "${out}/error.txt" >&2; exit 1
+  fi
+}
+
+echo "== 1/6 dump ${SOURCE} (headless editor)"
+printf '{"level": "%s", "out": "%s"}\n' "${SOURCE_LEVEL}" "${WORK}/source" > "${WORK}/dump_source.json"
+run_editor dump_level.py "${WORK}/dump_source.json" "${WORK}/source" "${WORK}/dump_source.log"
+[ -s "${WORK}/source/level.json" ] || { echo "error: the dump wrote nothing; see ${WORK}/dump_source.log" >&2; exit 1; }
+
+echo "== 2/6 add the signals the level's signs lack"
+if [ -n "${XODR}" ]; then
+  [ -f "${WORK}/source.xodr" ] || cp "${SRC_XODR}" "${WORK}/source.xodr"
+  echo "kept: --xodr was converted from ${WORK}/source.xodr"
+elif [ "${KEEP_SIGNALS}" -eq 1 ] || [ "${BOXES}" = mirror ]; then
+  cp "${SRC_XODR}" "${WORK}/source.xodr"; echo "kept: $([ "${BOXES}" = mirror ] && echo '--boxes mirror' || echo '--keep-signals')"
+else
+  "${PYTHON}" -B "${HERE}/add_missing_signals.py" --dump "${WORK}/source" --xodr "${SRC_XODR}" \
+    --out "${WORK}/source.xodr" --report "${WORK}/signals.md" --carla-root "${ROOT}"
+fi
+
+echo "== 3/6 convert the OpenDRIVE file"
+if [ -n "${XODR}" ]; then
+  [ -n "${OPS}" ] || { echo "error: --xodr needs the --ops file of its conversion" >&2; exit 2; }
+  cp "${XODR}" "${WORK}/target.xodr"; cp "${OPS}" "${WORK}/ops.json"
+else
+  "${PYTHON}" "${ROOT}/PythonAPI/util/convert_xodr_traffic_side.py" "${WORK}/source.xodr" "${WORK}/target.xodr" \
+    --ops "${WORK}/ops.json"
+fi
+
+echo "== 4/6 plan"
+"${PYTHON}" -B "${HERE}/plan_level.py" --dump "${WORK}/source" --source-xodr "${WORK}/source.xodr" \
+  --target-xodr "${WORK}/target.xodr" --ops "${WORK}/ops.json" --target-level "${TARGET_LEVEL}" \
+  --suffix "${SUFFIX}" --boxes "${BOXES}" --out "${WORK}/plan" --carla-root "${ROOT}"
+echo "report: ${WORK}/plan/report.md"
+if [ "${DRY}" -eq 1 ]; then
+  echo "dry run: nothing in the project changed"; exit 0
+fi
+
+echo "== 5/6 apply (headless editor)"
+cp "${WORK}/plan/target.xodr" "${DST_XODR}"
+[ -f "${SRC_NAV}" ] && cp "${SRC_NAV}" "$(dirname "${SRC_NAV}")/${TARGET}.bin"
+if "${PYTHON}" -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1])).get("world_partition") else 1)' \
+    "${WORK}/source/level.json"; then
+  # A World Partition level keeps each actor in a package of its own; the engine's builder copies them
+  # without loading the whole world, which a large map would not fit.
+  rm -f "${DIR}/${TARGET}.umap" "${DIR}/${TARGET}_BuiltData.uasset"
+  find "${ROOT}/Unreal/CarlaUnreal/Content" -type d -name "${TARGET}" -path "*/Maps${REL_DIR}/${TARGET}" \
+    \( -path "*/__ExternalActors__/*" -o -path "*/__ExternalObjects__/*" \) -prune -exec rm -rf {} +
+  timeout 7200 "${EDITOR}" "${PROJECT}" "${SOURCE_LEVEL}" -run=WorldPartitionBuilderCommandlet \
+    -Builder=WorldPartitionRenameDuplicateBuilder -NewPackage="${TARGET_LEVEL}" -unattended -nullrhi -stdout \
+    >"${WORK}/duplicate.log" 2>&1 || true
+  [ -f "${DIR}/${TARGET}.umap" ] || { echo "error: the level copy failed; see ${WORK}/duplicate.log" >&2; exit 1; }
+fi
+printf '{"plan": "%s", "out": "%s", "force": %s}\n' "${WORK}/plan/plan.json" "${WORK}/apply" \
+  "$([ "${FORCE}" -eq 1 ] && echo true || echo false)" > "${WORK}/apply.json"
+run_editor apply_plan.py "${WORK}/apply.json" "${WORK}/apply" "${WORK}/apply.log"
+[ -s "${WORK}/apply/apply.json" ] || { echo "error: apply wrote nothing; see ${WORK}/apply.log" >&2; exit 1; }
+if [ "${DEFAULTS}" -eq 1 ]; then
+  "${PYTHON}" - "${CONTENT}/Config/Weather/MapDefaults.json" "${SOURCE}" "${TARGET}" <<'EOF'
+import re, sys
+path, source, target = sys.argv[1:]
+with open(path, encoding='utf-8') as f:
+    text = f.read()
+# Copy the source entry as text, so the rest of the file keeps its formatting.
+block = re.search(r'\n( *)"%s": \{.*?\n\1\}' % re.escape(source), text, re.S)
+if block and f'"{target}"' not in text:
+    entry = block.group(0).replace(f'"{source}"', f'"{target}"', 1)
+    end = text.rstrip().rfind('}')
+    text = text[:end].rstrip() + ',' + entry + '\n' + text[end:]
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write(text)
+    print(f'MapDefaults.json: added {target}')
+EOF
+fi
+
+echo "== 6/6 verify ${TARGET}"
+printf '{"level": "%s", "out": "%s"}\n' "${TARGET_LEVEL}" "${WORK}/target" > "${WORK}/dump_target.json"
+run_editor dump_level.py "${WORK}/dump_target.json" "${WORK}/target" "${WORK}/dump_target.log"
+"${PYTHON}" -B "${HERE}/verify_level.py" --plan "${WORK}/plan/plan.json" --source-dump "${WORK}/source" \
+  --dump "${WORK}/target"
+echo "written ${DIR}/${TARGET}.umap, ${DST_XODR}; work files in ${WORK}"

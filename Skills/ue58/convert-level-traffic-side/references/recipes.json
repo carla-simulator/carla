@@ -1,0 +1,54 @@
+{
+  "signal_types": {
+    "TRAFFIC_LIGHT_*": ["1000001"],
+    "STOP_SIGN": ["206"],
+    "YIELD_SIGN": ["205"],
+    "SPEED_LIMIT_*": ["274"]
+  },
+  "lights": {
+    "arm_length": 150.0,
+    "base_radius": 40.0,
+    "min_clearance": 100.0,
+    "max_extra_clearance": 250.0,
+    "signal_reach": 450.0
+  },
+  "signs": {
+    "road_reach": 600.0,
+    "kerb_margin": 20.0,
+    "median_reach": 20.0
+  },
+  "stop_boxes": {
+    "street_reach": 1500.0,
+    "buried_depth": 100000.0,
+    "junction_box": 1000.0,
+    "paint": ["Stencil_STOP*", "StopLine*"],
+    "paint_reach": 1200.0
+  },
+  "light_groups": {
+    "property": "TrafficLights"
+  },
+  "parked_vehicles": {
+    "lane_types": ["Shoulder", "Parking"],
+    "max_angle": 20.0
+  },
+  "plates": {
+    "host_distance": 250.0
+  },
+  "arrow_actors": {
+    "max_height": 30.0,
+    "pivot_offset": 100.0,
+    "along": [100.0, 700.0],
+    "across": [50.0, 500.0],
+    "max_across_ratio": 1.5,
+    "object_reach": 300.0
+  },
+  "markings": {
+    "objects": ["StopLine*", "Stencil_*"],
+    "translated": ["Stencil_STOP*"],
+    "word_gap": 45.0,
+    "letter_aspect": 8.0,
+    "boundary_margin": 25.0,
+    "outline_margin": 40.0,
+    "box_margin": 30.0
+  }
+}

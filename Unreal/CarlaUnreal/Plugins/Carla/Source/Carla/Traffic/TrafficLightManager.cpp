@@ -796,6 +796,11 @@ void ATrafficLightManager::SpawnTrafficLights()
       {
         UTrafficLightComponent *TrafficLightComponent = TrafficLight->GetTrafficLightComponent();
         TrafficLightComponent->SetSignId(SignalId.c_str());
+        // A placed light tagged OpenDriveTriggers gets the boxes of a spawned one, from its signal.
+        if (TrafficLight->ActorHasTag(TEXT("OpenDriveTriggers")))
+        {
+          TrafficLightComponent->InitializeSign(GetMap().value());
+        }
       }
       else
       {
@@ -818,6 +823,11 @@ void ATrafficLightManager::SpawnTrafficLights()
       {
         UTrafficLightComponent *TrafficLightComponent = TrafficLight->GetTrafficLightComponent();
         TrafficLightComponent->SetSignId(SignalId.c_str());
+        // A placed light tagged OpenDriveTriggers gets the boxes of a spawned one, from its signal.
+        if (TrafficLight->ActorHasTag(TEXT("OpenDriveTriggers")))
+        {
+          TrafficLightComponent->InitializeSign(GetMap().value());
+        }
       }
       else
       {
@@ -927,6 +937,10 @@ void ATrafficLightManager::SpawnSignals()
               NewObject<USignComponent>(
               ClosestTrafficSign, SignComponentModels[SignalType]);
       }
+      else if (Signal->GetType() == carla::road::SignalType::MaximumSpeed())
+      {
+        SignComponent = NewObject<USpeedLimitComponent>(ClosestTrafficSign);
+      }
       else
       {
         SignComponent =
@@ -938,6 +952,18 @@ void ATrafficLightManager::SpawnSignals()
       SignComponent->AttachToComponent(
           ClosestTrafficSign->GetRootComponent(),
           FAttachmentTransformRules::KeepRelativeTransform);
+      // A placed sign tagged OpenDriveTriggers gets the boxes of a spawned one, and its own are switched off.
+      if (ClosestTrafficSign->ActorHasTag(TEXT("OpenDriveTriggers")))
+      {
+        TArray<UBoxComponent*> BlueprintBoxes;
+        ClosestTrafficSign->GetComponents<UBoxComponent>(BlueprintBoxes);
+        SignComponent->InitializeSign(GetMap().value());
+        for (UBoxComponent *Box : BlueprintBoxes)
+        {
+          Box->SetGenerateOverlapEvents(false);
+          Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        }
+      }
       TrafficSignComponents.Add(SignComponent->GetSignId(), SignComponent);
       TrafficSigns.Add(ClosestTrafficSign);
     }
