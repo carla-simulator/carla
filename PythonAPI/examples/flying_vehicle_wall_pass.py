@@ -206,5 +206,8 @@ class WallPass(TrafficScene):
         commands = [carla.command.ApplyTransform(self.ego.id, target)]
         if restore_physics:
             commands.append(carla.command.SetSimulatePhysics(self.ego.id, True))
+            # Reset the target gear before returning to automatic shifting.
+            commands.append(carla.command.ApplyVehicleControl(
+                self.ego.id, carla.VehicleControl(manual_gear_shift=True, gear=0)))
             self.switch(now, 'RESUME')
         return commands

@@ -16,8 +16,9 @@ they do not model aircraft aerodynamics or tire forces against a wall.
 Use a CARLA UE 5.8 server with `Town03_Opt` and a matching Python API. For a
 packaged server, install its matching AdditionalMaps content pack first. Check
 that `client.get_available_maps()` includes `Town03_Opt`. The runner uses
-synchronous simulation at 25 Hz, restores the world settings and removes its
-actors when it exits. Keep other clients from ticking the server during a run.
+synchronous simulation at 25 Hz with rendering disabled, restores the world
+settings and removes its actors when it exits. Keep other clients from ticking
+the server during a run.
 
 ```bash
 python PythonAPI/examples/flying_vehicle_journey.py \

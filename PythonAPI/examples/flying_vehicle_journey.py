@@ -13,7 +13,7 @@ from typing import Optional
 from flying_vehicle import TORQUE_RPC_PER_NM, dot, limit, smoothstep, wrapped_degrees
 from flying_vehicle_policy import Maneuver, Observation, Policy, RoadObject
 from flying_vehicle_traffic import CAR, DT, EGO, TOWN, WAIT, TrafficScene
-from flying_vehicle_wall_pass import WallContactError, WallPass
+from flying_vehicle_wall_pass import GAP_M, WallContactError, WallPass
 
 import carla
 
@@ -85,7 +85,7 @@ class Journey(TrafficScene):
             self.world.tick()
         # Use the settled van's outer corner to set the clearance.
         pose = self.wall_van.get_transform()
-        adjustment = self.wall.wall_y(WALL_S) - 1.91 - self.box(self.wall_van)[3]
+        adjustment = self.wall.wall_y(WALL_S) - GAP_M - self.box(self.wall_van)[3]
         loc = pose.location + self.road.right * adjustment
         self.wall_van.set_simulate_physics(False)
         self.wall_van.set_transform(carla.Transform(carla.Location(loc.x, loc.y, loc.z), pose.rotation))
