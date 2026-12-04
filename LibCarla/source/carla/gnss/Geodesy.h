@@ -71,15 +71,13 @@ namespace gnss {
 
   Geodetic EcefToGeodetic(const Vec3 &ecef);
 
-  /// Azimuth (from north, clockwise, [0, 360)) and elevation in degrees of
-  /// an ENU vector.
+  /// Azimuth (from north, clockwise, [0, 360)) and elevation in degrees of an ENU vector.
   void AzimuthElevation(const Vec3 &enu, double &azimuth_deg, double &elevation_deg);
 
   /// ENU unit vector towards an azimuth and elevation in degrees.
   Vec3 EnuUnit(double azimuth_deg, double elevation_deg);
 
-  /// Range between a satellite and a receiver with the Sagnac (Earth
-  /// rotation during the signal flight) correction.
+  /// Satellite-receiver range with the Sagnac (Earth rotation) correction.
   double GeometricRange(const Vec3 &satellite, const Vec3 &receiver);
 
 } // namespace gnss

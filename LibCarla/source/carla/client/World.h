@@ -212,26 +212,19 @@ namespace client {
     std::vector<rpc::LabelledPoint> CastRay(
         geom::Location start_location, geom::Location end_location) const;
 
-    /// Read RINEX 3/4 navigation files (on the client) and add their GPS,
-    /// Galileo, QZSS and BeiDou broadcast ephemerides to the episode's GNSS
-    /// satellites. Returns the number of ephemeris records sent.
+    /// Read RINEX 3/4 navigation files and add their GPS/Galileo/QZSS/BeiDou ephemerides; returns the records sent.
     size_t LoadGnssEphemeris(const std::vector<std::string> &paths) const;
 
     /// Remove the broadcast ephemerides from the episode.
     void ClearGnssEphemeris() const;
 
-    /// Replace the satellites placed directly (by ECEF position, or by
-    /// azimuth and elevation seen from the map's geo-reference). A direct
-    /// satellite with the id of a broadcast one replaces it. An empty list
-    /// removes them.
+    /// Replace the directly placed satellites (ECEF or az/el); a broadcast id is replaced, an empty list clears them.
     void SetGnssSatellites(const std::vector<rpc::GnssSatellite> &satellites) const;
 
-    /// The episode's satellites at the current simulation time, with the
-    /// azimuth and elevation seen from the map's geo-reference.
+    /// The episode's satellites now, with azimuth and elevation seen from the map's geo-reference.
     std::vector<rpc::GnssSatellite> GetGnssSatellites() const;
 
-    /// The UTC (POSIX seconds) of simulation time zero for the GNSS
-    /// satellites.
+    /// The UTC (POSIX seconds) of simulation time zero for the GNSS satellites.
     void SetGnssEpoch(double utc_posix) const;
 
     double GetGnssEpoch() const;

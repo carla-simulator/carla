@@ -19,11 +19,7 @@
 #include "GnssSensor.generated.h"
 
 /// Gnss sensor representation
-/// The actual position calculation is done one server side.
-///
-/// Two models: "noise" (default) adds Gaussian noise and bias to the true
-/// position; "satellites" traces the episode's satellites through the scene
-/// and solves the position from simulated pseudoranges.
+/// Position computed server side: "noise" (default) adds noise and bias, "satellites" solves from traced pseudoranges.
 UCLASS()
 class CARLA_API AGnssSensor : public ASensor
 {

@@ -17,10 +17,7 @@
 namespace carla {
 namespace gnss {
 
-  /// The satellites of a simulation episode, shared by every GNSS receiver:
-  /// broadcast ephemerides (moving along their orbits as the simulation time
-  /// advances) and directly placed satellites (fixed in ECEF), plus the GNSS
-  /// time of simulation time zero.
+  /// An episode's satellites shared by every receiver: broadcast (orbiting) and direct (ECEF-fixed), plus time zero.
   class Constellation {
   public:
 
@@ -33,12 +30,7 @@ namespace gnss {
       return _navigation;
     }
 
-    /// Replace the directly placed satellites. Those given by azimuth and
-    /// elevation are placed as seen from @a reference (the map's
-    /// geo-reference). A direct satellite with the id of a broadcast one
-    /// replaces it. Every satellite must be farther from the Earth's centre
-    /// than the WGS-84 equatorial radius (RTKLIB ignores closer ones);
-    /// otherwise nothing changes, @a error says which and false is returned.
+    /// Replace the direct satellites (az/el from @a reference); false with @a error if one is inside Earth.
     bool SetDirectSatellites(
         const std::vector<rpc::GnssSatellite> &satellites,
         const Geodetic &reference,
@@ -47,9 +39,7 @@ namespace gnss {
     /// UTC (POSIX seconds) of simulation time zero.
     void SetEpoch(double utc_posix);
 
-    /// The UTC of simulation time zero: the one set, else a time at which
-    /// the most loaded satellites have an ephemeris RTKLIB uses (see
-    /// BestCoveredTime()), else 2026-01-01T00:00:00Z.
+    /// UTC of simulation time zero: the one set, else BestCoveredTime(), else 2026-01-01T00:00:00Z.
     double GetEpoch() const;
 
     bool HasExplicitEpoch() const {
@@ -67,9 +57,7 @@ namespace gnss {
     /// Continuous GPS seconds at simulation time @a sim_seconds.
     double GpsTime(double sim_seconds) const;
 
-    /// The satellites at @a gpst (positions from RTKLIB, see Ephemerides)
-    /// with their azimuth and elevation seen from @a reference, below the
-    /// horizon included.
+    /// The satellites at @a gpst with azimuth and elevation from @a reference, including those below the horizon.
     std::vector<rpc::GnssSatellite> Describe(double gpst, const Geodetic &reference) const;
 
     bool IsEmpty() const {

@@ -24,8 +24,7 @@ namespace gnss {
     /// How long the default epoch keeps its satellites [s].
     constexpr double kCoverageSpan = 600.0;
 
-    /// RTKLIB (geodist()) ignores a satellite inside the sphere of the
-    /// Earth's equatorial radius.
+    /// RTKLIB (geodist()) ignores a satellite inside the Earth's equatorial radius.
     constexpr double kMinSatelliteRadius = kWgs84A;
 
   } // namespace

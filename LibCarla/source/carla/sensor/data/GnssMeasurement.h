@@ -53,8 +53,7 @@ namespace data {
       return _data.geo_location.altitude;
     }
 
-    /// Whether the position is a fix. Without one (too few satellites, or a
-    /// solution failing its checks) latitude, longitude and altitude are NaN.
+    /// Whether the position is a fix; without one, latitude, longitude and altitude are NaN.
     GnssFixStatus GetFixStatus() const {
       return _data.fix_status;
     }

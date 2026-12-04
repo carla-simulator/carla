@@ -13,14 +13,7 @@
 namespace carla {
 namespace rpc {
 
-  /// A GNSS satellite: placed directly (World::SetGnssSatellites) or reported
-  /// back by World::GetGnssSatellites.
-  ///
-  /// A directly placed satellite is given either by its Earth-fixed position
-  /// (`by_direction` false) or by the azimuth and elevation it is seen at from
-  /// the map's geo-reference, `range` away (`by_direction` true). Positions
-  /// are WGS-84 ECEF in metres, kept in double precision: a float loses
-  /// metres at orbital distances.
+  /// A GNSS satellite, by WGS-84 ECEF position (double, metres) or by azimuth/elevation and range from the geo-reference.
   struct GnssSatellite {
 
     GnssSatellite() = default;

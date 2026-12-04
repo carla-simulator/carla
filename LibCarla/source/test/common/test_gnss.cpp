@@ -32,8 +32,7 @@ namespace csd = carla::sensor::data;
 
 namespace {
 
-  /// The one-hour multi-GNSS broadcast ephemeris bundled with the GNSS
-  /// examples (IGS/BKG, CC BY 4.0).
+  /// The one-hour multi-GNSS broadcast ephemeris bundled with the GNSS examples (IGS/BKG, CC BY 4.0).
   std::string SampleRinex() {
     std::string file = __FILE__;
     const auto slash = file.find_last_of("/\\");
@@ -41,8 +40,7 @@ namespace {
     return file + "/../../../../PythonAPI/examples/gnss/data/BRDC00WRD_S_20260901200_01H_MN.rnx";
   }
 
-  /// POSIX seconds of a calendar date (UTC), or GPS seconds of a GPST date
-  /// once kGpsEpochPosix is taken off.
+  /// POSIX seconds of a UTC date (minus kGpsEpochPosix gives GPS seconds of a GPST date).
   double Posix(int year, unsigned month, unsigned day, int hour, int minute) {
     using namespace std::chrono;
     const sys_days date = year_month_day{std::chrono::year{year}, std::chrono::month{month}, std::chrono::day{day}};
@@ -112,8 +110,7 @@ TEST(gnss, rinex_navigation_file) {
   ASSERT_TRUE(cg::ReadRinexNavigationFile(SampleRinex(), data, error)) << error;
   EXPECT_EQ(data.leap_seconds, 18);
   EXPECT_FALSE(data.has_klobuchar);
-  // GPS 32, Galileo 44, QZSS 5, BeiDou 49 Keplerian records; GLONASS and
-  // SBAS are skipped.
+  // GPS 32, Galileo 44, QZSS 5, BeiDou 49 Keplerian records; GLONASS and SBAS are skipped.
   EXPECT_EQ(data.ephemerides.size(), 130u);
   for (const auto &eph : data.ephemerides) {
     EXPECT_NE(eph.System(), 'R');
@@ -178,8 +175,7 @@ TEST(gnss, rinex_klobuchar) {
 }
 
 TEST(gnss, rinex4_keeps_the_legacy_records) {
-  // G01 LNAV from the sample file, as RINEX 3 writes it and as RINEX 4 does,
-  // among records RTKLIB cannot read (CNAV, GLONASS FDMA, STO, EOP, ION).
+  // G01 LNAV in RINEX 3 and RINEX 4 form, among records RTKLIB cannot read (CNAV, GLONASS FDMA, STO, EOP, ION).
   const std::string lnav =
       "G01 2026 03 31 14 00 00 3.072498366237e-04-7.503331289627e-12 0.000000000000e+00\n"
       "     2.050000000000e+02-5.525000000000e+01 4.372682139763e-09 8.690959316197e-02\n"
@@ -238,9 +234,7 @@ TEST(gnss, rinex4_keeps_the_legacy_records) {
 }
 
 TEST(gnss, orbits_match_the_prototype) {
-  // Positions from RTKLIB (broadcast orbits sampled into precise tables and
-  // interpolated). Reference: PythonAPI/examples/gnss/gnss_orbit.py, itself
-  // checked against gnss_lib_py (GPS within 5 mm).
+  // Positions from RTKLIB, checked against gnss_orbit.py (itself within 5 mm of gnss_lib_py for GPS).
   const cg::Constellation constellation = SampleConstellation();
   const double gpst = constellation.GpsTime(0.0);
   EXPECT_DOUBLE_EQ(gpst, 1459002618.0);
@@ -259,8 +253,7 @@ TEST(gnss, orbits_match_the_prototype) {
   ExpectNear(position("G01"), {15067966.558393426, -19253350.372502, 10270514.136830173}, 0.01);
   ExpectNear(position("E02"), {23907934.151788734, -10722447.118439533, 13774936.463588255}, 0.01);
   ExpectNear(position("J03"), {-25664823.414316185, 31512278.339608446, -6625928.931283596}, 0.01);
-  // QZSS health: RTKLIB tolerates only the LSB (health 1 is routine), so
-  // J04 (health 16) is left out.
+  // RTKLIB tolerates only the QZSS health LSB, so J04 (health 16) is left out.
   for (const auto &state : states) {
     EXPECT_NE(state.id, "J04");
   }
@@ -314,9 +307,7 @@ TEST(gnss, epoch_defaults_to_the_ephemerides) {
   ASSERT_TRUE(cg::ReadRinexNavigationFile(SampleRinex(), data, error)) << error;
   cg::Constellation constellation;
   constellation.LoadNavigationData(data);
-  // Not the first toc of the file (11:40 GPST), where RTKLIB rejects the GPS
-  // records (toe 14:00, more than 2 hours away) and the Galileo ones not yet
-  // issued: a time at which every constellation resolves.
+  // A time where every constellation resolves (at the file's first toc RTKLIB rejects GPS and Galileo).
   const double epoch = constellation.GetEpoch();
   EXPECT_GT(epoch, Posix(2026, 3, 31, 11, 40) - 18.0);
   std::set<char> systems;
@@ -431,8 +422,7 @@ TEST(gnss, receiver_solves_its_position_without_errors) {
 
 namespace {
 
-  /// Norm [m] of the mean east/north/up error of 300 fixes at 10 Hz over
-  /// Tokyo.
+  /// Norm [m] of the mean east/north/up error of 300 fixes at 10 Hz over Tokyo.
   double MeanErrorNorm(const cg::ReceiverSettings &settings, unsigned seed) {
     const cg::Constellation constellation = SampleConstellation();
     std::mt19937 engine(seed);
@@ -459,9 +449,7 @@ namespace {
 } // namespace
 
 TEST(gnss, receiver_errors_are_time_correlated) {
-  // Defaults: 0.5 m code noise, 0.5 m orbit/clock, 30 % of the ionosphere
-  // left, drifting with a 600 s correlation time: over 30 s the error keeps
-  // a bias. With the same magnitudes white, it averages out.
+  // With default drifting errors (600 s correlation) the error keeps a bias over 30 s; white errors average out.
   cg::ReceiverSettings white;
   white.correlation_time = 0.0;
   double correlated = 0.0, uncorrelated = 0.0;
@@ -516,8 +504,7 @@ TEST(gnss, blocked_and_reflected_satellites) {
       EXPECT_FALSE(sat.used);
     }
   }
-  // Reflected signals stay in the solution and pull the fix away, as in a
-  // real receiver: the urban canyon error.
+  // Reflected signals stay in the solution and pull the fix away, as in an urban canyon.
   {
     std::vector<cg::SignalPath> paths(sky.size());
     for (size_t i : {2u, 5u}) {
@@ -559,8 +546,7 @@ TEST(gnss, measurement_serialization) {
 }
 
 TEST(gnss, measurement_wire_format_is_backward_compatible) {
-  // A server from before the satellite model sends a packed GeoLocation:
-  // read as a fix, without covariance, DOPs or satellites.
+  // A pre-satellite-model server sends a packed GeoLocation: read as a fix with no covariance, DOPs or satellites.
   const carla::geom::GeoLocation legacy{35.0, 139.0, 40.0};
   const carla::Buffer old_stream = carla::MsgPack::Pack(legacy);
   const auto data = carla::MsgPack::UnPack<csd::GnssData>(old_stream);
@@ -583,8 +569,7 @@ TEST(gnss, measurement_wire_format_is_backward_compatible) {
 }
 
 TEST(gnss, receiver_caps_the_observations_handed_to_rtklib) {
-  // More satellites than pntpos() has room for (MAXOBS, 96): the highest
-  // ones are used and the solution still holds.
+  // More satellites than pntpos()'s MAXOBS (96): the highest are used and the solution holds.
   std::vector<carla::rpc::GnssSatellite> sats;
   for (int i = 0; i < 120; ++i) {
     const double azimuth = std::fmod(i * 137.508, 360.0);
@@ -673,8 +658,7 @@ TEST(gnss, merging_drops_a_record_received_twice) {
   carla::rpc::GnssNavigationData data;
   std::string error;
   ASSERT_TRUE(cg::ReadRinexNavigationFile(SampleRinex(), data, error)) << error;
-  // The same records, received by another station a little later: RTKLIB's
-  // uniqnav() sorts by reception time and would keep both copies.
+  // The same records from another station a little later, which uniqnav() alone would keep twice.
   carla::rpc::GnssNavigationData later = data;
   for (auto &eph : later.ephemerides) {
     eph.ttr += 30.0;

@@ -51,8 +51,7 @@ void AAutowareGnssSensor::PostPhysTick(UWorld *World, ELevelTick TickType, float
   LongitudeValue = CurrentLocation.longitude;
   AltitudeValue = CurrentLocation.altitude;
 
-  // Satellite model: the pose comes from the solved position, not from the
-  // sensor's transform, and is not published without a fix.
+  // Satellite model: the pose comes from the solved position and is not published without a fix.
   carla::sensor::data::GnssData SatelliteData;
   const UCarlaEpisode *Episode = UCarlaStatics::GetCurrentEpisode(GetWorld());
   const bool bSatellites = SatelliteModel.IsEnabled() && Episode != nullptr;

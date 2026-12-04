@@ -233,9 +233,7 @@ static auto GetEnvironmentObjects(const carla::client::World &self, uint8_t quer
 
 // ~~ GNSS ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-/// carla.GnssSatellite(id, azimuth=None, elevation=None, ecef=None, range=20200e3):
-/// either a direction (azimuth and elevation, degrees) or an ECEF position
-/// (carla.Vector3D or a sequence of three floats, metres).
+/// carla.GnssSatellite(id, azimuth=None, elevation=None, ecef=None, range=20200e3): az/el in degrees or ECEF in metres.
 static std::shared_ptr<carla::rpc::GnssSatellite> MakeGnssSatellite(
     const std::string &id,
     boost::python::object azimuth,

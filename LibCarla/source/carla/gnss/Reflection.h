@@ -13,16 +13,13 @@
 namespace carla {
 namespace gnss {
 
-  /// A reflecting surface around the antenna, in any Cartesian frame in
-  /// metres; @a normal is a unit vector pointing out of the surface, towards
-  /// the side the antenna is on.
+  /// A reflecting surface (metres, any Cartesian frame); @a normal is a unit vector towards the antenna's side.
   struct ReflectorPlane {
     Vec3 point;
     Vec3 normal;
   };
 
-  /// A single specular reflection bringing a satellite's signal to the
-  /// antenna.
+  /// A single specular reflection bringing a satellite's signal to the antenna.
   struct SpecularPath {
     bool valid = false;
     /// Where the signal reflects.
@@ -31,25 +28,18 @@ namespace gnss {
     Vec3 direction;
     /// Antenna to reflection point [m].
     double distance = 0.0;
-    /// Path length beyond the direct path [m]: distance * (1 - cos of the
-    /// angle between the direct and the reflected arrival).
+    /// Extra path over the direct one [m]: distance * (1 - cos of the direct/reflected arrival angle).
     double excess_path = 0.0;
   };
 
-  /// The specular reflection on @a plane of a signal from the satellite in
-  /// direction @a to_satellite (unit) towards @a antenna. Invalid when the
-  /// satellite is behind the plane or the reflection point is further than
-  /// @a max_distance. Whether the plane really is there, and the two legs
-  /// are clear, is for the caller to check by tracing.
+  /// Specular reflection on @a plane towards @a antenna; invalid if behind or beyond @a max_distance (caller traces).
   SpecularPath Specular(
       const Vec3 &antenna,
       const Vec3 &to_satellite,
       const ReflectorPlane &plane,
       double max_distance);
 
-  /// Drop planes that repeat an earlier one: normals within ~8 degrees and
-  /// offsets within @a tolerance metres. Keeps at most @a max_planes, the
-  /// closest to @a antenna first.
+  /// Drop near-duplicate planes (~8 deg, @a tolerance m), keeping at most @a max_planes closest to @a antenna.
   std::vector<ReflectorPlane> UniquePlanes(
       std::vector<ReflectorPlane> planes,
       const Vec3 &antenna,

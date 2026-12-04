@@ -19,8 +19,7 @@ namespace gnss {
 
     namespace csd = carla::sensor::data;
 
-    // Receiver clock (TCXO-like): initial offset and drift, their random
-    // walks, and the 1 ms steps receivers take to keep the offset bounded.
+    // TCXO-like receiver clock: offset and drift random walks, with 1 ms steps to bound the offset.
     constexpr double kClockInitialBias = 1e3;     // m
     constexpr double kClockInitialDrift = 30.0;   // m/s
     constexpr double kClockBiasWalk = 0.1;        // m/sqrt(s)
@@ -39,9 +38,7 @@ namespace gnss {
       pos[2] = geo.height;
     }
 
-    /// pntpos() options: single frequency, GPS + Galileo + QZSS + BeiDou,
-    /// broadcast ionosphere, Saastamoinen troposphere, RAIM FDE, satellites
-    /// from the precise tables of Ephemerides.
+    /// pntpos() options: L1, GPS/Galileo/QZSS/BeiDou, Klobuchar, Saastamoinen, RAIM FDE, precise tables.
     prcopt_t SolverOptions(const ReceiverSettings &settings) {
       prcopt_t opt = prcopt_default;
       opt.mode = PMODE_SINGLE;
@@ -52,8 +49,7 @@ namespace gnss {
       opt.ionoopt = IONOOPT_BRDC;
       opt.tropopt = TROPOPT_SAAS;
       opt.posopt[4] = 1;  // RAIM FDE
-      // Code error model: var = err[1]^2 + err[2]^2 / sin(el), times
-      // eratio^2; the same as the noise the pseudoranges get.
+      // Code error model var = (err[1]^2 + err[2]^2 / sin(el)) * eratio^2, matching the pseudorange noise.
       const double half = settings.errors.pseudorange_noise / std::sqrt(2.0);
       opt.eratio[0] = 1.0;
       opt.err[1] = half;
@@ -216,9 +212,7 @@ namespace gnss {
       const double scale = path.status == csd::GnssSignalStatus::Attenuated
           ? _settings.attenuation_noise_scale : 1.0;
 
-      // Flight time: the satellite where it was at transmission (RTKLIB's
-      // geodist() adds the Earth rotation during the flight), the delays the
-      // receiver models plus what it does not.
+      // Flight time from the transmit-time position (geodist() adds Earth rotation) plus modelled and unmodelled delays.
       double tau = 0.075, rs[6] = {}, dts[2] = {}, var = 0.0, azel[2] = {}, e_los[3];
       bool positioned = false;
       for (int iteration = 0; iteration < 3; ++iteration) {
@@ -254,8 +248,7 @@ namespace gnss {
       observations.push_back(obs);
       elevation[sat.number] = sat.elevation;
     }
-    // pntpos() keeps per-observation arrays of MAXOBS entries on its stack:
-    // hand it the highest satellites only.
+    // pntpos() has MAXOBS-sized stack arrays, so pass only the highest satellites.
     if (observations.size() > static_cast<size_t>(MAXOBS)) {
       std::nth_element(observations.begin(), observations.begin() + MAXOBS, observations.end(),
           [&](const obsd_t &a, const obsd_t &b) { return elevation[a.sat] > elevation[b.sat]; });

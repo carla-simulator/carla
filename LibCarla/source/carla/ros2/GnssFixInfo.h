@@ -12,8 +12,7 @@
 namespace carla {
 namespace ros2 {
 
-  /// The sensor_msgs/NavSatFix fields beyond the position: fix status,
-  /// constellations used and position covariance (east/north/up, m^2).
+  /// NavSatFix fields beyond the position: status, constellations used and ENU covariance [m^2].
   struct GnssFixInfo {
     /// NavSatStatus::STATUS_* (STATUS_NO_FIX is 255 as a uint8).
     uint8_t status = 0u;

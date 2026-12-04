@@ -35,9 +35,7 @@ struct FGnssSatelliteModelSettings
   /// gnss_model == "satellites".
   bool bEnabled = false;
 
-  /// nlos_model == "reflection": a blocked satellite may still be received
-  /// after one specular reflection, with a longer pseudorange. Otherwise
-  /// ("drop") it is not received.
+  /// nlos_model "reflection": a blocked satellite may arrive after one specular reflection; "drop": not received.
   bool bReflections = true;
 
   /// Length [m] of the rays traced towards the satellites.
@@ -49,11 +47,7 @@ struct FGnssSatelliteModelSettings
   carla::gnss::ReceiverSettings Receiver;
 };
 
-/// The satellite GNSS model of a GNSS sensor: takes the episode's
-/// satellites, traces one ray per satellite through the scene from the
-/// antenna (line of sight, attenuated by vegetation and thin objects, or
-/// blocked; a blocked one may arrive reflected), generates pseudoranges and
-/// solves the position.
+/// Satellite GNSS model: traces one ray per satellite from the antenna, generates pseudoranges and solves the position.
 class CARLA_API FGnssSatelliteModel
 {
 public:
@@ -76,24 +70,18 @@ public:
       const UCarlaEpisode &Episode,
       URandomEngine &Random);
 
-  /// sensor_msgs/NavSatStatus service bits of the constellations a
-  /// measurement used (GPS for a measurement without satellites).
+  /// NavSatStatus service bits of the constellations used (GPS for a measurement without satellites).
   static uint16_t NavSatService(const carla::sensor::data::GnssData &Data);
 
-  /// Covariance [m^2] (east/north/up, row major) of the Gaussian noise model
-  /// with standard deviations in degrees (latitude, longitude) and metres
-  /// (altitude), at @a LatitudeDeg.
+  /// ENU covariance [m^2] (row major) of the noise model from lat/lon sigmas in degrees and altitude in metres.
   static std::array<double, 9> NoiseCovariance(
       double LatitudeDeg, double LatStdDevDeg, double LonStdDevDeg, double AltStdDevM);
 
-  /// The sensor_msgs/NavSatFix status, service and covariance of a
-  /// measurement of the satellite model (@a bSatellites) or of the noise
-  /// model.
+  /// NavSatFix status, service and covariance for a satellite-model (@a bSatellites) or noise-model measurement.
   static carla::ros2::GnssFixInfo MakeRos2FixInfo(
       const carla::sensor::data::GnssData &Data, bool bSatellites);
 
-  /// The east/north/up covariance of @a Data turned into the ROS map frame
-  /// (CARLA x, -y, z) at @a Location, through the map's projection.
+  /// @a Data's ENU covariance in the ROS map frame (CARLA x, -y, z) at @a Location.
   static std::array<double, 9> MapFrameCovariance(
       const carla::sensor::data::GnssData &Data,
       const carla::geom::GeoProjection &Projection,

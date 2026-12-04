@@ -93,14 +93,7 @@ namespace gnss {
       }
     }
 
-    /// RINEX 4 wraps every record of a navigation file in a "> EPH", "> STO",
-    /// "> ION" or "> EOP" line, which RTKLIB's reader (2.5.1, and its master
-    /// so far) does not know. The legacy messages keep the record lines of
-    /// RINEX 3, so the text RTKLIB reads keeps those (GPS/QZSS LNAV, Galileo
-    /// I/NAV and F/NAV, BeiDou D1/D2) untouched and drops every other record.
-    /// The GPS Klobuchar coefficients, in "> ION G<nn> LNAV" records (the
-    /// field after ION is the transmitting satellite) RTKLIB cannot see, are
-    /// read into @a out.
+    /// Strip RINEX 4 record headers RTKLIB can't read, keep legacy nav records, and read GPS Klobuchar into @a out.
     std::string LegacyRecords(
         const std::vector<std::string> &lines,
         size_t body,
@@ -145,8 +138,7 @@ namespace gnss {
       return text;
     }
 
-    /// A file in the temporary directory, removed with the object: RTKLIB
-    /// reads files only.
+    /// A temporary file removed with the object, since RTKLIB reads files only.
     class TemporaryFile {
     public:
 
@@ -227,9 +219,7 @@ namespace gnss {
     }
     const detail::NavPtr nav = detail::NewNav();
     const RecordsOf records(*nav);
-    // readrnx() returns -1 only when out of memory, and 0 both when it cannot
-    // open or read the file and when the body holds no record it kept: the
-    // contents decide below.
+    // readrnx() returns 0 both on read failure and on no records kept, so the contents decide below.
     if (readrnx(file.Path().c_str(), 0, kSystems, nullptr, nav.get(), nullptr) < 0) {
       error = "RTKLIB could not read the RINEX navigation file";
       return false;
@@ -252,8 +242,7 @@ namespace gnss {
         data.ephemerides.push_back(std::move(record));
       }
     }
-    // A file with only its ionosphere header is still worth reading;
-    // nothing at all means RTKLIB failed or every record was skipped.
+    // An ionosphere-only file is still useful; nothing at all means RTKLIB failed or skipped everything.
     if (data.ephemerides.empty() && !data.has_klobuchar) {
       error = "RTKLIB read no GPS (LNAV), Galileo (I/NAV, F/NAV), QZSS (LNAV) or "
           "BeiDou (D1/D2) ephemeris from the RINEX navigation file";
@@ -290,12 +279,7 @@ namespace gnss {
       into.klobuchar_alpha = from.klobuchar_alpha;
       into.klobuchar_beta = from.klobuchar_beta;
     }
-    // One record per satellite, toe and IODE (for Galileo, one per I/NAV and
-    // F/NAV clock), as RTKLIB's uniqnav() intends. uniqnav() itself sorts by
-    // transmission time first and compares neighbours only, so the same
-    // record received at another time (overlapping or multi-station files)
-    // would be kept twice: compare every pair of keys instead, keeping the
-    // earliest transmission.
+    // Dedupe by satellite/toe/IODE/Galileo clock over all pairs (uniqnav() misses non-adjacent repeats), keep earliest.
     std::vector<rpc::GnssEphemeris> records;
     records.reserve(into.ephemerides.size() + from.ephemerides.size());
     const std::vector<rpc::GnssEphemeris> *sources[] = {&into.ephemerides, &from.ephemerides};
@@ -307,8 +291,7 @@ namespace gnss {
       }
     }
     const auto clock_set = detail::GalileoClockSet;
-    // Transmission time first, which decides the copy kept; the rest only
-    // orders the output as uniqnav() does, which ephemeris selection ties on.
+    // Transmission time first decides the kept copy; the rest matches uniqnav()'s order.
     std::stable_sort(records.begin(), records.end(),
         [&](const rpc::GnssEphemeris &a, const rpc::GnssEphemeris &b) {
           if (a.ttr != b.ttr) return a.ttr < b.ttr;

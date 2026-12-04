@@ -18,9 +18,7 @@ namespace gnss {
 
   class Constellation;
 
-  /// A GPS time from which the most satellites have a broadcast ephemeris
-  /// RTKLIB uses (its age limits and health check) for @a span seconds: the
-  /// middle of the first stretch of such times; 0 without any.
+  /// Middle of the first stretch of GPS time where the most satellites have a usable ephemeris for @a span s; 0 if none.
   double BestCoveredTime(const std::vector<rpc::GnssEphemeris> &ephemerides, double span);
 
   struct SatelliteState {
@@ -34,9 +32,7 @@ namespace gnss {
     double clock = 0.0;
   };
 
-  /// Positions and clocks of a constellation's satellites, computed by
-  /// RTKLIB. Keeps tables covering about half an hour around the last
-  /// update, rebuilt as the time moves on or the constellation changes.
+  /// Satellite positions and clocks from RTKLIB, in tables of about half an hour rebuilt as time or satellites change.
   class Ephemerides {
   public:
 
@@ -45,9 +41,7 @@ namespace gnss {
     Ephemerides(const Ephemerides &) = delete;
     Ephemerides &operator=(const Ephemerides &) = delete;
 
-    /// Make the tables cover @a gpst (continuous GPS seconds).
-    /// @a orbit_clock_sigma [m] is the orbit and clock error the solver
-    /// assumes for every satellite.
+    /// Make the tables cover @a gpst (GPS seconds); @a orbit_clock_sigma [m] is the error the solver assumes.
     void Update(const Constellation &constellation, double gpst, double orbit_clock_sigma = 0.5);
 
     /// Every satellite with a position at @a gpst, in id order.

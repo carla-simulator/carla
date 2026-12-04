@@ -8,9 +8,7 @@
 
 ]]
 
-# RTKLIB 2.5.1 numbers BeiDou satellites up to PRN 50. BDS-3 broadcasts up to
-# PRN 63 (the GEO satellites C59-C62 among them), so raise the limit; the
-# satellite tables are sized from it. Idempotent.
+# Raise RTKLIB's BeiDou PRN limit from 50 to 63 (BDS-3 GEOs C59-C62); idempotent.
 set (RTKLIB_HEADER "${RTKLIB_SOURCE_DIR}/src/rtklib.h")
 file (READ "${RTKLIB_HEADER}" RTKLIB_HEADER_CONTENT)
 string (REGEX REPLACE

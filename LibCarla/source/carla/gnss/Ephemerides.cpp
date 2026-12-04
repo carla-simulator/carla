@@ -20,8 +20,7 @@ namespace gnss {
 
   namespace {
 
-    /// Spacing and count of the table epochs: 13 epochs, 5 minutes apart,
-    /// enough for RTKLIB's 10th-order interpolation around the current time.
+    /// 13 table epochs 5 minutes apart, enough for RTKLIB's 10th-order interpolation.
     constexpr double kTableStep = 300.0;
     constexpr int kTableHalf = 6;
 
@@ -32,8 +31,7 @@ namespace gnss {
       return (satsys(sat, nullptr) & (SYS_GPS | SYS_GAL | SYS_QZS | SYS_CMP)) != 0;
     }
 
-    /// A satellite number no other satellite uses, for a direct satellite
-    /// whose id is not a real one ("X01").
+    /// An unused satellite number, for a direct satellite with a non-real id ("X01").
     int FreeNumber(const std::set<int> &used) {
       const int ranges[][3] = {
           {SYS_GPS, MINPRNGPS, MAXPRNGPS},
@@ -170,8 +168,7 @@ namespace detail {
 
   double BestCoveredTime(
       const std::vector<rpc::GnssEphemeris> &ephemerides, double span) {
-    // Each record is usable, as seleph() and satexclude() decide, over one
-    // interval of time; it covers [t, t + span] for t in [first, last].
+    // Each record is usable (per seleph()/satexclude()) over [t, t + span] for t in [first, last].
     struct Event {
       double time;
       int sat;
@@ -212,10 +209,7 @@ namespace detail {
     if (events.empty()) {
       return 0.0;
     }
-    // Sweep in time, starts before ends at the same instant (closed
-    // intervals), counting satellites with at least one usable record. The
-    // middle of the first stretch with the most of them keeps clear of its
-    // edges, where the tables around the epoch would leave the intervals.
+    // Sweep starts before ends and take the middle of the first stretch with the most usable satellites.
     std::sort(events.begin(), events.end(), [](const Event &a, const Event &b) {
       return a.time != b.time ? a.time < b.time : a.start > b.start;
     });
@@ -284,8 +278,7 @@ namespace detail {
       }
     }
 
-    // Direct satellites: a real id replaces the broadcast satellite, any
-    // other id takes a free satellite number.
+    // Direct satellites: a real id replaces the broadcast one, any other id takes a free number.
     std::set<int> used;
     std::vector<std::pair<int, std::string>> direct_ids;
     std::vector<Vec3> direct_positions;
@@ -309,8 +302,7 @@ namespace detail {
     const detail::NavPtr broadcast_nav = detail::NewNav();
     broadcast_nav->eph = records.data();
     broadcast_nav->n = broadcast_nav->nmax = static_cast<int>(records.size());
-    // Select one record per satellite for the whole table: switching
-    // records between epochs would put a step inside the interpolation.
+    // One record per satellite for the whole table, so the interpolation has no step.
     const gtime_t selection = detail::ToGtime(center);
     for (int sat : broadcast) {
       bool usable = true;
@@ -320,8 +312,7 @@ namespace detail {
         int svh = 0;
         usable = satpos(d.tables[k].time, selection, sat, EPHOPT_BRDC, broadcast_nav.get(), rs, dts, &var, &svh) &&
             !satexclude(sat, var, svh, nullptr);
-        // Precise clocks leave out the relativistic term, which peph2pos()
-        // adds back from the position and velocity.
+        // Precise clocks omit the relativistic term; peph2pos() adds it back.
         samples[k] = {rs[0], rs[1], rs[2], dts[0] + 2.0 * dot3(rs, rs + 3) / (CLIGHT * CLIGHT)};
       }
       if (!usable) {

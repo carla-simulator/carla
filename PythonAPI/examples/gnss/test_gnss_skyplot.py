@@ -58,8 +58,7 @@ class TestNavParsing(unittest.TestCase):
 
     def test_qzss_health_is_per_signal(self):
         """Only the L1 C/A bit marks a QZSS satellite unusable."""
-        # J02/J03/J07 broadcast health=1 (an L1 C/A-unrelated bit): usable.
-        # J08 broadcasts 55, which includes the L1 C/A bit: not usable.
+        # J02/J03/J07 broadcast health=1 (not the L1 C/A bit) and are usable; J08's 55 includes it and is not.
         self.assertTrue(self.nav.ephemerides['J07'][0].is_healthy())
         self.assertFalse(self.nav.ephemerides['J08'][0].is_healthy())
 
@@ -78,8 +77,7 @@ class TestOrbits(unittest.TestCase):
 
     def test_gps_position_matches_reference(self):
         """Agreement with an independent implementation."""
-        # ECEF [m] at 2026-03-31 14:00:00 UTC computed independently with
-        # gnss_lib_py 1.0.3 (sv_models.find_sv_states) from the same records.
+        # ECEF [m] at 2026-03-31 14:00:00 UTC from gnss_lib_py 1.0.3 (sv_models.find_sv_states) on the same records.
         expected = {
             'G01': (15331495.538, -21062302.340, 4940868.328),
             'G04': (7056103.575, -14963058.865, -20707988.415),
@@ -315,16 +313,14 @@ class TestSceneOcclusion(unittest.TestCase):
         sky = gnss_orbit.visible_satellites(nav, scene.geodetic(antenna), EPOCH, 5.0)
         results = scene.check(antenna, sky)
         self.assertEqual(world.rays, len(sky))
-        # The wall top is 28.5 m above the antenna and 5 m away: anything in
-        # the east half (az 0..180) below atan(28.5/(5/sin(az))) is blocked.
+        # The wall top is 28.5 m up and 5 m east: east-half satellites below atan(28.5/(5/sin(az))) are blocked.
         for sat in sky:
             status = results[sat.sat][0]
             sin_az = math.sin(math.radians(sat.azimuth))
             if sin_az <= 0.05:
                 self.assertEqual(status, gnss_skyplot.LOS, sat.sat)
                 continue
-            # Distance along the horizontal to the wall plane x=5, then the
-            # height the ray reaches there.
+            # Horizontal distance to the wall plane x=5, then the height the ray reaches there.
             horizontal = 5.0 / sin_az
             if abs(horizontal * math.cos(math.radians(sat.azimuth))) > 95.0:
                 continue  # passes the end of the 200 m wall: skip edge cases

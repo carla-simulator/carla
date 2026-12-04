@@ -16,8 +16,7 @@ namespace gnss {
   /// POSIX time of the GPS epoch, 1980-01-06 00:00:00 UTC.
   constexpr double kGpsEpochPosix = 315964800.0;
 
-  /// GPS time (continuous seconds since the GPS epoch) of a UTC instant
-  /// given as POSIX seconds.
+  /// GPS time (seconds since the GPS epoch) of a UTC instant given as POSIX seconds.
   inline double UtcToGpst(double utc_posix, int32_t leap_seconds) {
     return utc_posix - kGpsEpochPosix + static_cast<double>(leap_seconds);
   }

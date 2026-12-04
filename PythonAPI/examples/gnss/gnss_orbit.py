@@ -46,8 +46,7 @@ BDT_MINUS_GPST = -14.0     # BeiDou time is 14 s behind GPS time.
 BDT_WEEK_OFFSET = 1356     # BDT week 0 (2006-01-01) is GPS week 1356.
 DEFAULT_LEAP_SECONDS = 18  # GPST - UTC since 2017-01-01.
 
-# (mu [m^3/s^2], Earth rotation rate [rad/s]) per constellation, as fixed by
-# each system's interface control document.
+# (mu [m^3/s^2], Earth rotation rate [rad/s]) per constellation, from each system's ICD.
 _GM_OMEGA = {
     'G': (3.986005e14, 7.2921151467e-5),
     'J': (3.986005e14, 7.2921151467e-5),
@@ -431,8 +430,7 @@ def enu_unit(azimuth_deg, elevation_deg):
 # Directly placed satellites
 # ---------------------------------------------------------------------------
 
-# Default distance of a satellite placed by direction: a GPS-like orbit seen
-# from the ground. Only the direction matters for occlusion.
+# Default range of a satellite placed by direction (GPS-like); only the direction matters for occlusion.
 DIRECT_SATELLITE_RANGE = 20200e3
 
 

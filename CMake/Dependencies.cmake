@@ -290,11 +290,7 @@ endif ()
 
 
 # ==== RTKLIB ====
-# The GNSS sensor's satellite model reads RINEX navigation files, computes
-# satellite positions and solves the receiver position (single point
-# positioning) with RTKLIB (BSD 2-clause). Only the sources readrnx() and
-# pntpos() need are built; RTKLIB's own CMake project (a shared library and
-# its applications) is not used.
+# RTKLIB (BSD 2-clause): only the sources readrnx() and pntpos() need are built, not its own CMake project.
 
 carla_message ("Downloading rtklib...")
 FetchContent_Declare (
@@ -323,10 +319,7 @@ add_library (
 )
 set_target_properties (rtklib PROPERTIES C_STANDARD 99 POSITION_INDEPENDENT_CODE ON)
 target_include_directories (rtklib SYSTEM PUBLIC ${rtklib_SOURCE_DIR}/src)
-# The constellations are compiled in: the definitions change MAXSAT and the
-# layout of RTKLIB's structures, so every user of rtklib.h needs them.
-# GLONASS is not simulated (its records are skipped when reading), but
-# without ENAGLO rinex.c declares zero-length arrays, which MSVC rejects.
+# Constellations are compiled in (they change MAXSAT and struct layouts); ENAGLO avoids zero-length arrays MSVC rejects.
 target_compile_definitions (rtklib PUBLIC ENAGLO ENAGAL ENAQZS ENACMP)
 if (WIN32)
   # Static library: without WIN_STATIC rtklib.h declares dllimport.

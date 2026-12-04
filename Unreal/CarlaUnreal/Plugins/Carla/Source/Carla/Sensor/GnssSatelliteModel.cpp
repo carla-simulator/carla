@@ -108,10 +108,7 @@ FGnssSatelliteModel::FTraceResult FGnssSatelliteModel::Trace(
     const FVector &End,
     const FCollisionQueryParams &Params) const
 {
-  // The sensor trace channel with complex collision, as the LiDAR: the
-  // simple collision of the shipped buildings is often a coarse hull. Walk
-  // through what does not block (sky, decals, vegetation, poles...) by
-  // ignoring each such component and tracing again.
+  // Trace with complex collision (as the LiDAR), re-tracing past what doesn't block (sky, decals, vegetation, poles).
   FTraceResult Result;
   FCollisionQueryParams Query = Params;
   for (int Pass = 0; Pass < 16; ++Pass)
@@ -333,8 +330,7 @@ uint16_t FGnssSatelliteModel::NavSatService(const csd::GnssData &Data)
 std::array<double, 9> FGnssSatelliteModel::NoiseCovariance(
     double LatitudeDeg, double LatStdDevDeg, double LonStdDevDeg, double AltStdDevM)
 {
-  // Metres per degree on the WGS-84 ellipsoid: meridian and prime vertical
-  // radii of curvature.
+  // Metres per degree on WGS-84 from the meridian and prime vertical radii of curvature.
   const double Lat = LatitudeDeg * cg::kDeg;
   const double S = std::sin(Lat);
   const double W = std::sqrt(1.0 - cg::kWgs84E2 * S * S);
@@ -371,9 +367,7 @@ carla::ros2::GnssFixInfo FGnssSatelliteModel::MakeRos2FixInfo(
     Fix.covariance_type = CovarianceKnown;
     return Fix;
   }
-  // Noise model: a zero standard deviation is "not modelled", not "exact".
-  // Publishing a known covariance of zero would give fusion nodes an
-  // infinitely trusted fix, so it stays unknown, as before.
+  // A zero sigma means "not modelled", so the noise model's covariance stays unknown rather than zero.
   bool bAllZero = true;
   for (double Value : Data.position_covariance)
   {
@@ -388,13 +382,11 @@ std::array<double, 9> FGnssSatelliteModel::MapFrameCovariance(
     const carla::geom::GeoProjection &Projection,
     const carla::geom::Location &Location)
 {
-  // T takes east/north/up to world (x, y, z): the inverse of the frame's
-  // world -> east/north matrix, z unchanged. Then ROS flips y.
+  // T maps east/north/up to world x/y/z (inverse of the frame's world -> east/north matrix); ROS then flips y.
   const cg::LocalFrame Frame = cg::LocalFrame::At(Projection, Location);
   const double *M = Frame.Matrix();
   const double Det = M[0] * M[3] - M[1] * M[2];
-  // inverse(M) = [[M3, -M1], [-M2, M0]] / Det; its second row is negated
-  // for the ROS y axis.
+  // inverse(M) = [[M3, -M1], [-M2, M0]] / Det, with the second row negated for ROS y.
   const double T[3][3] = {
       {M[3] / Det, -M[1] / Det, 0.0},
       {M[2] / Det, -M[0] / Det, 0.0},

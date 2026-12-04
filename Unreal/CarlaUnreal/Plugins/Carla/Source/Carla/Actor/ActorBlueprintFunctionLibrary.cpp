@@ -1757,10 +1757,7 @@ void UActorBlueprintFunctionLibrary::MakeGnssDefinition(
                                 BiasAlt});
 
   // - Satellite model -----------------------------
-  // "noise" (default): the true position plus the Gaussian noise above.
-  // "satellites": the episode's satellites traced through the scene, the
-  // position solved from simulated pseudoranges (the noise_* attributes
-  // other than noise_seed do not apply).
+  // "noise" (default) adds the noise above; "satellites" solves from traced pseudoranges (noise_seed only).
   auto MakeGnssVariation = [](const TCHAR *Id, EActorAttributeType Type, const TCHAR *Value)
   {
     FActorVariation Variation;

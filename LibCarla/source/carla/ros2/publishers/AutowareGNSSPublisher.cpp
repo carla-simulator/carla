@@ -71,8 +71,7 @@ bool AutowareGNSSPublisher::Write(
   pwcs->header.stamp.nanosec = nanoseconds;
   pwcs->header.frame_id = GetFrameId();
   pwcs->pose.pose = *pose;
-  // Position block from the sensor's model (zero for the noise model, as
-  // before); orientation is not observed by a single antenna.
+  // Position covariance from the sensor's model (zero for the noise model); orientation is not observed.
   pwcs->pose.covariance = {};
   for (int r = 0; r < 3; ++r) {
     for (int c = 0; c < 3; ++c) {

@@ -22,8 +22,7 @@ namespace gnss {
 
   /// Error magnitudes of the simulated pseudoranges.
   struct ErrorBudget {
-    /// Code noise [m] at zenith. Its variance grows towards the horizon as
-    /// RTKLIB's measurement model has it: n^2 / 2 * (1 + 1 / sin(el)).
+    /// Code noise [m] at zenith; variance grows as n^2 / 2 * (1 + 1 / sin(el)), as in RTKLIB.
     double pseudorange_noise = 0.5;
     /// Broadcast orbit and clock error [m].
     double sisre = 0.5;
@@ -39,8 +38,7 @@ namespace gnss {
   struct ReceiverSettings {
     /// Degrees, clamped to [0, 90] by the receiver.
     double elevation_mask_deg = 5.0;
-    /// Correlation time [s] of the slowly drifting errors (orbit and clock,
-    /// ionosphere and troposphere residuals), first-order Gauss-Markov.
+    /// Correlation time [s] of the first-order Gauss-Markov orbit/clock and atmosphere residuals.
     double correlation_time = 600.0;
     /// Code noise scale of an attenuated (vegetation, pole) signal.
     double attenuation_noise_scale = 3.0;
@@ -68,14 +66,7 @@ namespace gnss {
     double excess_path = 0.0;
   };
 
-  /// A single-frequency GNSS receiver at the measurement level. Satellite
-  /// positions and clocks, the broadcast ionosphere (Klobuchar), the
-  /// troposphere (Saastamoinen) and the position solution (single point
-  /// positioning with RAIM fault exclusion, pntpos()) are RTKLIB's. On top of
-  /// the models it corrects, each pseudorange carries what it cannot: a
-  /// receiver clock, orbit and clock errors, ionosphere and troposphere
-  /// residuals (drifting, first-order Gauss-Markov), code noise and the extra
-  /// path of a reflected signal.
+  /// Single-frequency receiver: RTKLIB models and solves, plus clock, residual, noise and multipath errors on top.
   class Receiver {
   public:
 
@@ -91,16 +82,13 @@ namespace gnss {
     /// The elevation mask is clamped to [0, 90] degrees.
     void SetSettings(const ReceiverSettings &settings);
 
-    /// The satellites above the elevation mask seen from @a antenna at
-    /// @a gpst (continuous GPS seconds), in id order.
+    /// Satellites above the elevation mask seen from @a antenna at @a gpst (GPS seconds), in id order.
     std::vector<SkySatellite> Sky(
         const Constellation &constellation,
         double gpst,
         const Geodetic &antenna);
 
-    /// One measurement at @a gpst, @a dt seconds after the previous one, for
-    /// an antenna truly at @a antenna. @a sky comes from Sky() at the same
-    /// time; @a paths gives, per entry of @a sky, how its signal arrives.
+    /// One measurement at @a gpst, @a dt s after the last; @a paths says how each @a sky satellite's signal arrives.
     sensor::data::GnssData Measure(
         const Constellation &constellation,
         double gpst,

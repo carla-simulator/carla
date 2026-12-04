@@ -16,10 +16,7 @@
 namespace carla {
 namespace rpc {
 
-  /// One Keplerian broadcast ephemeris record (GPS LNAV, Galileo I/NAV and
-  /// F/NAV, QZSS LNAV, BeiDou D1/D2) as RTKLIB's RINEX reader decodes it:
-  /// the fields of RTKLIB's eph_t, with its times as continuous GPS seconds
-  /// since 1980-01-06 00:00 (BeiDou times already converted from BDT).
+  /// One Keplerian broadcast ephemeris record as RTKLIB's eph_t, with times in continuous GPS seconds (BDT converted).
   struct GnssEphemeris {
 
     /// Satellite id: constellation letter and PRN, e.g. "G01", "C59".
@@ -69,8 +66,7 @@ namespace rpc {
     double f1 = 0.0;
     double f2 = 0.0;
 
-    /// Group delays [s] (GPS/QZSS: TGD; Galileo: BGD E5a/E1, E5b/E1;
-    /// BeiDou: TGD1, TGD2...).
+    /// Group delays [s] (GPS/QZSS: TGD; Galileo: BGD E5a/E1, E5b/E1; BeiDou: TGD1, TGD2...).
     std::array<double, 6> tgd = {};
 
     char System() const {

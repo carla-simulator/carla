@@ -24,8 +24,7 @@ namespace gnss {
     if (un <= 1e-6) {
       return path;
     }
-    // Arrival direction: the satellite direction mirrored on the plane. It
-    // points into the surface (v.n = -u.n < 0).
+    // Arrival direction: the satellite direction mirrored on the plane, pointing into it (v.n = -u.n < 0).
     const Vec3 v = to_satellite - n * (2.0 * un);
     const double vn = v.Dot(n);
     const double offset = (plane.point - antenna).Dot(n);

@@ -23,14 +23,11 @@ namespace data {
   enum class GnssSignalStatus : uint8_t {
     /// Nothing between the antenna and the satellite.
     LineOfSight = 0u,
-    /// Only vegetation or thin objects (poles, signs) in the way: received,
-    /// with more noise.
+    /// Only vegetation or thin objects (poles, signs) in the way: received, with more noise.
     Attenuated = 1u,
-    /// The direct path is blocked, the signal arrives after one reflection
-    /// on a surface (NLOS): received, with a longer pseudorange.
+    /// Direct path blocked, one reflection reaches the antenna (NLOS): received, with a longer pseudorange.
     Reflected = 2u,
-    /// The direct path is blocked and no reflection reaches the antenna: not
-    /// received.
+    /// Direct path blocked and no reflection reaches the antenna: not received.
     Blocked = 3u,
   };
 
@@ -69,19 +66,11 @@ namespace data {
     MSGPACK_DEFINE_ARRAY(id, azimuth, elevation, status, pseudorange, excess_path, used);
   };
 
-  /// What a GNSS sensor sends each tick.
-  ///
-  /// The wire layout starts with latitude, longitude and altitude, flat, as
-  /// the stream of the GNSS sensor always carried them (a packed
-  /// geom::GeoLocation), and appends the rest: msgpack arrays ignore the
-  /// elements a reader does not know and leave the ones it misses at their
-  /// defaults, so clients and servers from before the satellite model still
-  /// read each other (a fix, no covariance, no satellites).
+  /// What a GNSS sensor sends each tick; lat/lon/alt stay first so old clients and servers still read each other.
   struct GnssData {
     geom::GeoLocation geo_location;
     GnssFixStatus fix_status = GnssFixStatus::Fix;
-    /// Position covariance [m^2] in east/north/up, row major, as in
-    /// sensor_msgs/NavSatFix.
+    /// Position covariance [m^2] in east/north/up, row major, as in sensor_msgs/NavSatFix.
     std::array<double, 9> position_covariance = {};
     /// Dilution of precision of the solution; NaN without satellites.
     float hdop = std::numeric_limits<float>::quiet_NaN();

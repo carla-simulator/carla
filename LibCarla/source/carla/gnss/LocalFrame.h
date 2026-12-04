@@ -13,22 +13,17 @@
 namespace carla {
 namespace gnss {
 
-  /// The local east/north/up directions in CARLA world axes at a point of a
-  /// map, measured numerically through the map's geo-projection: works for
-  /// any projection, with its grid convergence and CARLA's left-handed axes.
-  /// Up is world +z.
+  /// Local east/north/up in CARLA world axes, measured through the map's geo-projection (up is world +z).
   class LocalFrame {
   public:
 
-    /// Measured from the geolocations of @a location and of the points
-    /// @a step metres along world +x and +y.
+    /// Measured from the geolocations of @a location and of points @a step metres along world +x and +y.
     static LocalFrame At(
         const geom::GeoProjection &projection,
         const geom::Location &location,
         double step = 10.0);
 
-    /// Built from the (east, north) [m] of unit world displacements along +x
-    /// and +y.
+    /// Built from the (east, north) [m] of unit world displacements along +x and +y.
     LocalFrame(double ex, double nx, double ey, double ny);
 
     /// World direction (unit) of a local east/north/up vector.
