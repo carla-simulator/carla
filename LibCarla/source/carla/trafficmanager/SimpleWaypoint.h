@@ -21,13 +21,10 @@ namespace traffic_manager {
   namespace cc = carla::client;
   namespace cg = carla::geom;
   using WaypointPtr = carla::SharedPtr<cc::Waypoint>;
-  /// Id of a geodesic grid, the unit TrackTraffic groups vehicles by: a
-  /// stretch of a road segment, or a whole junction.
+  /// Id of a geodesic grid (a stretch of a road segment or a whole junction), used by TrackTraffic.
   using GeoGridId = int64_t;
 
-  /// Road segment grids are numbered from 0 by InMemoryMap::SetUp() and fit in
-  /// 32 bits. A junction's grid id is its junction id with this bit set, so
-  /// that the two never share an id.
+  /// Set on a junction's grid id so it never collides with a road segment grid id (32 bits).
   inline constexpr GeoGridId JUNCTION_GEODESIC_GRID_FLAG = GeoGridId{1} << 32;
 
   /// Geodesic grid id of the junction @a junction_id.
@@ -116,8 +113,7 @@ namespace traffic_manager {
     /// This method is used to get the closest right waypoint for a lane change.
     SimpleWaypointPtr GetRightWaypoint();
 
-    /// Accessor methods for geodesic grid id. The getter resolves a waypoint
-    /// in a junction to the junction's grid (JunctionGeodesicGridId()).
+    /// Accessors for the geodesic grid id; the getter resolves junction waypoints to the junction's grid.
     void SetGeodesicGridId(GeoGridId _geodesic_grid_id);
     GeoGridId GetGeodesicGridId();
 

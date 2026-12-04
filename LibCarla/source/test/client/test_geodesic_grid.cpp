@@ -4,11 +4,7 @@
 // This work is licensed under the terms of the MIT license.
 // For a copy, see <https://opensource.org/licenses/MIT>.
 
-// The Traffic Manager groups vehicles by geodesic grid (TrackTraffic) to find
-// the ones whose paths may overlap. A road segment's grids are numbered from 0
-// by InMemoryMap, and a junction is one grid, identified by its junction id.
-// The two must never share an id: grid k of a road and junction k would be
-// taken for the same place, and vehicles far apart for neighbours.
+// Road segment grid ids and junction grid ids must never collide in TrackTraffic.
 
 #include "test.h"
 
@@ -34,10 +30,7 @@ namespace ctm = carla::traffic_manager;
 
 namespace {
 
-// A one-lane road (100 m) that enters junction 1, in which it either goes
-// straight on into a second road or turns right into a third. Junction 1 has
-// the id of one of the first road grids InMemoryMap numbers, and no road has
-// id 1 (CARLA would link the incoming road to it).
+// A 100 m road into junction 1 (same id as an early road grid), going straight or turning right.
 std::string RoadIntoJunctionOne() {
   const auto lanes = [](const std::string &lane_link) {
     return R"(
@@ -152,13 +145,11 @@ TEST(GeodesicGrid, grid_ids_survive_the_map_cache) {
   std::filesystem::remove(path);
   ASSERT_FALSE(content.empty());
 
-  // The cache stores 32-bit grid ids, the junction's as its plain junction id:
-  // the junction flag is added when the id is resolved, never stored.
+  // The cache stores plain 32-bit ids; the junction flag is added on resolve.
   ctm::InMemoryMap loaded(world_map);
   ASSERT_TRUE(loaded.Load(content));
 
-  // The cache keeps s as a float, so a loaded waypoint can have another id
-  // than the one it was built with: match them by road, lane and s.
+  // Match waypoints by road, lane and s, since the cache stores s as a float and ids can change.
   const auto key = [](const ctm::SimpleWaypoint &waypoint) {
     const auto &w = *waypoint.GetWaypoint();
     return std::make_tuple(w.GetRoadId(), w.GetLaneId(), std::llround(w.GetDistance() * 1000.0));
