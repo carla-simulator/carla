@@ -92,12 +92,7 @@ void UBaseCarlaMovementComponent::EnableUE4VehiclePhysics(
   CarlaVehicle->GetMesh()->SetCollisionResponseToChannel(ECollisionChannel::ECC_WorldStatic, ECollisionResponse::ECR_Block);
   CarlaVehicle->GetMesh()->SetCollisionProfileName("Vehicle");
   CarlaVehicle->RestoreVehiclePhysicsControl();
-  // Last: a velocity only sticks once the bodies simulate again, and
-  // RestoreVehiclePhysicsControl() recreates the Chaos physics state. Every
-  // body needs it; it used to be set first, on a bone named "Vehicle_Base"
-  // (which not every vehicle has), so Chaos carried on with whatever the
-  // bodies picked up while they were moved kinematically, which after a
-  // diverged Chrono simulation is kilometres per second.
+  // Set last and on every body: a velocity only sticks once the bodies simulate again.
   CarlaVehicle->GetMesh()->SetAllPhysicsLinearVelocity(LinearVelocity);
   if (bResetAngularVelocity)
   {

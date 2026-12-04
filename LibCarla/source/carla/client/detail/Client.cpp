@@ -665,8 +665,7 @@ namespace detail {
       std::string PowertrainJSON,
       std::string TireJSON,
       std::string BaseJSONPath) {
-    // Waited on, so a template Chrono rejects raises on the client instead of
-    // being reported only in the server log.
+    // Waited on, so a template Chrono rejects raises on the client, not only in the server log.
     _pimpl->CallAndWait<void>("enable_chrono_physics",
         vehicle,
         MaxSubsteps,

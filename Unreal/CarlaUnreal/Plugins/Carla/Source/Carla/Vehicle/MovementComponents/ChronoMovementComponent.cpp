@@ -23,12 +23,7 @@
 #include <util/enable-ue4-macros.h>
 
 #ifdef WITH_CHRONO
-// Declared here rather than by including chrono_vehicle/utils/ChUtilsJSON.h:
-// that header pulls in the tracked-vehicle headers, whose ChTrackShoe.h
-// destroys a std::vector<ChContactMaterialData> (a polymorphic type without a
-// virtual destructor) inline, which Clang reports as
-// -Wdelete-non-abstract-non-virtual-dtor inside libc++, where no pragma
-// around the include reaches. These are the only JSON helpers used here.
+// Declared here: including ChUtilsJSON.h triggers -Wdelete-non-abstract-non-virtual-dtor in libc++.
 namespace chrono {
 namespace vehicle {
 CH_VEHICLE_API void ReadFileJSON(const std::string& filename, rapidjson::Document& d);
@@ -74,8 +69,7 @@ FString UChronoMovementComponent::CreateChronoMovementComponent(
   }
   else
   {
-    // The templates CARLA ships, in the source tree this server was built
-    // from (<repository>/Unreal/CarlaUnreal/ is the project directory).
+    // The templates shipped in the source tree this server was built from.
     ChronoMovementComponent->BaseJSONPath = FPaths::ConvertRelativePathToFull(
         FPaths::ProjectDir() / TEXT("../../Co-Simulation/Chrono/Vehicles/"));
     if (!ChronoMovementComponent->BaseJSONPath.EndsWith(TEXT("/")))
@@ -86,11 +80,7 @@ FString UChronoMovementComponent::CreateChronoMovementComponent(
   ChronoMovementComponent->MaxSubsteps = MaxSubsteps;
   ChronoMovementComponent->MaxSubstepDeltaTime = MaxSubstepDeltaTime;
 
-  // Since Chrono 8 a powertrain is an engine plus a transmission. The
-  // powertrain template names the two, with the same keys a Chrono vehicle
-  // JSON uses for its "Powertrain" block, so the RPC keeps taking one file.
-  // Resolve it before the component replaces the current one, so a bad
-  // template leaves the vehicle on the physics it already has.
+  // Resolve the engine and transmission named by the powertrain template before swapping components.
   const std::string PowertrainPath =
       carla::rpc::FromFString(ChronoMovementComponent->BaseJSONPath) +
       carla::rpc::FromFString(ChronoMovementComponent->PowertrainJSON);
@@ -112,12 +102,7 @@ FString UChronoMovementComponent::CreateChronoMovementComponent(
   ChronoMovementComponent->TransmissionJSON =
       carla::rpc::ToFString(Powertrain["Transmission Input File"].GetString());
 
-  // Chrono's Read*JSON helpers return null for a file they cannot read, and
-  // ChWheeledVehicle dereferences that without checking, taking the server
-  // down. They also only assert() the template's "Type" (compiled out in a
-  // release build) and read "Template" unchecked, so an engine JSON passed
-  // as a tire is accepted and the vehicle falls through the ground. Check
-  // every template up front instead.
+  // Check every template up front: Chrono neither null-checks unreadable files nor checks their "Type".
   const std::pair<const FString*, const char*> Templates[] = {
       {&ChronoMovementComponent->VehicleJSON, "Vehicle"},
       {&ChronoMovementComponent->TireJSON, "Tire"},
@@ -149,9 +134,7 @@ FString UChronoMovementComponent::CreateChronoMovementComponent(
     }
   }
 
-  // Build the Chrono vehicle before the component replaces the current one,
-  // so whatever Chrono rejects still leaves the vehicle on the physics it
-  // has, and the client hears about it.
+  // Build the Chrono vehicle before swapping components, so a rejection keeps the current physics.
   ChronoMovementComponent->CarlaVehicle = Vehicle;
   try
   {
@@ -240,12 +223,7 @@ void UERayCastTerrain::GetProperties(
     ChVector3d& normal,
     float& friction) const
 {
-  // One trace answers every query. Chrono 10's tire models read the contact
-  // point as well as the height (ChTire::DiscTerrainCollision uses it for the
-  // penetration depth and the moment arm), and ChTerrain's default GetPoint()
-  // puts it on the z=0 plane, so anything not overridden here makes the car
-  // fall through or bounce off ground that is not at z=0.
-  // Start slightly above the query point to detect the ground properly.
+  // One trace from slightly above answers every query; Chrono 10 tires also read the contact point.
   FVector Location = ChronoToUE4Location(loc + ChVector3d(0,0,0.5));
   auto point_pair = GetTerrainProperties(Location);
   if (point_pair.first)
@@ -253,10 +231,7 @@ void UERayCastTerrain::GetProperties(
     point = UE4LocationToChrono(point_pair.second.Location);
     height = point.z();
     normal = UE4DirectionToChrono(point_pair.second.Normal);
-    // The friction of the surface hit, as Chaos would see it. Chrono's tire
-    // models scale their grip by this over the tire's own mu0, so a fixed
-    // value ignored CARLA's surfaces and, at 1.0 against the sedan tires'
-    // 0.8, gave them about 25% more grip than specified.
+    // Use the surface's Chaos friction, which Chrono's tires scale their grip by.
     const UPhysicalMaterial* Material = point_pair.second.PhysMaterial.Get();
     friction = Material ? Material->Friction : DefaultFriction;
     return;
@@ -306,8 +281,7 @@ void UChronoMovementComponent::BeginPlay()
 
   DisableUE4VehiclePhysics();
 
-  // The Chrono vehicle was built by CreateChronoMovementComponent, before
-  // this component replaced the previous one.
+  // The Chrono vehicle was already built by CreateChronoMovementComponent.
 
   // Create the terrain
   Terrain = chrono_types::make_shared<UERayCastTerrain>(CarlaVehicle, Vehicle.get());
@@ -323,8 +297,7 @@ void UChronoMovementComponent::BeginPlay()
 void UChronoMovementComponent::InitializeChronoVehicle()
 {
   // // // Chrono System
-  // Chrono 9 stopped giving a system a collision system by default; keep the
-  // Bullet one Chrono 6 used to create implicitly.
+  // Chrono 9+ has no default collision system; use Bullet as Chrono 6 did.
   Sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
   Sys.SetGravitationalAcceleration(ChVector3d(0, 0, -9.81));
   Sys.SetSolverType(ChSolver::Type::BARZILAIBORWEIN);
@@ -361,15 +334,13 @@ void UChronoMovementComponent::InitializeChronoVehicle()
       *VehicleJSONPath,
       *PowerTrainJSONPath,
       *TireJSONPath);
-  // Engine and transmission named by the powertrain template, resolved in
-  // CreateChronoMovementComponent.
+  // Engine and transmission resolved from the powertrain template in CreateChronoMovementComponent.
   std::string EngineJSON_string =
       BasePath_string + carla::rpc::FromFString(EngineJSON);
   std::string TransmissionJSON_string =
       BasePath_string + carla::rpc::FromFString(TransmissionJSON);
 
-  // Create JSON vehicle. Its powertrain and tires come from the templates
-  // passed to the RPC, not from the vehicle JSON.
+  // Create JSON vehicle; its powertrain and tires come from the RPC templates, not the vehicle JSON.
   Vehicle = chrono_types::make_shared<WheeledVehicle>(
       &Sys,
       VehiclePath_string,
@@ -386,9 +357,7 @@ void UChronoMovementComponent::InitializeChronoVehicle()
   }
   Vehicle->InitializePowertrain(
       chrono_types::make_shared<ChPowertrainAssembly>(Engine, Transmission));
-  // Create and initialize the tires. Unreal renders the vehicle, so Chrono
-  // gets no visualization: a MESH one would load the tire .obj on the server
-  // and crash it (ChTire::AddVisualizationMesh) when the file is missing.
+  // Create the tires without visualization; a MESH one crashes the server if the tire .obj is missing.
   for (auto& axle : Vehicle->GetAxles()) {
       for (auto& wheel : axle->GetWheels()) {
           auto tire = ReadTireJSON(Tire_string);
@@ -411,10 +380,7 @@ void UChronoMovementComponent::ProcessControl(FVehicleControl &Control)
         ChAutomaticTransmission::DriveMode::REVERSE :
         ChAutomaticTransmission::DriveMode::FORWARD);
   }
-  // ACarlaWheeledVehicle::FlushVehicleControl() rebuilds bReverse from Gear
-  // after every flush, so report the gear back as the default movement
-  // component does; otherwise reverse is dropped on the next tick. Chrono uses
-  // the same convention: -1 reverse, 0 neutral, 1+ forward.
+  // Report the gear back (-1 reverse, 0 neutral, 1+ forward), or FlushVehicleControl() drops reverse.
   if (Transmission)
   {
     Control.Gear = Transmission->GetCurrentGear();
@@ -463,16 +429,7 @@ void UChronoMovementComponent::TickComponent(float DeltaTime,
 
   FVector NewLocation = ChronoToUE4Location(VehiclePos);
   FQuat NewRotation = ChronoToUE4Quat(VehicleRot);
-  // A diverging simulation flings the vehicle through huge but finite
-  // positions (kilometres per step) before it reaches Inf and then NaN, and
-  // handing Chaos a vehicle out there makes Chaos produce NaN in turn. So
-  // check for a non-finite pose, an implausible speed, or a jump in position
-  // or orientation no vehicle could make in one tick (a forced divergence
-  // stood the car on its nose, 1.3 to 84.8 degrees of pitch, in one 0.1 s
-  // step), and do it before the actor is moved: the vehicle is handed back
-  // where it last was valid, at rest.
-  // DisableChronoPhysics() re-enables the Chaos simulation; creating the
-  // default movement component alone leaves the vehicle without physics.
+  // Before moving the actor, hand a diverged simulation (non-finite, too fast, or jumping) back to Chaos at rest.
   constexpr double MaxPlausibleSpeed = 150.0; // m/s, 540 km/h
   constexpr double MaxPlausibleTurnRate = 4.0 * PI; // rad/s, 720 deg/s
   auto IsFinite = [](double X, double Y, double Z, double W = 0.0)
@@ -583,10 +540,7 @@ void UChronoMovementComponent::DisableChronoPhysics(bool bResetVelocity)
       this, &UChronoMovementComponent::OnVehicleOverlap);
   CarlaVehicle->GetMesh()->SetCollisionResponseToChannel(
       ECollisionChannel::ECC_WorldStatic, ECollisionResponse::ECR_Block);
-  // Swap the movement component before Chaos is re-enabled: recreating the
-  // Chaos physics state reads the vehicle's velocity, which goes through the
-  // current movement component, and a diverged Chrono one answers NaN. This
-  // destroys this component, but it stays valid until garbage collection.
+  // Swap components before re-enabling Chaos, which reads the velocity (NaN from a diverged Chrono).
   UDefaultMovementComponent::CreateDefaultMovementComponent(CarlaVehicle);
   EnableUE4VehiclePhysics(Velocity, bResetVelocity);
 }
