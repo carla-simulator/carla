@@ -128,8 +128,7 @@ namespace traffic_manager {
     // rebuild it, instead of dereferencing a null waypoint.
     const auto fail = [this](const char *what) {
       log_warning("InMemoryMap cache rejected:", what, "- rebuilding the local map from the OpenDRIVE");
-      // The waypoints linked so far point at each other with shared pointers:
-      // break the cycles before dropping them, or they are never freed.
+      // Break the shared_ptr cycles between linked waypoints, or they are never freed.
       for (auto &simple_waypoint : dense_topology) {
         simple_waypoint->ClearLinks();
       }

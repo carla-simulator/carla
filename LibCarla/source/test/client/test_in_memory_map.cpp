@@ -101,9 +101,7 @@ TEST(InMemoryMap, frees_its_waypoints_when_destroyed) {
 TEST(InMemoryMap, frees_the_waypoints_of_a_rejected_cache) {
   auto world_map = carla::MakeShared<carla::client::Map>("two_lanes", TwoLaneRoad());
 
-  // Cook the cache of the map, then make the last record that has a previous
-  // waypoint link to a waypoint the cache does not have. Load() reads and
-  // links the records before it, then rejects the cache at that link.
+  // Cook a cache and point its last previous-waypoint link at a missing waypoint, so Load() rejects it midway.
   const auto path = std::filesystem::temp_directory_path() /
       ("carla_test_rejected_cache_" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".bin");
   InMemoryMap::Cook(world_map, path.string());
@@ -141,8 +139,7 @@ TEST(InMemoryMap, frees_the_waypoints_of_a_rejected_cache) {
     EXPECT_TRUE(local_map.GetDenseTopology().empty());
   }
 
-  // Every waypoint holds the map: it is freed only if no waypoint outlived
-  // the rejected load.
+  // Waypoints hold the map, so it is freed only if none outlived the rejected load.
   world_map.reset();
   EXPECT_TRUE(map_alive.expired())
       << "waypoints of the rejected cache outlived their InMemoryMap";
