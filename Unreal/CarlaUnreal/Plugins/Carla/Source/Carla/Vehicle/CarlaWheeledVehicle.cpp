@@ -88,6 +88,9 @@ void ACarlaWheeledVehicle::BeginPlay()
 {
   Super::BeginPlay();
 
+  // Moving the mesh already updates its overlaps; skip the anim pass repeat.
+  GetMesh()->bUpdateOverlapsOnAnimationFinalize = false;
+
   ActivateVehicleLightComponents();
 
   UDefaultMovementComponent::CreateDefaultMovementComponent(this);
