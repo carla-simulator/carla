@@ -86,7 +86,7 @@ class TrafficScene:
         return min(longitudinal), max(longitudinal), min(lateral), max(lateral), max(v.z for v in vertices)
 
     def path(self):
-        """Return the road centerline followed by the lead vehicle."""
+        """Return the front, landing target, roof, and landing clearance."""
         front = self.box(self.lead)[0]
         end = max(self.box(actor)[1] for actor in self.case_blockers)
         roof = max(self.box(actor)[-1] for actor in self.case_blockers)

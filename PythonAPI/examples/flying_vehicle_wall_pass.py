@@ -31,7 +31,7 @@ def lerp(a, b, fraction):
 # Scenario setup populates contact geometry after the route actors are spawned.
 # pylint: disable=too-many-instance-attributes,attribute-defined-outside-init
 class WallPass(TrafficScene):
-    """Measure a narrow wall-side corridor and control a vehicle lean through it."""
+    """Measure a wall passage and control the vehicle lean through it."""
 
     def __init__(self, client, world):
         """Initialize wall-pass phase and contact state."""
@@ -71,9 +71,7 @@ class WallPass(TrafficScene):
         """Measure the ego body and choose a feasible lean angle."""
         self.blocker = self.box(self.lead)
         self.base_z = self.ego.get_location().z
-        self.start_s, _ = self.road.project(self.ego.get_location())
         self.half_length = self.ego.bounding_box.extent.x
-        self.flat_width = 2 * self.ego.bounding_box.extent.y
         self.wait_since = None
         self.pass_end = self.blocker[1] + self.half_length + .55
         pose = self.ego.get_transform()
@@ -97,7 +95,7 @@ class WallPass(TrafficScene):
                 break
         else:
             raise RuntimeError(f'No feasible tilt for the measured passage gap {self.gap:.3f}')
-        if self.gap >= self.flat_width:
+        if self.gap >= 2 * self.ego.bounding_box.extent.y:
             raise RuntimeError('The upright car fits the gap; the demo would not test narrowing')
 
     @staticmethod
@@ -150,7 +148,7 @@ class WallPass(TrafficScene):
         return [carla.command.SetSimulatePhysics(self.ego.id, False)]
 
     def plan_pose(self, now, pose, speed):  # pylint: disable=too-many-locals,too-many-branches,too-many-statements
-        """Return route-following transforms for approach, lean, and recovery."""
+        """Return transforms for approach, lean, and recovery."""
         s, y = self.road.project(pose.location)
         gap = self.blocker[0] - s - self.half_length
         if self.phase in ('APPROACH', 'CHECK_GAP'):

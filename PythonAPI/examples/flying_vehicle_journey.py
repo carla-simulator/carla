@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive one CARLA actor through a lane change, a fly-over and a wall pass in one episode."""
+"""Run a continuous driving, fly-over, and wall-pass policy episode."""
 
 import argparse
 import copy
@@ -160,7 +160,7 @@ class Journey(TrafficScene):
 
     @staticmethod
     def queue_position(now, start, stop, speed):
-        """Return a queued vehicle's route position while it brakes and holds."""
+        """Return the queued vehicle's position as it brakes and holds."""
         travel = max(0, now) * speed
         brake = stop - start - 3.5
         if travel > brake:
@@ -418,7 +418,7 @@ class Journey(TrafficScene):
         previous_traffic = {}
         moving_samples = 0
         status, detail = 'timeout', None
-        self.previous_s = 0.0
+        previous_s = 0.0
         logged = 0
         for _ in range(math.ceil(max_seconds / DT)):
             snapshot = self.world.get_snapshot()
@@ -457,8 +457,8 @@ class Journey(TrafficScene):
                 status, detail = 'wall_contact_failure', str(error)
             speed = actor.get_velocity().length()
             if self.phase in ('LEAN_IN', 'WALL_PASS', 'LEVEL_OUT'):
-                speed = max(0, (s - self.previous_s) / DT)
-            self.previous_s = s
+                speed = max(0, (s - previous_s) / DT)
+            previous_s = s
             row = (frame, round(now + DT, 3), actor.id, self.phase, s, y, pose.location.z, pose.rotation.roll, speed)
             writer.writerow(row)
             if self.collisions:
@@ -508,7 +508,7 @@ class Journey(TrafficScene):
         return report
 
     def check_reference(self, report, moving_samples, now):
-        """Return whether the reference policy meets route and clearance checks."""
+        """Check the reference route and clearance requirements."""
         return bool(report['status'] == 'route_complete' and self.followed_seconds >= 6 and self.yield_frames >= 13
                     and (self.flight.stop_wait_s or 0) >= 2 and self.max_height > 2 and self.max_roll > 70
                     and .18 < self.lane_clearance < math.inf and .045 <= self.wall_clearance < math.inf
