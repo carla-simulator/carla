@@ -3,23 +3,29 @@
 
 import math
 
-import carla
-
 from flying_vehicle import dot, limit, wrapped_degrees
+
+import carla
 
 
 DT = 0.04
 WAIT = 2.0
-TOWN = 'Town03'
-SPAWN = 221
+TOWN = 'Town03_Opt'
+# Select the same road even if the map's spawn-point ordering changes.
+ROUTE_ANCHOR = carla.Location(x=176.07, y=-2.40, z=.28)
 EGO = 'vehicle.tesla.model3'
-CAR = 'vehicle.lincoln.mkz_2020'
+CAR = 'vehicle.lincoln.mkz'
+
+
 class Road:
     """Road-aligned coordinate frame based on a Town03 spawn point."""
 
     def __init__(self, world):
         """Create a local road frame from the configured route spawn."""
-        spawn = world.get_map().get_spawn_points()[SPAWN]
+        spawn = min(world.get_map().get_spawn_points(),
+                    key=lambda pose: pose.location.distance(ROUTE_ANCHOR), default=None)
+        if spawn is None or spawn.location.distance(ROUTE_ANCHOR) > 1.0:
+            raise RuntimeError('The Town03 route spawn is unavailable')
         self.origin = spawn.location
         self.rotation = carla.Rotation(yaw=spawn.rotation.yaw)
         self.forward = self.rotation.get_forward_vector()

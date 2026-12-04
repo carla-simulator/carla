@@ -13,20 +13,24 @@ they do not model aircraft aerodynamics or tire forces against a wall.
 
 ## Run the reference policy
 
-Use a CARLA UE 5.8 server with Town03 and a matching Python API. The CARLA
-content branch must include Town03. The runner uses synchronous simulation at
-25 Hz, restores the world settings and removes its actors when it exits. Keep
-other clients from ticking the server during a run.
+Use a CARLA UE 5.8 server with `Town03_Opt` and a matching Python API. For a
+packaged server, install its matching AdditionalMaps content pack first. Check
+that `client.get_available_maps()` includes `Town03_Opt`. The runner uses
+synchronous simulation at 25 Hz, restores the world settings and removes its
+actors when it exits. Keep other clients from ticking the server during a run.
 
 ```bash
 python PythonAPI/examples/flying_vehicle_journey.py \
-  --port 2130 --output runs/journey-reference
+  --output runs/journey-reference
 ```
 
 The reference episode takes about 60 seconds of simulation time and travels
 approximately 125 m. It writes `trajectory.csv` and `summary.json` to the
 output directory. Simulation time advances with server ticks, independently
 of capture or inference speed.
+
+If the reference episode fails its route or clearance checks, the runner saves
+the results with `reference_validated: false` and exits with an error.
 
 ## Test a policy
 

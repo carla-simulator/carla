@@ -3,14 +3,13 @@
 
 import math
 
-import carla
+from flying_vehicle import dot, limit, smoothstep, wrapped_degrees
+from flying_vehicle_traffic import TrafficScene
 
-from flying_vehicle import dot, smoothstep as smooth, wrapped_degrees
-from flying_vehicle_traffic import TrafficScene, limit
+import carla
 
 
 WALL, PAVED = carla.CityObjectLabel.Walls, (carla.CityObjectLabel.Roads, carla.CityObjectLabel.Sidewalks)
-BLOCKER_S = 18.0
 GAP_M = 1.91
 WHEEL_HALF_WIDTH = .12
 # Approximate the exterior cross-section in car coordinates, including mirrors.
@@ -76,16 +75,15 @@ class WallPass(TrafficScene):
         self.half_length = self.ego.bounding_box.extent.x
         self.flat_width = 2 * self.ego.bounding_box.extent.y
         self.wait_since = None
-        self.max_roll = 0
-        self.min_clearance = math.inf
         self.pass_end = self.blocker[1] + self.half_length + .55
         pose = self.ego.get_transform()
         wheels = self.ego.get_physics_control().wheels
         self.wheels = []
         for wheel in wheels:
-            offset = wheel.position * .01 - pose.location
+            # Wheel locations are in meters; wheel radii are in centimeters.
+            offset = wheel.location - pose.location
             self.wheels.append((dot(offset, pose.get_forward_vector()), dot(offset, pose.get_right_vector()),
-                                offset.z, wheel.radius * .01))
+                                offset.z, wheel.wheel_radius * .01))
         self.left = [wheel for wheel in self.wheels if wheel[1] < 0]
         self.right = [wheel for wheel in self.wheels if wheel[1] > 0]
         if len(self.left) != 2 or len(self.right) != 2:
@@ -173,7 +171,7 @@ class WallPass(TrafficScene):
         restore_physics = False
         yaw = self.road.rotation.yaw
         if self.phase == 'LEAN_IN':
-            amount = smooth((now - self.entry_time) / 1.65)
+            amount = smoothstep((now - self.entry_time) / 1.65)
             s = self.entry_s + 1.15 * amount
             angle = self.angle * amount
             yaw += wrapped_degrees(self.entry_yaw - yaw) * (1.0 - amount)
@@ -194,7 +192,7 @@ class WallPass(TrafficScene):
                 self.exit_y, self.exit_z = y, z
                 self.switch(now, 'LEVEL_OUT')
         else:
-            amount = smooth((now - self.exit_time) / 1.85)
+            amount = smoothstep((now - self.exit_time) / 1.85)
             s, angle = self.pass_end + 1.8 * amount, self.angle * (1 - amount)
             y = lerp(self.exit_y, self.lane_y, amount)
             z = lerp(self.exit_z, self.base_z, amount)
