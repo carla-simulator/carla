@@ -4,12 +4,7 @@
 // This work is licensed under the terms of the MIT license.
 // For a copy, see <https://opensource.org/licenses/MIT>.
 
-// The Traffic Manager's Parameters keep the per-vehicle settings in
-// AtomicMaps. The Traffic Manager's step reads them while API and RPC threads
-// add and remove entries, so a read must look the key up and copy the value
-// under one lock: a Contains() followed by a separate lookup can find the
-// entry gone in between, and a reference returned after the lock is released
-// can be overwritten or erased by another thread while it is read.
+// AtomicMap reads must look up and copy under one lock, since other threads add and remove entries.
 
 #include "test.h"
 
@@ -50,9 +45,7 @@ TEST(AtomicMap, take_returns_the_value_once_and_removes_it) {
 }
 
 TEST(AtomicMap, try_get_is_safe_against_concurrent_add_and_remove) {
-  // A writer keeps adding and removing entries while a reader looks one key
-  // up: every read is either empty or the value that key is always stored
-  // with, and nothing throws.
+  // While a writer adds and removes the key, every read is empty or the stored value.
   constexpr int kKey = 3;
   constexpr int kIterations = 20000;
   AtomicMap<int, std::vector<int>> map;

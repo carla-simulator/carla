@@ -42,9 +42,7 @@ namespace traffic_manager {
       return map.find(key) != map.end();
     }
 
-    /// Copy of the value stored for @a key, or std::nullopt if there is none.
-    /// The lookup and the copy happen under one lock, so a concurrent
-    /// AddEntry or RemoveEntry cannot invalidate the value while it is read.
+    /// Copy of the value for @a key (or std::nullopt), looked up and copied under one lock.
     std::optional<Value> TryGet(const Key &key) const {
 
       std::scoped_lock<std::mutex> lock(map_mutex);
@@ -55,8 +53,7 @@ namespace traffic_manager {
       return it->second;
     }
 
-    /// Removes the entry for @a key and returns its value, or std::nullopt if
-    /// there is none, under one lock.
+    /// Removes the entry for @a key and returns its value (or std::nullopt) under one lock.
     std::optional<Value> Take(const Key &key) {
 
       std::scoped_lock<std::mutex> lock(map_mutex);
