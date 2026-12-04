@@ -181,8 +181,7 @@ def get_actor_blueprints(world, filter, generation):
     if generation.lower() == "all":
         return bps
 
-    # If the filter returns only one bp, we assume that this one needed
-    # and therefore, we ignore the generation
+    # If the filter returns only one bp, use it and ignore the generation.
     if len(bps) == 1:
         return bps
 
@@ -462,8 +461,7 @@ class KeyboardControl(object):
                         world.hud.notification("Enabled Constant Velocity Mode at 60 km/h")
                 elif event.key == K_o and (pygame.key.get_mods() & KMOD_CTRL):
                     if not self._chrono_enabled:
-                        # Paths are relative to base_path; the Chrono templates
-                        # cross-reference each other from that same root.
+                        # Paths are relative to base_path, the root the Chrono templates reference each other from.
                         vehicle_json = "sedan/vehicle/Sedan_Vehicle.json"
                         powertrain_json = "sedan/powertrain/Sedan_SimpleMapPowertrain.json"
                         tire_json = "sedan/tire/Sedan_TMeasyTire.json"
@@ -579,8 +577,7 @@ class KeyboardControl(object):
                     elif event.key == K_l and pygame.key.get_mods() & KMOD_SHIFT:
                         current_lights ^= carla.VehicleLightState.HighBeam
                     elif event.key == K_l:
-                        # Use 'L' key to switch between lights:
-                        # closed -> position -> low beam -> fog
+                        # 'L' cycles the lights: closed -> position -> low beam -> fog.
                         if not self._lights & carla.VehicleLightState.Position:
                             world.hud.notification("Position lights")
                             current_lights |= carla.VehicleLightState.Position
@@ -922,8 +919,7 @@ class CollisionSensor(object):
         world = self._parent.get_world()
         bp = world.get_blueprint_library().find('sensor.other.collision')
         self.sensor = world.spawn_actor(bp, carla.Transform(), attach_to=self._parent)
-        # We need to pass the lambda a weak reference to self to avoid circular
-        # reference.
+        # Pass the lambda a weak reference to self to avoid a circular reference.
         weak_self = weakref.ref(self)
         self.sensor.listen(lambda event: CollisionSensor._on_collision(weak_self, event))
 
@@ -963,8 +959,7 @@ class LaneInvasionSensor(object):
             world = self._parent.get_world()
             bp = world.get_blueprint_library().find('sensor.other.lane_invasion')
             self.sensor = world.spawn_actor(bp, carla.Transform(), attach_to=self._parent)
-            # We need to pass the lambda a weak reference to self to avoid circular
-            # reference.
+            # Pass the lambda a weak reference to self to avoid a circular reference.
             weak_self = weakref.ref(self)
             self.sensor.listen(lambda event: LaneInvasionSensor._on_invasion(weak_self, event))
 
@@ -992,8 +987,7 @@ class GnssSensor(object):
         world = self._parent.get_world()
         bp = world.get_blueprint_library().find('sensor.other.gnss')
         self.sensor = world.spawn_actor(bp, carla.Transform(carla.Location(x=1.0, z=2.8)), attach_to=self._parent)
-        # We need to pass the lambda a weak reference to self to avoid circular
-        # reference.
+        # Pass the lambda a weak reference to self to avoid a circular reference.
         weak_self = weakref.ref(self)
         self.sensor.listen(lambda event: GnssSensor._on_gnss_event(weak_self, event))
 
@@ -1022,8 +1016,7 @@ class IMUSensor(object):
         bp = world.get_blueprint_library().find('sensor.other.imu')
         self.sensor = world.spawn_actor(
             bp, carla.Transform(), attach_to=self._parent)
-        # We need to pass the lambda a weak reference to self to avoid circular
-        # reference.
+        # Pass the lambda a weak reference to self to avoid a circular reference.
         weak_self = weakref.ref(self)
         self.sensor.listen(
             lambda sensor_data: IMUSensor._IMU_callback(weak_self, sensor_data))
@@ -1088,8 +1081,7 @@ class RadarSensor(object):
         for detect in radar_data:
             azi = math.degrees(detect.azimuth)
             alt = math.degrees(detect.altitude)
-            # The 0.25 adjusts a bit the distance so the dots can
-            # be properly seen
+            # Pull the dots in by 0.25 so they can be seen.
             fw_vec = carla.Vector3D(x=detect.depth - 0.25)
             carla.Transform(
                 carla.Location(),
@@ -1196,10 +1188,7 @@ class CameraManager(object):
             (force_respawn or (self.sensors[index][2] != self.sensors[self.index][2]))
         if needs_respawn:
             if self.sensor is not None:
-                # Drain in-flight callbacks before tearing the actor down.
-                # Bare destroy() races the streaming session and segfaults the
-                # client when the user toggles cameras quickly. stop() detaches
-                # the listener; the short sleep lets queued frames flush.
+                # Stop and drain callbacks before destroy(), which otherwise races the stream and segfaults.
                 self.sensor.stop()
                 time.sleep(0.4)
                 self.sensor.destroy()
@@ -1209,8 +1198,7 @@ class CameraManager(object):
                 self._camera_transforms[self.transform_index][0],
                 attach_to=self._parent,
                 attachment_type=self._camera_transforms[self.transform_index][1])
-            # We need to pass the lambda a weak reference to self to avoid
-            # circular reference.
+            # Pass the lambda a weak reference to self to avoid a circular reference.
             weak_self = weakref.ref(self)
             self.sensor.listen(lambda image: CameraManager._parse_image(weak_self, image))
         if notify:

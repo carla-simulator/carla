@@ -186,8 +186,7 @@ public class Carla :
         "ChronoModels_robot",
       };
 
-      // Chrono is built by the Chrono/ subproject, which stages its shared
-      // objects next to the other CARLA runtime dependencies.
+      // The Chrono/ subproject stages its shared objects next to the other CARLA runtime dependencies.
       string CarlaPluginBinariesLinuxPath = Path.Combine(
           Path.GetFullPath(ModuleDirectory), "..", "..", "Binaries", "Linux");
 

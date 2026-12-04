@@ -70,8 +70,7 @@ class CARLA_API UChronoMovementComponent : public UBaseCarlaMovementComponent
   uint64_t MaxSubsteps = 10;
   float MaxSubstepDeltaTime = 0.01;
   FVehicleControl VehicleControl;
-  // Defaults: the sedan templates under Co-Simulation/Chrono/Vehicles/, which
-  // is also where an empty base path points (see CreateChronoMovementComponent).
+  // Defaults: the sedan templates under Co-Simulation/Chrono/Vehicles/ (the default base path).
   FString VehicleJSON =    "sedan/vehicle/Sedan_Vehicle.json";
   FString PowertrainJSON = "sedan/powertrain/Sedan_SimpleMapPowertrain.json";
   FString TireJSON =       "sedan/tire/Sedan_TMeasyTire.json";
@@ -83,9 +82,7 @@ class CARLA_API UChronoMovementComponent : public UBaseCarlaMovementComponent
 public:
 
 
-  // Replaces the vehicle's movement component with a Chrono one. Returns an
-  // empty string on success, or why Chrono could not be enabled, in which
-  // case the vehicle keeps the physics it had.
+  // Swaps in a Chrono movement component; returns "" on success or the error (physics unchanged).
   static FString CreateChronoMovementComponent(
       ACarlaWheeledVehicle* Vehicle,
       uint64_t MaxSubsteps,
@@ -98,8 +95,7 @@ public:
   #ifdef WITH_CHRONO
   virtual void BeginPlay() override;
 
-  // Builds the Chrono system and vehicle from the templates. Throws
-  // std::exception on a template Chrono cannot use.
+  // Builds the Chrono system and vehicle from the templates; throws std::exception on a bad template.
   void InitializeChronoVehicle();
 
   void ProcessControl(FVehicleControl &Control) override;
@@ -123,8 +119,7 @@ public:
 
 private:
 
-  // Hands the vehicle back to Chaos. It keeps the velocity Chrono gave it
-  // unless bResetVelocity, for a Chrono state that cannot be trusted.
+  // Hands the vehicle back to Chaos, keeping Chrono's velocity unless bResetVelocity.
   void DisableChronoPhysics(bool bResetVelocity = false);
 
   UFUNCTION()
