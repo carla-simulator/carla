@@ -441,7 +441,7 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
         if self.phase == 'WALL_PASS':
             self.wall.verify_split_contact(s, y, pose.location.z, angle)
         wbox = self.wall.blocker
-        if (self.active_maneuver is Maneuver.WALL_PASS
+        if ((self.is_reference or self.active_maneuver is Maneuver.WALL_PASS)
                 and wbox[0] < s + self.half_length and s - self.half_length < wbox[1]):
             low, high, bottom = self.wall.envelope(y, pose.location.z, angle)
             self.wall_clearance = min(self.wall_clearance, low - wbox[3])
@@ -526,11 +526,11 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
             raise RuntimeError(next(r.error for r in batch if r.error))
 
         frame = self.world.tick()
-        completed = self.world.get_snapshot()
-        actor = completed.find(self.ego.id)
+        snapshot = self.world.get_snapshot()
+        actor = snapshot.find(self.ego.id)
         if actor is None:
             raise RuntimeError('Ego disappeared mid-episode')
-        moved, error = self._check_oncoming(completed, tracker['traffic'], now)
+        moved, error = self._check_oncoming(snapshot, tracker['traffic'], now)
         tracker['moving'] += moved
         pose = actor.get_transform()
         if render:
@@ -568,7 +568,8 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
             if error is not None:
                 status, detail = error
                 break
-            if tracker['s'] >= END_S and abs(y - RIGHT_LANE) < 0.35 and self.active_maneuver is None:
+            if (tracker['s'] >= END_S and abs(y - RIGHT_LANE) < 0.35
+                    and self.phase in ('CRUISE', 'ROAD') and self.active_maneuver is None):
                 status = 'route_complete'
                 break
             if len(self.transitions) != logged:

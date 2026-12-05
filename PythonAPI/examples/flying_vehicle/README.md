@@ -30,8 +30,9 @@ python PythonAPI/examples/flying_vehicle/run.py \
   --output runs/journey-reference
 ```
 
-Pass `--render` to keep rendering enabled and follow the ego vehicle with the
-spectator camera.
+Pass `--render` to turn off CARLA's no-rendering mode and follow the ego with
+the server spectator. It does not open a client window or override the
+server's `-nullrhi` or `-RenderOffScreen` options.
 
 The reference episode takes about 60 seconds of simulation time, travels
 approximately 125 m, and writes `trajectory.csv` and `summary.json` to the
