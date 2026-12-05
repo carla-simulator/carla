@@ -6,6 +6,10 @@
 
 #include "carla/trafficmanager/CollisionStage.h"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
 namespace carla {
 namespace traffic_manager {
 
@@ -14,6 +18,40 @@ using TLS = carla::rpc::TrafficLightState;
 
 using namespace constants::Collision;
 using constants::WaypointSelection::JUNCTION_LOOK_AHEAD;
+
+namespace {
+
+// 1 mm over OVERLAP_THRESHOLD, so rounding can't flip an overlap test.
+const double BOX_GAP_THRESHOLD = static_cast<double>(OVERLAP_THRESHOLD) + 0.001;
+
+struct TopViewBox {
+  double min_x = std::numeric_limits<double>::infinity();
+  double min_y = std::numeric_limits<double>::infinity();
+  double max_x = -std::numeric_limits<double>::infinity();
+  double max_y = -std::numeric_limits<double>::infinity();
+};
+
+TopViewBox GetTopViewBox(const LocationVector &boundary) {
+  TopViewBox box;
+  for (const cg::Location &location : boundary) {
+    box.min_x = std::min(box.min_x, static_cast<double>(location.x));
+    box.min_y = std::min(box.min_y, static_cast<double>(location.y));
+    box.max_x = std::max(box.max_x, static_cast<double>(location.x));
+    box.max_y = std::max(box.max_y, static_cast<double>(location.y));
+  }
+  return box;
+}
+
+// Distance between the top-view axis-aligned boxes of two boundaries.
+double GetBoxGap(const LocationVector &a, const LocationVector &b) {
+  const TopViewBox box_a = GetTopViewBox(a);
+  const TopViewBox box_b = GetTopViewBox(b);
+  const double dx = std::max({0.0, box_b.min_x - box_a.max_x, box_a.min_x - box_b.max_x});
+  const double dy = std::max({0.0, box_b.min_y - box_a.max_y, box_a.min_y - box_b.max_y});
+  return std::sqrt(dx * dx + dy * dy);
+}
+
+} // namespace
 
 CollisionStage::CollisionStage(
   const std::vector<ActorId> &vehicle_id_list,
@@ -279,12 +317,24 @@ GeometryComparison CollisionStage::GetGeometryBetweenActors(const ActorId refere
     comparision_result.other_vehicle_to_reference_geodesic = mref_veh_other;
   } else {
 
+    const LocationVector reference_geodesic_boundary = GetGeodesicBoundary(reference_vehicle_id);
+    const LocationVector other_geodesic_boundary = GetGeodesicBoundary(other_actor_id);
+    // Each geodesic boundary holds its bbox, so every distance is >= this gap.
+    const double box_gap = GetBoxGap(reference_geodesic_boundary, other_geodesic_boundary);
+
+    if (box_gap > BOX_GAP_THRESHOLD) {
+      // Lower bounds; NegotiateCollision acts only under OVERLAP_THRESHOLD.
+      comparision_result = {box_gap, box_gap, box_gap, box_gap};
+      geometry_cache.insert({actor_id_key, comparision_result});
+      return comparision_result;
+    }
+
     const Polygon reference_polygon = GetPolygon(GetBoundary(reference_vehicle_id));
     const Polygon other_polygon = GetPolygon(GetBoundary(other_actor_id));
 
-    const Polygon reference_geodesic_polygon = GetPolygon(GetGeodesicBoundary(reference_vehicle_id));
+    const Polygon reference_geodesic_polygon = GetPolygon(reference_geodesic_boundary);
 
-    const Polygon other_geodesic_polygon = GetPolygon(GetGeodesicBoundary(other_actor_id));
+    const Polygon other_geodesic_polygon = GetPolygon(other_geodesic_boundary);
 
     const double reference_vehicle_to_other_geodesic = bg::distance(reference_polygon, other_geodesic_polygon);
     const double other_vehicle_to_reference_geodesic = bg::distance(other_polygon, reference_geodesic_polygon);
