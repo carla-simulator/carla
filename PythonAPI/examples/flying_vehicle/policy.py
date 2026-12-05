@@ -1,4 +1,7 @@
-"""Public policy contract for the Town03 flying-vehicle scenario."""
+# This work is licensed under the terms of the MIT license.
+# For a copy, see <https://opensource.org/licenses/MIT>.
+
+"""Public policy contract for the Town03 flying-vehicle example."""
 
 from enum import Enum
 from typing import Callable, NamedTuple, Optional, Tuple, Union
@@ -7,13 +10,15 @@ import carla
 
 
 class Maneuver(Enum):
-    """Maneuvers that the reference controller can execute."""
+    """High-level maneuvers executed by the built-in maneuver controllers."""
+
     FLY_OVER = 'fly_over'
     WALL_PASS = 'wall_pass'
 
 
 class RoadObject(NamedTuple):
     """A scenario actor's bounding interval in route coordinates."""
+
     actor_id: int
     type_id: str
     rear_s_m: float
