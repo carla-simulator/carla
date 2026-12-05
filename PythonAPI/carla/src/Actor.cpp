@@ -81,6 +81,14 @@ static auto GetTriggerVolumes(const cc::TrafficSign &self) {
   return result;
 }
 
+static auto GetCheckVolumes(const cc::TrafficSign &self) {
+  boost::python::list result;
+  for (const auto &bb : self.GetCheckVolumes()) {
+    result.append(bb);
+  }
+  return result;
+}
+
 static auto GetLightBoxes(const cc::TrafficLight &self) {
   boost::python::list result;
   for (const auto &bb : self.GetLightBoxes()) {
@@ -259,6 +267,7 @@ void export_actor() {
           return self.GetTriggerVolume();
         })
       .def("get_trigger_volumes", &GetTriggerVolumes)
+      .def("get_check_volumes", &GetCheckVolumes)
       .def("get_stop_waypoints", CALL_RETURNING_LIST(cc::TrafficSign, GetStopWaypoints))
       .def("get_affected_lane_waypoints", CALL_RETURNING_LIST(cc::TrafficSign, GetAffectedLaneWaypoints))
       .def("get_opendrive_id", &cc::TrafficSign::GetSignId)

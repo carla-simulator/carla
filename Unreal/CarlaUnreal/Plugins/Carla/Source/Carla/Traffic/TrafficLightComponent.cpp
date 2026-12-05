@@ -82,10 +82,7 @@ void UTrafficLightComponent::InitializeSign(const carla::road::Map &Map)
               LaneDistance + epsilon, LaneDistance + LaneLength - epsilon);
         }
         FTransform BoxTransform = Map.ComputeTransform(signal_waypoint);
-        // The straight and turning lanes of a junction share their approach lane, which needs one box.
-        const FVector BoxLocation = BoxTransform.GetLocation();
-        if (GetEffectTriggerVolume().ContainsByPredicate([&BoxLocation](const UBoxComponent *Box)
-            { return Box != nullptr && FVector::Dist(Box->GetComponentLocation(), BoxLocation) < 10.0; }))
+        if (HasEffectTriggerVolumeAt(BoxTransform.GetLocation()))
         {
           continue;
         }

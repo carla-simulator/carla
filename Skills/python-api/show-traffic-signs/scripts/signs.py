@@ -47,6 +47,7 @@ _COLORS = {
     "traffic_light": carla.Color(0, 200, 255),
     "unknown": carla.Color(170, 170, 170),
 }
+_CHECK_COLOR = carla.Color(200, 0, 255)  # the check boxes of stops and yields, whatever the sign
 _SIGN_HEIGHT = 2.0   # the plate sits about this high above the actor's origin (its base)
 
 
@@ -78,6 +79,14 @@ def _triggers(actor):
         return [(b.location, b.extent, b.rotation) for b in actor.get_trigger_volumes()]
     except (AttributeError, RuntimeError):  # client or server without get_trigger_volumes
         return [_first_trigger(actor)]
+
+
+def _checks(actor):
+    """[(centre, extent, rotation)] of a stop's or yield's check boxes, or [] when the server has none."""
+    try:
+        return [(b.location, b.extent, b.rotation) for b in actor.get_check_volumes()]
+    except (AttributeError, RuntimeError):  # client or server without get_check_volumes
+        return []
 
 
 def _first_trigger(actor):
@@ -113,8 +122,9 @@ def cmd_list(args):
     for a in actors:
         loc = a.get_location()
         boxes = _triggers(a)
+        checks = _checks(a)
         print(f"  {_label(a):22s} {a.type_id:28s} sign=({loc.x:.0f},{loc.y:.0f},{loc.z:.1f})  "
-              f"{len(boxes)} trigger box(es)")
+              f"{len(boxes)} trigger box(es)" + (f", {len(checks)} check box(es)" if checks else ""))
         for c, e, _ in boxes:
             print(f"      centre=({c.x:.0f},{c.y:.0f})  size={e.x*2:.1f}x{e.y*2:.1f}x{e.z*2:.1f}m  "
                   f"{c.distance(loc):.1f}m from the sign")
@@ -135,6 +145,10 @@ def cmd_draw(args):
             top = centre + carla.Location(z=extent.z)
             if top.distance(sign) > 0.5:
                 dbg.draw_line(top, sign, 0.05, col, args.life)
+            total += 1
+        # The check boxes a stop or yield watches for traffic, thinner and without a link.
+        for centre, extent, rot in _checks(a):
+            dbg.draw_box(carla.BoundingBox(centre, extent), rot, 0.03, args.color or _CHECK_COLOR, args.life)
             total += 1
         dbg.draw_point(sign, 0.15, col, args.life)
         if not args.no_labels:

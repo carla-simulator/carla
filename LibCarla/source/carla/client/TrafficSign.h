@@ -27,6 +27,9 @@ namespace client {
     /// Every trigger box of the sign, in world space, read from the simulator.
     std::vector<geom::BoundingBox> GetTriggerVolumes() const;
 
+    /// The check boxes of a stop or yield, on the lanes it watches for traffic, in world space.
+    std::vector<geom::BoundingBox> GetCheckVolumes() const;
+
     carla::road::SignId GetSignId() const;
 
     std::vector<SharedPtr<Waypoint>> GetAffectedLaneWaypoints() const;

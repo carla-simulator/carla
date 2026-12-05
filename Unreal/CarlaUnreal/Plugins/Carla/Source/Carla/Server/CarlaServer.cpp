@@ -3481,43 +3481,59 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
     }
   };
 
-  BIND_SYNC(get_trigger_volumes) << [this](
-      const cr::ActorId ActorId) -> R<std::vector<cg::BoundingBox>>
+  // The boxes of a traffic sign, in world space: the ones a vehicle stops or slows in, or the check boxes of a
+  // stop or yield, laid along the lanes it watches. A blueprint may carry a sign component of its own.
+  auto SignBoxes = [this](const char *FuncName, const cr::ActorId ActorId, bool bCheck)
+      -> R<std::vector<cg::BoundingBox>>
   {
     REQUIRE_CARLA_EPISODE();
     FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
     if (!CarlaActor)
     {
-      return RespondError(
-          "get_trigger_volumes",
-          ECarlaServerResponse::ActorNotFound,
-          " Actor Id: " + FString::FromInt(ActorId));
+      return RespondError(FuncName, ECarlaServerResponse::ActorNotFound, " Actor Id: " + FString::FromInt(ActorId));
     }
     if (CarlaActor->IsDormant())
     {
-      return RespondError(
-          "get_trigger_volumes",
-          ECarlaServerResponse::FunctionNotAvailableWhenDormant,
+      return RespondError(FuncName, ECarlaServerResponse::FunctionNotAvailableWhenDormant,
           " Actor Id: " + FString::FromInt(ActorId));
     }
     ATrafficSignBase* TrafficSign = Cast<ATrafficSignBase>(CarlaActor->GetActor());
     if (!TrafficSign)
     {
-      return RespondError(
-          "get_trigger_volumes",
-          ECarlaServerResponse::NotATrafficSign,
-          " Actor Id: " + FString::FromInt(ActorId));
+      return RespondError(FuncName, ECarlaServerResponse::NotATrafficSign, " Actor Id: " + FString::FromInt(ActorId));
     }
-    // Every box of the sign, in world space; the blueprint may leave null entries.
     TArray<FBoundingBox> Result;
-    for (UBoxComponent* Box : TrafficSign->GetTriggerVolumes())
+    TArray<USignComponent*> SignComponents;
+    TrafficSign->GetComponents<USignComponent>(SignComponents);
+    for (const USignComponent* SignComponent : SignComponents)
     {
-      if (Box != nullptr)
+      for (UBoxComponent* Box : bCheck ? SignComponent->GetCheckTriggerVolume() : SignComponent->GetEffectTriggerVolume())
       {
-        Result.Add({Box->GetComponentLocation(), Box->GetScaledBoxExtent(), Box->GetComponentRotation()});
+        if (Box != nullptr)
+        {
+          Result.Add({Box->GetComponentLocation(), Box->GetScaledBoxExtent(), Box->GetComponentRotation()});
+        }
       }
     }
+    // A placed sign whose component was never initialised keeps only its blueprint box, unless it was switched off.
+    UBoxComponent* BlueprintBox = !bCheck && Result.Num() == 0 ? TrafficSign->GetTriggerVolume() : nullptr;
+    if (BlueprintBox != nullptr && BlueprintBox->GetGenerateOverlapEvents())
+    {
+      Result.Add({BlueprintBox->GetComponentLocation(), BlueprintBox->GetScaledBoxExtent(), BlueprintBox->GetComponentRotation()});
+    }
     return MakeVectorFromTArray<cg::BoundingBox>(Result);
+  };
+
+  BIND_SYNC(get_trigger_volumes) << [SignBoxes](
+      const cr::ActorId ActorId) -> R<std::vector<cg::BoundingBox>>
+  {
+    return SignBoxes("get_trigger_volumes", ActorId, false);
+  };
+
+  BIND_SYNC(get_check_volumes) << [SignBoxes](
+      const cr::ActorId ActorId) -> R<std::vector<cg::BoundingBox>>
+  {
+    return SignBoxes("get_check_volumes", ActorId, true);
   };
 
   // ~~ GBuffer tokens ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
