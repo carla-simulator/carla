@@ -6,6 +6,8 @@
 
 #include "CarlaHUD.h"
 
+#include <limits>
+
 #include <util/ue-header-guard-begin.h>
 #include "Engine/Engine.h"
 #include "Engine/Canvas.h"
@@ -55,8 +57,10 @@ void ACarlaHUD::DrawHUD()
 
 void ACarlaHUD::AddHUDString(const FString Str, const FVector Location, const FColor Color, double LifeTime)
 {
-  double Now = FPlatformTime::Seconds();
-  HUDString Obj { Str, Location, Color, Now + LifeTime };
+  const double TimeToDie = LifeTime == 0.0
+      ? std::numeric_limits<double>::infinity()
+      : FPlatformTime::Seconds() + LifeTime;
+  HUDString Obj { Str, Location, Color, TimeToDie };
   StringList.Add(std::move(Obj));
 }
 

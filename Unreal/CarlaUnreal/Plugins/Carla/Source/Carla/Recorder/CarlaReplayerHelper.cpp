@@ -15,7 +15,6 @@
 #include "Carla/Game/CarlaStatics.h"
 #include "Carla/Lights/CarlaLight.h"
 #include "Carla/Lights/CarlaLightSubsystem.h"
-#include "Carla/MapGen/LargeMapManager.h"
 #include "Carla/Traffic/TrafficLightBase.h"
 #include "Carla/Traffic/TrafficLightController.h"
 #include "Carla/Traffic/TrafficLightGroup.h"
@@ -77,11 +76,6 @@ std::pair<int, FCarlaActor*>CarlaReplayerHelper::TryToCreateReplayerActor(
       // relocate
       FTransform Trans2(Rot, Location, FVector(1, 1, 1));
       Result.Value->SetActorGlobalTransform(Trans2);
-      ALargeMapManager * LargeMapManager = UCarlaStatics::GetLargeMapManager(Episode->GetWorld());
-      if (LargeMapManager)
-      {
-        LargeMapManager->OnActorSpawned(*Result.Value);
-      }
       return std::pair<int, FCarlaActor*>(1, Result.Value);
     }
     else
@@ -595,12 +589,17 @@ void CarlaReplayerHelper::ProcessReplayerWalkerBones(const CarlaRecorderWalkerBo
 bool CarlaReplayerHelper::ProcessReplayerFinish(bool bApplyAutopilot, bool bIgnoreHero, std::unordered_map<uint32_t, bool> &IsHero)
 {
   // restore the collision MakeReplayedActorQueryOnly() reduced
+  TSet<ACarlaWheeledVehicle *> RestoredVehicles;
   for (const FReplayedPrimitive &Replayed : ReplayedPrimitives)
   {
     if (Replayed.Primitive.IsValid())
     {
       Replayed.Primitive->SetCollisionEnabled(static_cast<ECollisionEnabled::Type>(Replayed.CollisionEnabled));
       Replayed.Primitive->SetGenerateOverlapEvents(Replayed.bGenerateOverlapEvents);
+      if (ACarlaWheeledVehicle *Vehicle = Cast<ACarlaWheeledVehicle>(Replayed.Primitive->GetOwner()))
+      {
+        RestoredVehicles.Add(Vehicle);
+      }
     }
   }
   ReplayedPrimitives.Reset();
@@ -646,6 +645,11 @@ bool CarlaReplayerHelper::ProcessReplayerFinish(bool bApplyAutopilot, bool bIgno
         SetActorSimulatePhysics(CarlaActor, true);
         break;
     }
+  }
+  // Overlaps came back without a query; after physics, which moves the doors.
+  for (ACarlaWheeledVehicle *Vehicle : RestoredVehicles)
+  {
+    Vehicle->UpdateOverlaps();
   }
   return true;
 }

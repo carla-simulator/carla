@@ -7,7 +7,9 @@
 #include "Carla/Server/CarlaServer.h"
 #include "Carla.h"
 #include "Carla/Server/CarlaServerResponse.h"
+#include "Carla/Traffic/SignComponent.h"
 #include "Carla/Traffic/TrafficLightGroup.h"
+#include "Carla/Traffic/TrafficSignBase.h"
 #include "Carla/OpenDrive/OpenDrive.h"
 #include "Carla/OpenDrive/OpenDriveGenerator.h"
 #include "Carla/Util/DebugShapeDrawer.h"
@@ -17,6 +19,7 @@
 #include "Carla/Sensor/CustomV2XSensor.h"
 #include "Carla/Sensor/SceneCaptureSensor.h"
 #include "Carla/Sensor/SceneCaptureSensor_WideAngleLens.h"
+#include "Carla/Sensor/WholeSnapshotBuilder.h"
 #include "Carla/Walker/WalkerController.h"
 #include "Carla/Walker/WalkerBase.h"
 #include "Carla/Weather/SkyLightMap.h"
@@ -32,6 +35,7 @@
 #include "Carla/Actor/ActorData.h"
 #include "Carla/Util/BoundingBoxCalculator.h"
 #include "Carla/Game/CarlaHUD.h"
+#include "Components/BoxComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "ProceduralMeshComponent.h"
@@ -61,6 +65,7 @@
 #include <carla/rpc/MapLayer.h>
 #include <carla/rpc/Response.h>
 #include <carla/rpc/Server.h>
+#include <carla/rpc/StaticActor.h>
 #include <carla/rpc/String.h>
 #include <carla/rpc/Transform.h>
 #include <carla/rpc/Vector2D.h>
@@ -965,12 +970,6 @@ void FCarlaServer::FPimpl::BindActions()
     {
       RESPOND_ERROR("unable to find CARLA game mode");
     }
-    ALargeMapManager* LargeMap = GameMode->GetLMManager();
-    if (LargeMap)
-    {
-      LargeMap->ConsiderSpectatorAsEgo(settings.spectator_as_ego);
-    }
-
     if (ATrafficLightManager* TrafficLightManager = GameMode->GetTrafficLightManager())
     {
       TrafficLightManager->SetAdjustSignsHeightToGround(
@@ -1007,14 +1006,6 @@ void FCarlaServer::FPimpl::BindActions()
       RESPOND_ERROR("unable to find CARLA game mode");
     }
     Result = GameMode->GetAllBBsOfLevel(QueriedTag);
-    ALargeMapManager* LargeMap = GameMode->GetLMManager();
-    if (LargeMap)
-    {
-      for(auto& Box : Result)
-      {
-        Box.Origin = LargeMap->LocalToGlobalLocation(Box.Origin);
-      }
-    }
     return MakeVectorFromTArray<cg::BoundingBox>(Result);
   };
 
@@ -1027,14 +1018,6 @@ void FCarlaServer::FPimpl::BindActions()
       RESPOND_ERROR("unable to find CARLA game mode");
     }
     TArray<FEnvironmentObject> Result = GameMode->GetEnvironmentObjects(QueriedTag);
-    ALargeMapManager* LargeMap = GameMode->GetLMManager();
-    if (LargeMap)
-    {
-      for(auto& Object : Result)
-      {
-        Object.Transform = LargeMap->LocalToGlobalTransform(Object.Transform);
-      }
-    }
     return MakeVectorFromTArray<cr::EnvironmentObject>(Result);
   };
 
@@ -1217,6 +1200,47 @@ void FCarlaServer::FPimpl::BindActions()
     return Result;
   };
 
+  // The actors left out of the episode state because they cannot move (see
+  // FWholeSnapshotBuilder::IsStaticActor) or follow their walker (see
+  // FWholeSnapshotBuilder::FollowsItsWalker); clients call this when the episode
+  // state says the set changed.
+  BIND_SYNC(get_static_actors) << [this]() -> R<std::vector<cr::StaticActor>>
+  {
+    REQUIRE_CARLA_EPISODE();
+    // The next episode state then carries the version of the list sent here.
+    FWholeSnapshotBuilder::MarkStaticActorsChanged();
+    const FActorRegistry &Registry = Episode->GetActorRegistry();
+    std::vector<cr::StaticActor> Result;
+    for (auto &&It : Registry)
+    {
+      const FCarlaActor *View = It.Value.Get();
+      uint32 WalkerId = 0u;
+      if (View != nullptr && (FWholeSnapshotBuilder::IsStaticActor(*View) ||
+                              FWholeSnapshotBuilder::FollowsItsWalker(*View, Registry, WalkerId)))
+      {
+        cr::StaticActor Item;
+        Item.id = View->GetActorId();
+        Item.transform = cr::Transform(View->GetActorGlobalTransform());
+        Item.parent_id = WalkerId;
+        if (View->GetActorType() == FCarlaActor::ActorType::TrafficLight)
+        {
+          FWholeSnapshotBuilder::GetTrafficLightConstants(*View, Registry, Item);
+        }
+        else
+        {
+          const auto *Sign = Cast<ATrafficSignBase>(View->GetActor());
+          const auto *SignComponent = Sign ? Sign->FindComponentByClass<USignComponent>() : nullptr;
+          if (SignComponent != nullptr)
+          {
+            Item.sign_id = cr::FromFString(SignComponent->GetSignId());
+          }
+        }
+        Result.emplace_back(Item);
+      }
+    }
+    return Result;
+  };
+
   BIND_SYNC(spawn_actor) << [this](
       cr::ActorDescription Description,
       const cr::Transform &Transform) -> R<cr::Actor>
@@ -1230,12 +1254,6 @@ void FCarlaServer::FPimpl::BindActions()
     {
       UE_LOG(LogCarla, Error, TEXT("Actor not Spawned"));
       RESPOND_ERROR_FSTRING(FActorSpawnResult::StatusToString(Result.Key));
-    }
-
-    ALargeMapManager* LargeMap = UCarlaStatics::GetLargeMapManager(Episode->GetWorld());
-    if(LargeMap)
-    {
-      LargeMap->OnActorSpawned(*Result.Value);
     }
 
     cr::Actor SerializedActor = Episode->SerializeActor(Result.Value);
@@ -1317,6 +1335,7 @@ void FCarlaServer::FPimpl::BindActions()
     // We need to force the actor state change, since dormant actors
     //  will ignore the FCarlaActor destruction
     CarlaActor->SetActorState(cr::ActorState::PendingKill);
+    FWholeSnapshotBuilder::MarkStaticActorsChanged();
     if (!Episode->DestroyActor(ActorId))
     {
       RESPOND_ERROR("internal error: unable to destroy actor");
@@ -1841,12 +1860,6 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
           " Actor Id: " + FString::FromInt(ActorId));
     }
     FVector UELocation = location.ToCentimeters().ToFVector();
-    ACarlaGameModeBase* GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
-    ALargeMapManager* LargeMap = GameMode->GetLMManager();
-    if (LargeMap)
-    {
-      UELocation = LargeMap->GlobalToLocalLocation(UELocation);
-    }
     ECarlaServerResponse Response =
         CarlaActor->AddActorImpulseAtLocation(impulse.ToCentimeters().ToFVector(), UELocation);
     if (Response != ECarlaServerResponse::Success)
@@ -1902,12 +1915,6 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
           " Actor Id: " + FString::FromInt(ActorId));
     }
     FVector UELocation = location.ToCentimeters().ToFVector();
-    ACarlaGameModeBase* GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
-    ALargeMapManager* LargeMap = GameMode->GetLMManager();
-    if (LargeMap)
-    {
-      UELocation = LargeMap->GlobalToLocalLocation(UELocation);
-    }
     ECarlaServerResponse Response =
         CarlaActor->AddActorForceAtLocation(force.ToCentimeters().ToFVector(), UELocation);
     if (Response != ECarlaServerResponse::Success)
@@ -2913,12 +2920,6 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
     {
       return Sentinel;
     }
-    ACarlaGameModeBase *GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
-    ALargeMapManager *LargeMap = GameMode ? GameMode->GetLMManager() : nullptr;
-    if (LargeMap)
-    {
-      Location = LargeMap->LocalToGlobalLocation(Location);
-    }
     return cr::Location(Location);
   };
 
@@ -2959,14 +2960,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
     {
       return false;
     }
-    FVector UELocation = Location;
-    ACarlaGameModeBase *GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
-    ALargeMapManager *LargeMap = GameMode ? GameMode->GetLMManager() : nullptr;
-    if (LargeMap)
-    {
-      UELocation = LargeMap->GlobalToLocalLocation(UELocation);
-    }
-    return Controller->GoToNavLocation(UELocation);
+    return Controller->GoToNavLocation(Location);
   };
 
   BIND_SYNC(walker_set_max_speed) << [this](
@@ -3485,6 +3479,61 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
           static_cast<uint8>(carla::rpc::CityObjectLabel::TrafficLight));
       return MakeVectorFromTArray<cg::BoundingBox>(Result);
     }
+  };
+
+  // The boxes of a traffic sign, in world space: the ones a vehicle stops or slows in, or the check boxes of a
+  // stop or yield, laid along the lanes it watches. A blueprint may carry a sign component of its own.
+  auto SignBoxes = [this](const char *FuncName, const cr::ActorId ActorId, bool bCheck)
+      -> R<std::vector<cg::BoundingBox>>
+  {
+    REQUIRE_CARLA_EPISODE();
+    FCarlaActor* CarlaActor = Episode->FindCarlaActor(ActorId);
+    if (!CarlaActor)
+    {
+      return RespondError(FuncName, ECarlaServerResponse::ActorNotFound, " Actor Id: " + FString::FromInt(ActorId));
+    }
+    if (CarlaActor->IsDormant())
+    {
+      return RespondError(FuncName, ECarlaServerResponse::FunctionNotAvailableWhenDormant,
+          " Actor Id: " + FString::FromInt(ActorId));
+    }
+    ATrafficSignBase* TrafficSign = Cast<ATrafficSignBase>(CarlaActor->GetActor());
+    if (!TrafficSign)
+    {
+      return RespondError(FuncName, ECarlaServerResponse::NotATrafficSign, " Actor Id: " + FString::FromInt(ActorId));
+    }
+    TArray<FBoundingBox> Result;
+    TArray<USignComponent*> SignComponents;
+    TrafficSign->GetComponents<USignComponent>(SignComponents);
+    for (const USignComponent* SignComponent : SignComponents)
+    {
+      for (UBoxComponent* Box : bCheck ? SignComponent->GetCheckTriggerVolume() : SignComponent->GetEffectTriggerVolume())
+      {
+        if (Box != nullptr)
+        {
+          Result.Add({Box->GetComponentLocation(), Box->GetScaledBoxExtent(), Box->GetComponentRotation()});
+        }
+      }
+    }
+    // A placed sign whose component was never initialised keeps only its blueprint box, unless it was switched off.
+    UBoxComponent* BlueprintBox = !bCheck && Result.Num() == 0 ? TrafficSign->GetTriggerVolume() : nullptr;
+    if (BlueprintBox != nullptr && BlueprintBox->GetGenerateOverlapEvents())
+    {
+      Result.Add({BlueprintBox->GetComponentLocation(), BlueprintBox->GetScaledBoxExtent(), BlueprintBox->GetComponentRotation()});
+    }
+    return MakeVectorFromTArray<cg::BoundingBox>(Result);
+  };
+
+  BIND_SYNC(get_trigger_volumes) << [SignBoxes](
+      const cr::ActorId ActorId) -> R<std::vector<cg::BoundingBox>>
+  {
+    return SignBoxes("get_trigger_volumes", ActorId, false);
+  };
+
+  BIND_SYNC(get_check_volumes) << [SignBoxes](
+      const cr::ActorId ActorId) -> R<std::vector<cg::BoundingBox>>
+  {
+    return SignBoxes("get_check_volumes", ActorId, true);
   };
 
   // ~~ GBuffer tokens ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -4006,14 +4055,7 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
     REQUIRE_CARLA_EPISODE();
     auto *World = Episode->GetWorld();
     constexpr float meter_to_centimeter = 100.0f;
-    FVector UELocation = Location;
-    ACarlaGameModeBase* GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
-    ALargeMapManager* LargeMap = GameMode->GetLMManager();
-    if (LargeMap)
-    {
-      UELocation = LargeMap->GlobalToLocalLocation(UELocation);
-    }
-    return URayTracer::ProjectPoint(UELocation, Direction.ToFVector(),
+    return URayTracer::ProjectPoint(Location, Direction.ToFVector(),
         meter_to_centimeter * SearchDistance, World);
   };
 
@@ -4023,15 +4065,6 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
   {
     REQUIRE_CARLA_EPISODE();
     auto *World = Episode->GetWorld();
-    FVector UEStartLocation = StartLocation;
-    FVector UEEndLocation = EndLocation;
-    ACarlaGameModeBase* GameMode = UCarlaStatics::GetGameMode(Episode->GetWorld());
-    ALargeMapManager* LargeMap = GameMode->GetLMManager();
-    if (LargeMap)
-    {
-      UEStartLocation = LargeMap->GlobalToLocalLocation(UEStartLocation);
-      UEEndLocation = LargeMap->GlobalToLocalLocation(UEEndLocation);
-    }
     return URayTracer::CastRay(StartLocation, EndLocation, World);
   };
 

@@ -14,7 +14,7 @@
 # CARLA_ROOT is OPTIONAL here — only used to locate sample .xodr files and the
 # stock config.py. It is not required to load a map.
 
-set -euo pipefail
+# Sets no shell options: this file is sourced.
 
 # Paths the install skills recorded, for keys with no value yet; an exported
 # variable still wins. See Skills/_common/env_common.sh.

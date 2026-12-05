@@ -12,7 +12,6 @@
 #include "Carla/Game/CarlaGameModeBase.h"
 #include "Carla/Traffic/TrafficLightController.h"
 #include "Carla/Traffic/TrafficLightGroup.h"
-#include "Carla/MapGen/LargeMapManager.h"
 #include "Carla/Game/CarlaStatics.h"
 #include "Carla/Settings/CarlaSettings.h"
 #include "Carla/Lights/CarlaLightSubsystem.h"
@@ -593,6 +592,7 @@ void FFrameData::PlayAppearances(const std::unordered_map<uint32_t, uint32_t>& M
         if ((Root != nullptr) && (Root->GetMobility() != EComponentMobility::Movable))
         {
           Root->SetMobility(EComponentMobility::Movable);
+          FWholeSnapshotBuilder::MarkStaticActorsChanged();
         }
         Actor->SetActorScale3D(Scale);
       }
@@ -804,6 +804,7 @@ void FFrameData::PlaceMirror(FCarlaActor &CarlaActor, FTransform Transform)
       return;
     }
     Root->SetMobility(EComponentMobility::Movable);
+    FWholeSnapshotBuilder::MarkStaticActorsChanged();
   }
   // No teleport: the renderer keeps the previous pose for motion vectors.
   CarlaActor.SetActorGlobalTransform(Transform, ETeleportType::None);
@@ -1674,11 +1675,6 @@ std::pair<int, FCarlaActor*> FFrameData::CreateOrReuseActor(
       // relocate, keeping the scale the actor was spawned with (and moving
       // a static root, e.g. a mass-less prop, which refuses to move otherwise)
       PlaceMirror(*Result.Value, FTransform(Rot, Location));
-      ALargeMapManager * LargeMapManager = UCarlaStatics::GetLargeMapManager(Episode->GetWorld());
-      if (LargeMapManager)
-      {
-        LargeMapManager->OnActorSpawned(*Result.Value);
-      }
       return std::pair<int, FCarlaActor*>(1, Result.Value);
     }
     else
@@ -1807,6 +1803,7 @@ bool FFrameData::ProcessReplayerEventParent(
     if (ChildActor->GetAttachParentActor() != ParentActor)
     {
       ChildActor->AttachToActor(ParentActor, FAttachmentTransformRules::KeepWorldTransform);
+      FWholeSnapshotBuilder::MarkStaticActorsChanged();
     }
     // Sensors read their parent's motion through their owner (the IMU). A
     // collision sensor binds its owner's hit event in SetOwner.

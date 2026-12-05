@@ -14,7 +14,7 @@
 # resolved under the server's CarlaUE4/Saved/ directory; pass an absolute path.
 # On a remote server the file must exist on that machine, not here.
 
-set -euo pipefail
+# Sets no shell options: this file is sourced.
 
 # Paths the install skills recorded, for keys with no value yet; an exported
 # variable still wins. See Skills/_common/env_common.sh.

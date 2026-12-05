@@ -349,7 +349,7 @@ void AProceduralBuilding::CreateRoof()
       for(int j = 0; j < LengthX; j++)
       {
         // Choose a roof mesh
-        ChooseGeometryToSpawn(RoofMeshes, RoofBPs, &SelectedMesh, &SelectedBP);
+        ChooseGeometryToSpawn(RoofMeshes, RoofBPs, SelectedMesh, SelectedBP);
 
         AddChunck(SelectedMesh, SelectedBP, RoofVisibility, SelectedMeshBounds);
 
@@ -388,7 +388,8 @@ float AProceduralBuilding::CreateSide(
 
   // Check to know if there are meshes for the main part available
   bool AreMainMeshesAvailable = (MainMeshes && (MainMeshes->Num() > 0)) || (MainBPs && (MainBPs->Num() > 0));
-  bool AreAuxMeshesAvailable = (MainMeshes && (MainMeshes->Num() > 0)) || (MainBPs && (MainBPs->Num() > 0));
+  const bool AreAuxMeshesAvailable = AuxiliarMeshes && AuxiliarBPs &&
+      (!AuxiliarMeshes->IsEmpty() || !AuxiliarBPs->IsEmpty());
 
   for(int i = 0; (i < SideLength) && AreMainMeshesAvailable; i++)
   {
@@ -396,12 +397,12 @@ float AProceduralBuilding::CreateSide(
     if(AreAuxMeshesAvailable && AuxiliarPosition)
     {
       // Choose an auxiliar mesh
-      ChooseGeometryToSpawn(*AuxiliarMeshes, *AuxiliarBPs, &SelectedMesh, &SelectedBP);
+      ChooseGeometryToSpawn(*AuxiliarMeshes, *AuxiliarBPs, SelectedMesh, SelectedBP);
     }
     else
     {
       // Choose a main mesh
-      ChooseGeometryToSpawn(*MainMeshes, *MainBPs, &SelectedMesh, &SelectedBP);
+      ChooseGeometryToSpawn(*MainMeshes, *MainBPs, SelectedMesh, SelectedBP);
     }
 
     float ChunkZ = AddChunck(SelectedMesh, SelectedBP, MainVisibility, SelectedMeshBounds);
@@ -415,7 +416,7 @@ float AProceduralBuilding::CreateSide(
   if(Corners && AreCornerMeshesAvailable)
   {
     // Choose a corner mesh
-    ChooseGeometryToSpawn(*CornerMeshes, *CornerBPs, &SelectedMesh, &SelectedBP);
+    ChooseGeometryToSpawn(*CornerMeshes, *CornerBPs, SelectedMesh, SelectedBP);
     float ChunkZ = AddChunck(SelectedMesh, SelectedBP, CornerVisbility, SelectedMeshBounds);
     MaxZ = (MaxZ < ChunkZ) ? ChunkZ : MaxZ;
 
@@ -484,22 +485,26 @@ void AProceduralBuilding::CalculateSideVisibilities(int SideIndex, bool& MainVis
 void AProceduralBuilding::ChooseGeometryToSpawn(
     const TArray<UStaticMesh*>& InMeshes,
     const TArray<TSubclassOf<AActor>>& InBPs,
-    UStaticMesh** OutMesh = nullptr,
-    TSubclassOf<AActor>* OutBP = nullptr)
+    UStaticMesh*& OutMesh,
+    TSubclassOf<AActor>& OutBP)
 {
-  int NumMeshes = InMeshes.Num();
-  int NumBPs = InBPs.Num();
-  int Range = NumMeshes + NumBPs;
-
-  int Choosen = FMath::RandRange(0, Range - 1);
-
-  if(Choosen < NumMeshes)
+  OutMesh = nullptr;
+  OutBP = nullptr;
+  const int32 NumMeshes = InMeshes.Num();
+  const int32 NumChoices = NumMeshes + InBPs.Num();
+  if (NumChoices == 0)
   {
-    *OutMesh = InMeshes[Choosen];
+    return;
   }
-  if(NumMeshes <= Choosen && Choosen < NumBPs)
+
+  const int32 Index = FMath::RandRange(0, NumChoices - 1);
+  if (Index < NumMeshes)
   {
-    *OutBP = InBPs[Choosen - NumMeshes];
+    OutMesh = InMeshes[Index];
+  }
+  else
+  {
+    OutBP = InBPs[Index - NumMeshes];
   }
 }
 

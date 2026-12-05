@@ -1421,10 +1421,11 @@ Converts the image following the `color_converter` pattern.
     - **Parameters:**
         - `color_converter` (_[carla.ColorConverter](#carla.ColorConverter)_)  
 - <a name="carla.Image.save_to_disk"></a>**<font color="#7fb800">save_to_disk</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**path**</font>, <font color="#00a6ed">**color_converter**=Raw</font>)  
-Saves the image to disk using a converter pattern stated as `color_converter`. The default conversion pattern is <b>Raw</b> that will make no changes to the image.  
+Saves the image to disk using a converter pattern stated as `color_converter`. The default conversion pattern is <b>Raw</b> that will make no changes to the image. Returns the path written. A path whose extension matches no supported format is saved as PNG, with its extension changed to `.png`. JPEG is lossy, so use a lossless format for depth or segmentation images you will decode back into values.  
     - **Parameters:**
-        - `path` (_str_) - Path that will contain the image.  
+        - `path` (_str_) - Path that will contain the image. Its extension selects the format: `.png`, `.jpg`/`.jpeg`, `.tif`/`.tiff`, `.bmp`, `.tga` or `.ppm`/`.pnm` (any case).  
         - `color_converter` (_[carla.ColorConverter](#carla.ColorConverter)_) - Default <b>Raw</b> will make no changes.  
+    - **Return:** _str_  
 
 ##### Dunder methods
 - <a name="carla.Image.__getitem__"></a>**<font color="#7fb800">\__getitem__</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**pos**=int</font>)  
@@ -3002,6 +3003,17 @@ Sensor's transform when the data was generated.
 
 ---
 
+## carla.SnapshotBuilderType<a name="carla.SnapshotBuilderType"></a>
+How the server builds the world snapshot it sends to the clients on every tick. Set it in [carla.WorldSettings.snapshot_builder](#carla.WorldSettings.snapshot_builder).  
+
+### Instance Variables
+- <a name="carla.SnapshotBuilderType.Whole"></a>**<font color="#f8805a">Whole</font>**  
+Every client gets the whole snapshot of every frame.  
+- <a name="carla.SnapshotBuilderType.Delta"></a>**<font color="#f8805a">Delta</font>**  
+A client that has the previous frame gets only what changed since it; a client that missed a frame gets the whole snapshot, and so does every client on a frame that spawns or destroys actors. This is the default.  
+
+---
+
 ## carla.TextureColor<a name="carla.TextureColor"></a>
 Class representing a texture object to be uploaded to the server. Pixel format is RGBA, uint8 per channel.  
 
@@ -3109,6 +3121,8 @@ Time register of the frame at which this measurement was taken given by the OS i
 A traffic light actor, considered a specific type of traffic sign. As traffic lights will mostly appear at junctions, they belong to a group which contains the different traffic lights in it. Inside the group, traffic lights are differenciated by their pole index.
      
   Within a group the state of traffic lights is changed in a cyclic pattern: one index is chosen and it spends a few seconds in green, yellow and eventually red. The rest of the traffic lights remain frozen in red this whole time, meaning that there is a gap in the last seconds of the cycle where all the traffic lights are red. However, the state of a traffic light can be changed manually.  
+
+  A traffic light is a static actor: [carla.World.get_static_actors](#carla.World.get_static_actors) lists it and it is not part of [carla.WorldSnapshot](#carla.WorldSnapshot). Its state, elapsed time and frozen flag reach the client on every tick; its transform, OpenDRIVE id, phase times and pole index are asked for when they change.  
 
 ### Instance Variables
 - <a name="carla.TrafficLight.state"></a>**<font color="#f8805a">state</font>** (_[carla.TrafficLightState](#carla.TrafficLightState)_)  
@@ -3368,7 +3382,8 @@ Traffic signs appearing in the simulation except for traffic lights. These have 
 
 ### Instance Variables
 - <a name="carla.TrafficSign.trigger_volume"></a>**<font color="#f8805a">trigger_volume</font>**  
-A [carla.BoundingBox](#carla.BoundingBox) situated near a traffic sign where the [carla.Actor](#carla.Actor) who is inside can know about it.  
+A [carla.BoundingBox](#carla.BoundingBox) situated near a traffic sign where the [carla.Actor](#carla.Actor) who is inside can know about it, relative to the sign. A sign placed from the OpenDRIVE file has one box per lane, and this is only the first of them.
+<b>Deprecated:</b> use get_trigger_volumes().  
 
 ### Methods
 
@@ -3376,12 +3391,20 @@ A [carla.BoundingBox](#carla.BoundingBox) situated near a traffic sign where the
 - <a name="carla.TrafficSign.get_affected_lane_waypoints"></a>**<font color="#7fb800">get_affected_lane_waypoints</font>**(<font color="#00a6ed">**self**</font>)  
 Returns a list of waypoints indicating the positions and lanes where the traffic sign is having an effect.  
     - **Return:** _list([carla.Waypoint](#carla.Waypoint))_  
+- <a name="carla.TrafficSign.get_check_volumes"></a>**<font color="#7fb800">get_check_volumes</font>**(<font color="#00a6ed">**self**</font>)  
+Returns the check boxes of a stop or yield, in world coordinates: boxes laid along the junction lanes that cross its own, where it watches for incoming traffic before it lets a stopped vehicle go. Other signs return an empty list.  
+    - **Return:** _list([carla.BoundingBox](#carla.BoundingBox))_  
+    - **Warning:** <font color="#ED2F2F">_This method does call the simulator._</font>  
 - <a name="carla.TrafficSign.get_opendrive_id"></a>**<font color="#7fb800">get_opendrive_id</font>**(<font color="#00a6ed">**self**</font>)  
 Returns the OpenDRIVE id of this traffic sign.  
     - **Return:** _str_  
 - <a name="carla.TrafficSign.get_stop_waypoints"></a>**<font color="#7fb800">get_stop_waypoints</font>**(<font color="#00a6ed">**self**</font>)  
 Returns a list of waypoints indicating the stop position for the traffic sign. These waypoints are computed from the trigger volume of the sign that indicates where a vehicle should stop.  
     - **Return:** _list([carla.Waypoint](#carla.Waypoint))_  
+- <a name="carla.TrafficSign.get_trigger_volumes"></a>**<font color="#7fb800">get_trigger_volumes</font>**(<font color="#00a6ed">**self**</font>)  
+Returns every trigger box of the traffic sign, in world coordinates. A [carla.Actor](#carla.Actor) inside any of them is affected by the sign. A sign placed from the OpenDRIVE file has one box per lane it controls. The check boxes of a stop or yield are returned by get_check_volumes().  
+    - **Return:** _list([carla.BoundingBox](#carla.BoundingBox))_  
+    - **Warning:** <font color="#ED2F2F">_This method does call the simulator._</font>  
 
 ---
 
@@ -3654,9 +3677,6 @@ Returns the last Ackermann control settings applied to this vehicle.
 - <a name="carla.Vehicle.get_control"></a>**<font color="#7fb800">get_control</font>**(<font color="#00a6ed">**self**</font>)  
 The client returns the control applied in the last tick. The method does not call the simulator.  
     - **Return:** _[carla.VehicleControl](#carla.VehicleControl)_  
-- <a name="carla.Vehicle.get_failure_state"></a>**<font color="#7fb800">get_failure_state</font>**(<font color="#00a6ed">**self**</font>)  
-Vehicle have failure states, to  indicate that it is incapable of continuing its route. This function returns the vehicle's specific failure state, or in other words, the cause that resulted in it.  
-    - **Return:** _[carla.VehicleFailureState](#carla.VehicleFailureState)_  
 - <a name="carla.Vehicle.get_light_state"></a>**<font color="#7fb800">get_light_state</font>**(<font color="#00a6ed">**self**</font>)  
 Returns a flag representing the vehicle light state, this represents which lights are active or not.  
     - **Return:** _[carla.VehicleLightState](#carla.VehicleLightState)_  
@@ -3666,7 +3686,7 @@ The simulator returns the last physics control applied to this vehicle.
     - **Return:** _[carla.VehiclePhysicsControl](#carla.VehiclePhysicsControl)_  
     - **Warning:** <font color="#ED2F2F">_This method does call the simulator to retrieve the value._</font>  
 - <a name="carla.Vehicle.get_speed_limit"></a>**<font color="#7fb800">get_speed_limit</font>**(<font color="#00a6ed">**self**</font>)  
-The client returns the speed limit affecting this vehicle according to last tick (it does not call the simulator). The speed limit is updated when passing by a speed limit signal, so a vehicle might have none right after spawning.  
+The client returns the speed limit affecting this vehicle according to last tick (it does not call the simulator). Where the OpenDRIVE map gives a limit for the vehicle's lane, it is that limit, the same as [carla.Waypoint.speed_limit](#carla.Waypoint.speed_limit): the lane or road `<speed>`, capped by the last maximum speed sign (`274`) passed on the road. Junction roads without a limit keep the previous road's limit. Elsewhere, it is updated when passing by a speed limit signal, and is 30 km/h until then.  
     - **Return:** _float<small> - km/h</small>_  
 - <a name="carla.Vehicle.get_telemetry_data"></a>**<font color="#7fb800">get_telemetry_data</font>**(<font color="#00a6ed">**self**</font>)  
 Returns the vehicle's current telemetry: speed, control inputs, engine state and per-wheel data.  
@@ -3827,17 +3847,6 @@ Hood, on vehicles that have one configured as a fifth door.
 Trunk, on vehicles that have one configured as a sixth door.  
 - <a name="carla.VehicleDoor.All"></a>**<font color="#f8805a">All</font>**  
 Represents all doors.  
-
----
-
-## carla.VehicleFailureState<a name="carla.VehicleFailureState"></a>
-Enum containing the different failure states of a vehicle, from which the it cannot recover. These are returned by __<font color="#7fb800">get_failure_state()</font>__ and only Rollover is currently implemented.  
-
-### Instance Variables
-- <a name="carla.VehicleFailureState.NONE"></a>**<font color="#f8805a">NONE</font>**  
-- <a name="carla.VehicleFailureState.Rollover"></a>**<font color="#f8805a">Rollover</font>**  
-- <a name="carla.VehicleFailureState.Engine"></a>**<font color="#f8805a">Engine</font>**  
-- <a name="carla.VehicleFailureState.TirePuncture"></a>**<font color="#f8805a">TirePuncture</font>**  
 
 ---
 
@@ -4070,7 +4079,7 @@ Set the bones of the actor. For each bone we want to set we use a relative trans
 
 ## carla.WalkerAIController<a name="carla.WalkerAIController"></a>
 <small style="display:block;margin-top:-20px;">Inherited from _[carla.Actor](#carla.Actor)_</small></br>
-Class that conducts AI control for a walker. The controllers are defined as actors, but they are quite different from the rest. They need to be attached to a parent actor during their creation, which is the walker they will be controlling (take a look at [carla.World](#carla.World) if you are yet to learn on how to spawn actors). They also need for a special blueprint (already defined in [carla.BlueprintLibrary](#carla.BlueprintLibrary) as "controller.ai.walker"). This is an empty blueprint, as the AI controller will be invisible in the simulation but will follow its parent around to dictate every step of the way.  
+Class that conducts AI control for a walker. The controllers are defined as actors, but they are quite different from the rest. They need to be attached to a parent actor during their creation, which is the walker they will be controlling (take a look at [carla.World](#carla.World) if you are yet to learn on how to spawn actors). They also need for a special blueprint (already defined in [carla.BlueprintLibrary](#carla.BlueprintLibrary) as "controller.ai.walker"). This is an empty blueprint, as the AI controller will be invisible in the simulation but will follow its parent around to dictate every step of the way. A controller attached to its walker with no offset (the default `carla.Transform()`) is not part of [carla.WorldSnapshot](#carla.WorldSnapshot): __<font color="#7fb800">get_transform()</font>__ returns the transform of the walker, and [carla.World.get_actors](#carla.World.get_actors) still lists it.  
 
 ### Methods
 - <a name="carla.WalkerAIController.go_to_location"></a>**<font color="#7fb800">go_to_location</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**destination**</font>)  
@@ -4182,6 +4191,8 @@ OpenDRIVE lane's id, this value can be positive or negative which represents the
 OpenDRIVE <b>s</b> value of the current position.  
 - <a name="carla.Waypoint.lane_width"></a>**<font color="#f8805a">lane_width</font>** (_float_)  
 Horizontal size of the road at current <b>s</b>.  
+- <a name="carla.Waypoint.speed_limit"></a>**<font color="#f8805a">speed_limit</font>** (_float_)  
+OpenDRIVE max speed at current <b>s</b>: the lane's `<speed>` record if any, otherwise the road's `<type><speed>`, converted from the unit given in the file. `None` when the map defines neither.  
 - <a name="carla.Waypoint.lane_change"></a>**<font color="#f8805a">lane_change</font>** (_[carla.LaneChange](#carla.LaneChange)_)  
 Lane change definition of the current Waypoint's location, based on the traffic rules defined in the OpenDRIVE file. It states if a lane change can be done and in which direction.  
 - <a name="carla.Waypoint.lane_type"></a>**<font color="#f8805a">lane_type</font>** (_[carla.LaneType](#carla.LaneType)_)  
@@ -4669,11 +4680,14 @@ This can only be used with walkers. It retrieves a random location to be used as
 Returns an object containing some data about the simulation such as synchrony between client and server or rendering mode.  
     - **Return:** _[carla.WorldSettings](#carla.WorldSettings)_  
 - <a name="carla.World.get_snapshot"></a>**<font color="#7fb800">get_snapshot</font>**(<font color="#00a6ed">**self**</font>)  
-Returns a snapshot of the world at a certain moment comprising all the information about the actors.  
+Returns a snapshot of the world at a certain moment comprising all the information about the actors. The actors that cannot move are not part of it: see __<font color="#7fb800">get_static_actors()</font>__. Neither is a [carla.WalkerAIController](#carla.WalkerAIController) attached to its walker, which has the transform of the walker.  
     - **Return:** _[carla.WorldSnapshot](#carla.WorldSnapshot)_  
 - <a name="carla.World.get_spectator"></a>**<font color="#7fb800">get_spectator</font>**(<font color="#00a6ed">**self**</font>)<button class="SnipetButton" id="carla.World.get_spectator-snipet_button">snippet &rarr;</button>  
 Returns the spectator actor. The spectator is a special type of actor created by Unreal Engine, usually with ID=0, that acts as a camera and controls the view in the simulator window.  
     - **Return:** _[carla.Actor](#carla.Actor)_  
+- <a name="carla.World.get_static_actors"></a>**<font color="#7fb800">get_static_actors</font>**(<font color="#00a6ed">**self**</font>)  
+Retrieves the actors that cannot move: props without physics that were spawned as static meshes (a `static.prop.mesh` without `mass`), traffic signs, traffic lights and friction triggers. These actors are part of __<font color="#7fb800">get_actors()</font>__ too, but not of [carla.WorldSnapshot](#carla.WorldSnapshot): the server does not send them on every tick, and the client asks for them again only when one of them is spawned, destroyed or moved. A traffic light is a static actor whose state, elapsed time and frozen flag still reach the client on every tick, so [carla.TrafficLight](#carla.TrafficLight) reads the same as before.  
+    - **Return:** _[carla.ActorList](#carla.ActorList)_  
 - <a name="carla.World.get_traffic_light"></a>**<font color="#7fb800">get_traffic_light</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**landmark**</font>)  
 Provided a landmark, returns the traffic light object it describes.  
     - **Parameters:**
@@ -4773,14 +4787,16 @@ Used for large maps only. Configures the maximum distance from the hero vehicle 
 - <a name="carla.WorldSettings.actor_active_distance"></a>**<font color="#f8805a">actor_active_distance</font>** (_float_)  
 Used for large maps only. Every actor is simulated whatever its distance to the hero vehicle; this value only bounds `tile_stream_distance`: when it is larger, the server raises `tile_stream_distance` to match.  
 - <a name="carla.WorldSettings.spectator_as_ego"></a>**<font color="#f8805a">spectator_as_ego</font>** (_bool_)  
-Used for large maps only. Defines the influence of the spectator on tile loading in Large Maps. By default, the spectator will provoke loading of neighboring tiles in the absence of an ego actor. This might be inconvenient for applications that immediately spawn an ego actor.  
+Has no effect. It configured the spectator's influence on tile loading in the legacy tiled large maps, and it is kept so that scripts which set it keep working.  
 - <a name="carla.WorldSettings.adjust_signs_height_to_ground"></a>**<font color="#f8805a">adjust_signs_height_to_ground</font>** (_bool_)  
 When enabled, OpenDRIVE-generated traffic signs and traffic lights are moved onto the ground below them after spawning, and their trigger volumes keep their position. Only generated actors are moved, never signs placed by hand in the level. It is false by default. Enabling it also adjusts the signs that are already spawned, so it can be enabled at any time. Disabling it stops further adjustment but does not move adjusted signs back. On a World Partition map the ground streams in around the streaming source, so each sign is adjusted when the cell below it becomes resident. The flag is kept by a map load with `reset_settings=False`, and it reads true on a map whose traffic light manager enables it.  
 - <a name="carla.WorldSettings.deterministic_collisions"></a>**<font color="#f8805a">deterministic_collisions</font>** (_bool_)  
 When enabled, collisions repeat exactly from one run to the next, so a synchronous simulation that contains them does too. By default the physics engine can detect a contact one frame earlier or later depending on how fast the server runs, and the same crash then ends differently. It is false by default because it costs physics time: around 15-25% more per tick with a hundred vehicles in no-rendering mode, and no measurable difference with rendering. It takes effect when a map is loaded, so apply it and then call [carla.Client.reload_world](#carla.Client.reload_world) or [carla.Client.load_world](#carla.Client.load_world) with `reset_settings=False`; a load with `reset_settings=True` turns it off again. See the snippet of [carla.WorldSettings.__init__](#carla.WorldSettings.__init__) and [Physics determinism](core_synchrony.md#physics-determinism).  
+- <a name="carla.WorldSettings.snapshot_builder"></a>**<font color="#f8805a">snapshot_builder</font>** (_[carla.SnapshotBuilderType](#carla.SnapshotBuilderType)_)  
+How the server sends the world snapshot to the clients on every tick. With `Delta`, the default, a client that received the previous frame gets only what changed since it, and a client that missed a frame gets the whole snapshot. With `Whole`, every client gets the whole snapshot on every tick, which costs more bytes and client decode time but no delta pass on the server. It takes effect on the next tick, and clients read both kinds alike.  
 
 ### Methods
-- <a name="carla.WorldSettings.__init__"></a>**<font color="#7fb800">\__init__</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**synchronous_mode**=False</font>, <font color="#00a6ed">**no_rendering_mode**=False</font>, <font color="#00a6ed">**fixed_delta_seconds**=0.0</font>, <font color="#00a6ed">**max_culling_distance**=0.0</font>, <font color="#00a6ed">**deterministic_ragdolls**=False</font>, <font color="#00a6ed">**tile_stream_distance**=3000</font>, <font color="#00a6ed">**actor_active_distance**=2000</font>, <font color="#00a6ed">**spectator_as_ego**=True</font>, <font color="#00a6ed">**adjust_signs_height_to_ground**=False</font>, <font color="#00a6ed">**deterministic_collisions**=False</font>)<button class="SnipetButton" id="carla.WorldSettings.__init__-snipet_button">snippet &rarr;</button>  
+- <a name="carla.WorldSettings.__init__"></a>**<font color="#7fb800">\__init__</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**synchronous_mode**=False</font>, <font color="#00a6ed">**no_rendering_mode**=False</font>, <font color="#00a6ed">**fixed_delta_seconds**=0.0</font>, <font color="#00a6ed">**max_culling_distance**=0.0</font>, <font color="#00a6ed">**deterministic_ragdolls**=False</font>, <font color="#00a6ed">**tile_stream_distance**=3000</font>, <font color="#00a6ed">**actor_active_distance**=2000</font>, <font color="#00a6ed">**spectator_as_ego**=True</font>, <font color="#00a6ed">**adjust_signs_height_to_ground**=False</font>, <font color="#00a6ed">**deterministic_collisions**=False</font>, <font color="#00a6ed">**snapshot_builder**=[carla.SnapshotBuilderType.Delta](#carla.SnapshotBuilderType.Delta)</font>)<button class="SnipetButton" id="carla.WorldSettings.__init__-snipet_button">snippet &rarr;</button>  
 Creates an object containing desired settings that could later be applied through [carla.World](#carla.World) and its method __<font color="#7fb800">apply_settings()</font>__.  
     - **Parameters:**
         - `synchronous_mode` (_bool_) - Set this to true to enable client-server synchrony.  
@@ -4790,9 +4806,10 @@ Creates an object containing desired settings that could later be applied throug
         - `deterministic_ragdolls` (_bool_) - Defines wether to use deterministic physics or ragdoll simulation for pedestrian deaths.  
         - `tile_stream_distance` (_float<small> - meters</small>_) - Used for large maps only. Configures the maximum distance from the hero vehicle to stream tiled maps.  
         - `actor_active_distance` (_float<small> - meters</small>_) - Used for large maps only. Every actor is simulated whatever its distance to the hero vehicle; this value only bounds `tile_stream_distance`: when it is larger, the server raises `tile_stream_distance` to match.  
-        - `spectator_as_ego` (_bool_) - Used for large maps only. Defines the influence of the spectator on tile loading in Large Maps.  
+        - `spectator_as_ego` (_bool_) - Has no effect. It configured the legacy tiled large maps, and it is kept so that scripts which set it keep working.  
         - `adjust_signs_height_to_ground` (_bool_) - Set this to true to move OpenDRIVE-generated traffic signs and traffic lights onto the ground below them after spawning.  
         - `deterministic_collisions` (_bool_) - Set this to true for collisions that repeat exactly between runs. Takes effect at the next map load that keeps the settings (`reset_settings=False`).  
+        - `snapshot_builder` (_[carla.SnapshotBuilderType](#carla.SnapshotBuilderType)_) - Set this to [carla.SnapshotBuilderType.Whole](#carla.SnapshotBuilderType.Whole) to send the whole world snapshot on every tick instead of deltas.  
 
 ##### Dunder methods
 - <a name="carla.WorldSettings.__eq__"></a>**<font color="#7fb800">\__eq__</font>**(<font color="#00a6ed">**self**</font>, <font color="#00a6ed">**other**=[carla.WorldSettings](#carla.WorldSettings)</font>)  
@@ -4808,7 +4825,7 @@ Parses the established settings to a string and shows them in command line.
 ---
 
 ## carla.WorldSnapshot<a name="carla.WorldSnapshot"></a>
-This snapshot comprises all the information for every actor on scene at a certain moment of time. It creates and gives acces to a data structure containing a series of [carla.ActorSnapshot](#carla.ActorSnapshot). The client recieves a new snapshot on every tick that cannot be stored.  
+This snapshot comprises all the information for every actor on scene at a certain moment of time. It creates and gives acces to a data structure containing a series of [carla.ActorSnapshot](#carla.ActorSnapshot). The client recieves a new snapshot on every tick that cannot be stored. The actors that cannot move, such as static props, traffic signs and traffic lights, are not part of the snapshot: [carla.World.get_static_actors](#carla.World.get_static_actors) lists them. A [carla.WalkerAIController](#carla.WalkerAIController) attached to its walker is not part of it either: it has the transform of the walker.  
 
 ### Instance Variables
 - <a name="carla.WorldSnapshot.platform_timestamp"></a>**<font color="#f8805a">platform_timestamp</font>** (_float<small> - seconds</small>_)  
