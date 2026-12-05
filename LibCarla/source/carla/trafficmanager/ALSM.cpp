@@ -162,9 +162,10 @@ ALSM::DestroyeddActors ALSM::IdentifyDestroyedActors(const ActorList &actor_list
   }
 
   // Searching for destroyed registered actors.
-  std::vector<ActorId> registered_ids = registered_vehicles.GetIDList();
-  for (const ActorId &actor_id : registered_ids) {
-    if (current_actors.find(actor_id) == current_actors.end()) {
+  // The TM's client can be a frame behind the client that spawned a vehicle: ask the vehicle before dropping it.
+  for (const ActorPtr &vehicle : registered_vehicles.GetList()) {
+    const ActorId actor_id = vehicle->GetId();
+    if (current_actors.find(actor_id) == current_actors.end() && !vehicle->IsAlive()) {
       deleted_registered.insert(actor_id);
     }
   }
