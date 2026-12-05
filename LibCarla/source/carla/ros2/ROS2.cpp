@@ -705,6 +705,7 @@ void ROS2::ProcessDataFromGNSS(
     carla::streaming::detail::stream_id_type stream_id,
     const carla::geom::Transform sensor_transform,
     const carla::geom::GeoLocation &data,
+    const GnssFixInfo &fix,
     void *actor) {
   if (!OwnsPublication(stream_id)) {
     return;
@@ -712,7 +713,9 @@ void ROS2::ProcessDataFromGNSS(
   const Stamp stamp = GetStamp();
   if (auto base = GetOrCreateSensor(ESensors::GnssSensor, stream_id, actor)) {
     auto publisher = std::dynamic_pointer_cast<CarlaGNSSPublisher>(base);
-    publisher->Write(stamp.seconds, stamp.nanoseconds, data.latitude, data.longitude, data.altitude);
+    publisher->Write(
+        stamp.seconds, stamp.nanoseconds, data.latitude, data.longitude, data.altitude,
+        fix.status, fix.service, fix.covariance, fix.covariance_type);
     publisher->Publish();
   }
   PublishTransform(actor, stamp, sensor_transform);
@@ -1036,7 +1039,8 @@ void ROS2::ProcessDataFromAutowareGNSS(
     const carla::geom::GeoLocation & /*data*/,
     const carla::geom::Transform &sensor_world_transform,
     const double mgrs_offset_position[3],
-    void *actor) {
+    void *actor,
+    const std::array<double, 9> &position_covariance) {
   if (!OwnsPublication(stream_id)) {
     return;
   }
@@ -1051,7 +1055,8 @@ void ROS2::ProcessDataFromAutowareGNSS(
           sensor_world_transform.rotation.pitch,
           sensor_world_transform.rotation.yaw,
           sensor_world_transform.rotation.roll,
-          mgrs_offset_position[0], mgrs_offset_position[1], mgrs_offset_position[2]);
+          mgrs_offset_position[0], mgrs_offset_position[1], mgrs_offset_position[2],
+          position_covariance);
       publisher->Publish();
     } else {
       log_error(

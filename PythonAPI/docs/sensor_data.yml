@@ -499,27 +499,125 @@
     parent: carla.SensorData
     # - DESCRIPTION ------------------------
     doc: >
-      Class that defines the Gnss data registered by a <b>sensor.other.gnss</b>. It essentially reports its position with the position of the sensor and an OpenDRIVE geo-reference.
+      Class that defines the Gnss data registered by a <b>sensor.other.gnss</b>. With the default `gnss_model` (`noise`) it reports the position of the sensor through the OpenDRIVE geo-reference, plus Gaussian noise. With `gnss_model` set to `satellites` the position is solved from simulated pseudoranges of the satellites the antenna receives, and the measurement also reports every satellite above the elevation mask. See [GNSS sensor](ref_sensors.md#gnss-sensor).
     # - PROPERTIES -------------------------
     instance_variables:
     - var_name: altitude
       type: float
       var_units: meters
       doc: >
-        Height regarding ground level.
+        Height regarding ground level. NaN without a fix.
     - var_name: latitude
       type: float
       var_units: degrees
       doc: >
-        North/South value of a point on the map.
+        North/South value of a point on the map. NaN without a fix.
     - var_name: longitude
       type: float
       var_units: degrees
       doc: >
-        West/East value of a point on the map.
+        West/East value of a point on the map. NaN without a fix.
+    - var_name: fix_status
+      type: carla.GnssFixStatus
+      doc: >
+        Whether the position is a fix. The satellite model has none when RTKLIB's single point positioning finds no solution: too few satellites received (four, plus one per extra constellation), or a geometry too poor.
+    - var_name: position_covariance
+      type: list(float)
+      var_units: m<sup>2</sup>
+      doc: >
+        Covariance of the position in east/north/up, nine values row major, as in `sensor_msgs/NavSatFix`. The noise model gives the diagonal of its standard deviations; the satellite model the covariance of its least-squares solution.
+    - var_name: hdop
+      type: float
+      doc: >
+        Horizontal dilution of precision of the satellite solution. NaN for the noise model and without a fix.
+    - var_name: vdop
+      type: float
+      doc: >
+        Vertical dilution of precision of the satellite solution.
+    - var_name: pdop
+      type: float
+      doc: >
+        Position dilution of precision of the satellite solution.
+    - var_name: satellites
+      type: list(carla.GnssSatelliteObservation)
+      doc: >
+        Satellites above the elevation mask, with how their signal reaches the antenna. Empty for the noise model.
     # - METHODS ----------------------------
     methods:
     - def_name: __str__
+    # --------------------------------------
+
+  - class_name: GnssSatelliteObservation
+    # - DESCRIPTION ------------------------
+    doc: >
+      One satellite above the elevation mask of a <b>sensor.other.gnss</b> using `gnss_model` `satellites`.
+    # - PROPERTIES -------------------------
+    instance_variables:
+    - var_name: id
+      type: str
+      doc: >
+        Satellite id: constellation letter and number (`G05`, `E11`, `J04`, `C59`), or the id it was placed with (carla.GnssSatellite).
+    - var_name: azimuth
+      type: float
+      var_units: degrees
+      doc: >
+        Azimuth seen from the antenna, clockwise from north.
+    - var_name: elevation
+      type: float
+      var_units: degrees
+      doc: >
+        Elevation seen from the antenna.
+    - var_name: status
+      type: carla.GnssSignalStatus
+      doc: >
+        How the signal reaches the antenna.
+    - var_name: pseudorange
+      type: float
+      var_units: meters
+      doc: >
+        Simulated pseudorange: geometric range, receiver and satellite clocks, ionosphere, troposphere, orbit/clock error, code noise and, for a reflected signal, its extra path. NaN when the signal is not received (`Blocked`).
+    - var_name: excess_path
+      type: float
+      var_units: meters
+      doc: >
+        Extra path length of a reflected signal; zero otherwise.
+    - var_name: used
+      type: bool
+      doc: >
+        Whether RTKLIB's position solution used this satellite.
+    # - METHODS ----------------------------
+    methods:
+    - def_name: __str__
+    # --------------------------------------
+
+  - class_name: GnssSignalStatus
+    # - DESCRIPTION ------------------------
+    doc: >
+      How a satellite's signal reaches a GNSS antenna, from one ray traced through the scene towards the satellite.
+    # - PROPERTIES -------------------------
+    instance_variables:
+    - var_name: LineOfSight
+      doc: >
+        Nothing in the way.
+    - var_name: Attenuated
+      doc: >
+        Only vegetation, poles, traffic signs, traffic lights or pedestrians in the way: received, with more code noise (`attenuation_noise_factor`).
+    - var_name: Reflected
+      doc: >
+        The direct path is blocked and the signal arrives after one specular reflection on a surface around the antenna (NLOS): received, with a longer pseudorange.
+    - var_name: Blocked
+      doc: >
+        The direct path is blocked and no reflection reaches the antenna (or `nlos_model` is `drop`): not received.
+    # --------------------------------------
+
+  - class_name: GnssFixStatus
+    # - DESCRIPTION ------------------------
+    doc: >
+      Whether a carla.GnssMeasurement holds a position, as `sensor_msgs/NavSatStatus`.
+    # - PROPERTIES -------------------------
+    instance_variables:
+    - var_name: NoFix
+    - var_name: Fix
     # --------------------------------------
 
   - class_name: IMUMeasurement

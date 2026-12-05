@@ -8,6 +8,7 @@
 
 #include "carla/ros2/publishers/BasePublisher.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 
@@ -37,7 +38,11 @@ public:
       std::uint32_t nanoseconds,
       double latitude,
       double longitude,
-      double altitude);
+      double altitude,
+      std::uint8_t status = 0u,
+      std::uint16_t service = 1u,
+      const std::array<double, 9> &position_covariance = {},
+      std::uint8_t position_covariance_type = 0u);
 
 private:
   std::shared_ptr<PublisherImpl<CarlaGnssMsgTraits>> _impl;

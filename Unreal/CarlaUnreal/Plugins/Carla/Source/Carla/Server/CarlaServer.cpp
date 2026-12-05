@@ -51,6 +51,8 @@
 #include <carla/rpc/ActorDefinition.h>
 #include <carla/rpc/ActorDescription.h>
 #include <carla/rpc/BoneTransformDataIn.h>
+#include <carla/rpc/GnssEphemeris.h>
+#include <carla/rpc/GnssSatellite.h>
 #include <carla/rpc/Command.h>
 #include <carla/rpc/CommandResponse.h>
 #include <carla/rpc/ContentPackInfo.h>
@@ -4066,6 +4068,58 @@ BIND_SYNC(is_sensor_enabled_for_ros) << [this](carla::streaming::detail::stream_
     REQUIRE_CARLA_EPISODE();
     auto *World = Episode->GetWorld();
     return URayTracer::CastRay(StartLocation, EndLocation, World);
+  };
+
+  // ~~ GNSS satellites ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+  BIND_SYNC(load_gnss_navigation_data) << [this]
+      (cr::GnssNavigationData Data) -> R<void>
+  {
+    REQUIRE_CARLA_EPISODE();
+    Episode->GetGnssConstellation().LoadNavigationData(Data);
+    return R<void>::Success();
+  };
+
+  BIND_SYNC(clear_gnss_navigation_data) << [this]() -> R<void>
+  {
+    REQUIRE_CARLA_EPISODE();
+    Episode->GetGnssConstellation().ClearNavigationData();
+    return R<void>::Success();
+  };
+
+  BIND_SYNC(set_gnss_satellites) << [this]
+      (std::vector<cr::GnssSatellite> Satellites) -> R<void>
+  {
+    REQUIRE_CARLA_EPISODE();
+    std::string Error;
+    if (!Episode->GetGnssConstellation().SetDirectSatellites(
+            Satellites, Episode->GetGeoReference(), Error))
+    {
+      const FString Message = cr::ToFString(Error);
+      RESPOND_ERROR_FSTRING(Message);
+    }
+    return R<void>::Success();
+  };
+
+  BIND_SYNC(get_gnss_satellites) << [this]() -> R<std::vector<cr::GnssSatellite>>
+  {
+    REQUIRE_CARLA_EPISODE();
+    const auto &Constellation = Episode->GetGnssConstellation();
+    return Constellation.Describe(
+        Constellation.GpsTime(Episode->GetElapsedGameTime()), Episode->GetGeoReference());
+  };
+
+  BIND_SYNC(set_gnss_epoch) << [this](double UtcPosix) -> R<void>
+  {
+    REQUIRE_CARLA_EPISODE();
+    Episode->GetGnssConstellation().SetEpoch(UtcPosix);
+    return R<void>::Success();
+  };
+
+  BIND_SYNC(get_gnss_epoch) << [this]() -> R<double>
+  {
+    REQUIRE_CARLA_EPISODE();
+    return Episode->GetGnssConstellation().GetEpoch();
   };
 
   BIND_SYNC(get_actor_name) << [this](

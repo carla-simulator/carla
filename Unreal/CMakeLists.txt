@@ -85,6 +85,7 @@ set (
   png_static
   ${CARLA_PUGIXML_TARGET}
   rpc
+  rtklib
 )
 
 if (BUILD_PYTHON_API)

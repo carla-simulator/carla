@@ -9,6 +9,7 @@
 #include "carla/Buffer.h"
 #include "carla/BufferView.h"
 #include "carla/geom/Transform.h"
+#include "carla/ros2/GnssFixInfo.h"
 #include "carla/ros2/ROS2CallbackData.h"
 #include "carla/ros2/middleware/Middleware.h"
 #include "carla/ros2/middleware/MiddlewareConfig.h"
@@ -176,6 +177,7 @@ public:
       carla::streaming::detail::stream_id_type stream_id,
       const carla::geom::Transform sensor_transform,
       const carla::geom::GeoLocation &data,
+      const GnssFixInfo &fix,
       void *actor = nullptr);
   void ProcessDataFromIMU(
       uint64_t sensor_type,
@@ -263,7 +265,8 @@ public:
       const carla::geom::GeoLocation &data,
       const carla::geom::Transform &sensor_world_transform,
       const double mgrs_offset_position[3],
-      void *actor = nullptr);
+      void *actor = nullptr,
+      const std::array<double, 9> &position_covariance = {});
   // Vehicle odometry in CARLA's left-handed frame: the world transform and the
   // body-frame linear (m/s) and angular (rad/s) velocity. Ignored unless the
   // vehicle was registered with RegisterVehicle.
