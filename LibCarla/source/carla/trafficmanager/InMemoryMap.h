@@ -45,7 +45,7 @@ namespace bgi = boost::geometry::index;
   using WaypointPtr = carla::SharedPtr<cc::Waypoint>;
   using SimpleWaypointPtr = std::shared_ptr<SimpleWaypoint>;
   using NodeList = std::vector<SimpleWaypointPtr>;
-  using GeoGridId = crd::JuncId;
+  using GeoGridId = int64_t;
   using WorldMap = carla::SharedPtr<const cc::Map>;
 
   using Point3D = bg::model::point<float, 3, bg::cs::cartesian>;

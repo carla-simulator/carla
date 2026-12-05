@@ -21,7 +21,16 @@ namespace traffic_manager {
   namespace cc = carla::client;
   namespace cg = carla::geom;
   using WaypointPtr = carla::SharedPtr<cc::Waypoint>;
-  using GeoGridId = carla::road::JuncId;
+  /// Id of a geodesic grid (a stretch of a road segment or a whole junction), used by TrackTraffic.
+  using GeoGridId = int64_t;
+
+  /// Set on a junction's grid id so it never collides with a road segment grid id (32 bits).
+  inline constexpr GeoGridId JUNCTION_GEODESIC_GRID_FLAG = GeoGridId{1} << 32;
+
+  /// Geodesic grid id of the junction @a junction_id.
+  constexpr GeoGridId JunctionGeodesicGridId(carla::road::JuncId junction_id) {
+    return JUNCTION_GEODESIC_GRID_FLAG | static_cast<uint32_t>(junction_id);
+  }
   enum class RoadOption : uint8_t {
     Void = 0,
     Left = 1,
@@ -104,12 +113,15 @@ namespace traffic_manager {
     /// This method is used to get the closest right waypoint for a lane change.
     SimpleWaypointPtr GetRightWaypoint();
 
-    /// Accessor methods for geodesic grid id.
+    /// Accessors for the geodesic grid id; the getter resolves junction waypoints to the junction's grid.
     void SetGeodesicGridId(GeoGridId _geodesic_grid_id);
     GeoGridId GetGeodesicGridId();
 
+    /// Grid id as set by SetGeodesicGridId(), without resolving junctions.
+    GeoGridId GetSegmentGeodesicGridId() const;
+
     /// Method to retreive junction id of the waypoint.
-    GeoGridId GetJunctionId() const;
+    carla::road::JuncId GetJunctionId() const;
 
     /// Calculates the distance from the object's waypoint to the passed
     /// location.
