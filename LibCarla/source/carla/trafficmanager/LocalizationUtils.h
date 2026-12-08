@@ -28,7 +28,7 @@ namespace traffic_manager {
   using ActorIdSet = std::unordered_set<ActorId>;
   using SimpleWaypointPtr = std::shared_ptr<SimpleWaypoint>;
   using Buffer = std::deque<SimpleWaypointPtr>;
-  using GeoGridId = int64_t;
+  using GeoGridId = carla::road::JuncId;
   using constants::Map::MAP_RESOLUTION;
   using constants::Map::INV_MAP_RESOLUTION;
 

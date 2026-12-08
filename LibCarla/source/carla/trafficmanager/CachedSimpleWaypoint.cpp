@@ -33,12 +33,7 @@ namespace traffic_manager {
       this->next_right_waypoint = simple_waypoint->GetRightWaypoint()->GetId();
     }
 
-    // Store the plain junction id or segment grid id; the junction flag is added at run time.
-    if (simple_waypoint->GetWaypoint()->IsJunction()) {
-      this->geodesic_grid_id = simple_waypoint->GetJunctionId();
-    } else {
-      this->geodesic_grid_id = static_cast<int32_t>(simple_waypoint->GetSegmentGeodesicGridId());
-    }
+    this->geodesic_grid_id = simple_waypoint->GetGeodesicGridId();
     this->is_junction = simple_waypoint->CheckJunction();
     this->road_option = static_cast<uint8_t>(simple_waypoint->GetRoadOption());
   }

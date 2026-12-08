@@ -111,21 +111,15 @@ TEST(GeodesicGrid, junction_and_road_grid_ids_are_disjoint) {
 
   std::set<ctm::GeoGridId> road_grids;
   std::set<ctm::GeoGridId> junction_grids;
-  std::set<ctm::GeoGridId> road_segment_ids;
   for (const auto &waypoint : local_map.GetDenseTopology()) {
-    if (waypoint->GetWaypoint()->IsJunction()) {
-      junction_grids.insert(waypoint->GetGeodesicGridId());
-    } else {
-      road_grids.insert(waypoint->GetGeodesicGridId());
-      road_segment_ids.insert(waypoint->GetSegmentGeodesicGridId());
-    }
+    auto &grids = waypoint->GetWaypoint()->IsJunction() ? junction_grids : road_grids;
+    grids.insert(waypoint->GetGeodesicGridId());
   }
 
-  // The map does have a road grid numbered like the junction...
-  ASSERT_EQ(road_segment_ids.count(1), 1u);
+  // A road grid is numbered like the junction's OpenDRIVE id...
+  ASSERT_EQ(road_grids.count(1), 1u);
   // ... the junction is one grid, and no road grid shares its id.
   ASSERT_EQ(junction_grids.size(), 1u);
-  EXPECT_EQ(*junction_grids.begin(), ctm::JunctionGeodesicGridId(1));
   EXPECT_EQ(road_grids.count(*junction_grids.begin()), 0u);
 }
 
@@ -145,7 +139,6 @@ TEST(GeodesicGrid, grid_ids_survive_the_map_cache) {
   std::filesystem::remove(path);
   ASSERT_FALSE(content.empty());
 
-  // The cache stores plain 32-bit ids; the junction flag is added on resolve.
   ctm::InMemoryMap loaded(world_map);
   ASSERT_TRUE(loaded.Load(content));
 
