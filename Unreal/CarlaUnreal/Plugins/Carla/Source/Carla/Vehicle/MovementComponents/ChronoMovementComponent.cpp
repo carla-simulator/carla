@@ -195,25 +195,72 @@ UERayCastTerrain::UERayCastTerrain(
     chrono::vehicle::ChVehicle* ChrVehicle)
     : CarlaVehicle(UEVehicle), ChronoVehicle(ChrVehicle) {}
 
+namespace
+{
+  // Down from the wheel point + 0.5 m: what the terrain searches below a point (cm).
+  constexpr double TerrainSearchDistance = 1000000.0;
+  // A gap in the ground is bridged from this far around the point (cm), in
+  // rings this far apart: about a tire's width (the sedan's is 24.5 cm).
+  // The gaps under road markings measure at most 20 cm on Town10HD_Opt.
+  constexpr double NearbyGroundRadius = 25.0;
+  constexpr double NearbyGroundRingStep = 5.0;
+  constexpr int NearbyGroundDirections = 8;
+  // Ground found beside the point counts only this far below it (cm), so a
+  // gap is not bridged to a road under a bridge.
+  constexpr double NearbyGroundMaxDrop = 150.0;
+
+  bool TraceDown(UWorld *World, const AActor *Ignored, const FVector &Start, double Distance, FHitResult &Hit)
+  {
+    FCollisionQueryParams CollisionQueryParams;
+    CollisionQueryParams.AddIgnoredActor(Ignored);
+    CollisionQueryParams.bReturnPhysicalMaterial = true;
+    return World->LineTraceSingleByChannel(
+        Hit,
+        Start,
+        Start + FVector(0, 0, -Distance),
+        ECC_GameTraceChannel2, // camera (any collision)
+        CollisionQueryParams,
+        FCollisionResponseParams());
+  }
+}
+
 std::pair<bool, FHitResult>
     UERayCastTerrain::GetTerrainProperties(const FVector &Location) const
 {
-  const double MaxDistance = 1000000;
-  FVector StartLocation = Location;
-  FVector EndLocation = Location + FVector(0,0,-1)*MaxDistance; // search downwards
   FHitResult Hit;
-  FCollisionQueryParams CollisionQueryParams;
-  CollisionQueryParams.AddIgnoredActor(CarlaVehicle);
-  CollisionQueryParams.bReturnPhysicalMaterial = true;
-  bool bDidHit = CarlaVehicle->GetWorld()->LineTraceSingleByChannel(
-      Hit,
-      StartLocation,
-      EndLocation,
-      ECC_GameTraceChannel2, // camera (any collision)
-      CollisionQueryParams,
-      FCollisionResponseParams()
-  );
+  const bool bDidHit = TraceDown(CarlaVehicle->GetWorld(), CarlaVehicle, Location, TerrainSearchDistance, Hit);
   return std::make_pair(bDidHit, Hit);
+}
+
+std::pair<bool, FHitResult>
+    UERayCastTerrain::FindNearbyGround(const FVector &Location) const
+{
+  // The nearest ring with ground wins; within it the highest hit, which is the
+  // edge a tire spanning the gap rests on.
+  UWorld *World = CarlaVehicle->GetWorld();
+  for (double Radius = NearbyGroundRingStep; Radius <= NearbyGroundRadius; Radius += NearbyGroundRingStep)
+  {
+    bool bFound = false;
+    FHitResult Best;
+    for (int i = 0; i < NearbyGroundDirections; ++i)
+    {
+      const double Angle = 2.0 * PI * i / NearbyGroundDirections;
+      const FVector Start = Location + FVector(Radius * FMath::Cos(Angle), Radius * FMath::Sin(Angle), 0.0);
+      FHitResult Hit;
+      // Location is 0.5 m above the wheel point.
+      if (TraceDown(World, CarlaVehicle, Start, 50.0 + NearbyGroundMaxDrop, Hit) &&
+          (!bFound || Hit.Location.Z > Best.Location.Z))
+      {
+        Best = Hit;
+        bFound = true;
+      }
+    }
+    if (bFound)
+    {
+      return std::make_pair(true, Best);
+    }
+  }
+  return std::make_pair(false, FHitResult());
 }
 
 void UERayCastTerrain::GetProperties(
@@ -224,15 +271,21 @@ void UERayCastTerrain::GetProperties(
     float& friction) const
 {
   // One trace from slightly above answers every query; Chrono 10 tires also read the contact point.
-  FVector Location = ChronoToUE4Location(loc + ChVector3d(0,0,0.5));
+  const FVector Location = ChronoToUE4Location(loc + ChVector3d(0,0,0.5));
   auto point_pair = GetTerrainProperties(Location);
+  if (!point_pair.first)
+  {
+    point_pair = FindNearbyGround(Location);
+  }
   if (point_pair.first)
   {
-    point = UE4LocationToChrono(point_pair.second.Location);
-    height = point.z();
-    normal = UE4DirectionToChrono(point_pair.second.Normal);
+    const FHitResult &Hit = point_pair.second;
+    // The ground under loc itself, also when it was found beside it.
+    height = UE4LocationToChrono(Hit.Location).z();
+    point = ChVector3d(loc.x(), loc.y(), height);
+    normal = UE4DirectionToChrono(Hit.Normal);
     // Use the surface's Chaos friction, which Chrono's tires scale their grip by.
-    const UPhysicalMaterial* Material = point_pair.second.PhysMaterial.Get();
+    const UPhysicalMaterial* Material = Hit.PhysMaterial.Get();
     friction = Material ? Material->Friction : DefaultFriction;
     return;
   }

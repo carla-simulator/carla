@@ -44,6 +44,9 @@ public:
   UERayCastTerrain(ACarlaWheeledVehicle* UEVehicle, chrono::vehicle::ChVehicle* ChrVehicle);
 
   std::pair<bool, FHitResult> GetTerrainProperties(const FVector &Location) const;
+  // The ground under a point whose own trace found none: road markings leave
+  // gaps in the road's collision that are narrower than a tire.
+  std::pair<bool, FHitResult> FindNearbyGround(const FVector &Location) const;
   virtual double GetHeight(const chrono::ChVector3d& loc) const override;
   virtual chrono::ChVector3d GetPoint(const chrono::ChVector3d& loc) const override;
   virtual chrono::ChVector3d GetNormal(const chrono::ChVector3d& loc) const override;
