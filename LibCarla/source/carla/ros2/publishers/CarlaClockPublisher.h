@@ -27,8 +27,6 @@ public:
 
   CarlaClockPublisher(const CarlaClockPublisher &) = delete;
   CarlaClockPublisher &operator=(const CarlaClockPublisher &) = delete;
-  CarlaClockPublisher(CarlaClockPublisher &&) noexcept = default;
-  CarlaClockPublisher &operator=(CarlaClockPublisher &&) noexcept = default;
 
   bool Publish() override;
   bool Write(std::int32_t seconds, std::uint32_t nanoseconds);

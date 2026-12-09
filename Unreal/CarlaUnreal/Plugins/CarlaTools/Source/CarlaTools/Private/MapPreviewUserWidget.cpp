@@ -103,7 +103,7 @@ void UMapPreviewUserWidget::RenderMap(FString Latitude, FString Longitude, FStri
           Region.Height = Texture->GetSizeY();
 
           FTexture2DResource* Resource = (FTexture2DResource*)Texture->GetResource();
-          RHIUpdateTexture2D(Resource->GetTexture2DRHI(), 0, Region, Region.Width * sizeof(uint8_t) * 4, &NewData[0]);
+          InRHICmdList.UpdateTexture2D(Resource->GetTexture2DRHI(), 0, Region, Region.Width * sizeof(uint8_t) * 4, &NewData[0]);
         }
       );
     }
