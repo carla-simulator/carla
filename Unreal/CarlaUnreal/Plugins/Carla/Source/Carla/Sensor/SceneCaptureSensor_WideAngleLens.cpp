@@ -117,10 +117,7 @@ ASceneCaptureSensor_WideAngleLens::ASceneCaptureSensor_WideAngleLens(const FObje
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.TickGroup = TG_PrePhysics;
 
-    using ProjectionMatrixType = std::conditional_t<
-        (bool)ERHIZBuffer::IsInverted,
-        FReversedZPerspectiveMatrix,
-        FPerspectiveMatrix>;
+    using ProjectionMatrixType = FReversedZPerspectiveMatrix;
 
     constexpr auto Deg2Rad = (PI / 180.0F);
     constexpr auto FOV = 90.0F * Deg2Rad;
