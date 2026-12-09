@@ -71,7 +71,7 @@ namespace detail {
       }
     }
     if(result) {
-      carla::traffic_manager::TrafficManager::Tick();
+      carla::traffic_manager::TrafficManager::Tick(frame, timeout);
     }
 
     return result;

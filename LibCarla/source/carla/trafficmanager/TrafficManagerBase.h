@@ -8,6 +8,7 @@
 
 #include <memory>
 #include <tuple>
+#include "carla/Time.h"
 #include "carla/client/Actor.h"
 #include "carla/trafficmanager/SimpleWaypoint.h"
 
@@ -130,6 +131,9 @@ public:
 
   /// Method to provide synchronous tick
   virtual bool SynchronousTick() = 0;
+
+  /// Blocks until the client this TM reads its snapshots from has received @a frame.
+  virtual void WaitForFrame(uint64_t /*frame*/, time_duration /*timeout*/) {}
 
   /// Get carla episode information
   virtual  carla::client::detail::EpisodeProxy& GetEpisodeProxy() = 0;
