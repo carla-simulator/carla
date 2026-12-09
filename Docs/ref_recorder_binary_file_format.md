@@ -98,6 +98,9 @@ Most packets hold a record count (`uint16`) followed by that many fixed-size rec
 
 Use an **id** over 100 for custom packets of your own, because this list keeps growing.
 
+!!! Note
+    The file does not use one unit system. Locations, sizes and the walker and biker speeds are in Unreal units: centimetres and centimetres per second. The linear velocity of the [Kinematics](#packet-12-kinematics) packet is the exception, in metres per second. Angles are in degrees. Each table below gives the unit of every field. The Python API works in metres and metres per second, so a value read from the file can differ from the one the API returned by a factor of 100.
+
 ### Packet 0 - Frame Start
 
 This packet marks the start of a new frame, and it will be the first one to start each frame.
@@ -274,7 +277,7 @@ that is used in the animation.
 | --- | --- | --- |
 | `uint16` | total | Number of records that follow. |
 | `uint32` | id | Per record: the walker. |
-| `float` | speed | Walker speed, used to drive its animation. |
+| `float` | speed | Walker speed, in centimetres per second (Unreal units), used to drive its animation. [`carla.WalkerControl.speed`](python_api.md#carla.WalkerControl.speed) is in metres per second, so a walker given a speed of 1.2 is recorded as 120. |
 
 ### Packet 10 - Vehicle light
 
@@ -294,7 +297,7 @@ The lights of the map, those the [light manager](python_api.md#carla.LightManage
 | --- | --- | --- |
 | `uint16` | total | Number of records that follow. |
 | `int32` | id | Per record: the light. |
-| `float` | intensity | Light intensity. |
+| `float` | intensity | Light intensity, in lumens. |
 | `float` &times; 4 | color | Linear RGBA. |
 | `bool` | on | Whether the light is on. |
 | `uint8` | type | Light group: street, building, other. |
@@ -307,8 +310,8 @@ Linear and angular velocity of each actor. Recorded only with `additional_data`.
 | --- | --- | --- |
 | `uint16` | total | Number of records that follow. |
 | `uint32` | id | Per record: the actor. |
-| `double` &times; 3 | linear velocity | In centimetres per second. |
-| `double` &times; 3 | angular velocity | In degrees per second. |
+| `double` &times; 3 | linear velocity | World frame, in metres per second. Unlike the locations, this field is not in Unreal units. |
+| `double` &times; 3 | angular velocity | World frame, in degrees per second. |
 
 ### Packet 13 - Bounding box
 
@@ -318,8 +321,8 @@ The bounding box of each actor, written in the frame the actor is created. Recor
 | --- | --- | --- |
 | `uint16` | total | Number of records that follow. |
 | `uint32` | id | Per record: the actor. |
-| `double` &times; 3 | origin | Centre of the box, relative to the actor. |
-| `double` &times; 3 | extension | Half-size of the box. |
+| `double` &times; 3 | origin | Centre of the box relative to the actor, in centimetres. |
+| `double` &times; 3 | extension | Half-size of the box, in centimetres. |
 
 ### Packet 14 - Platform time
 
@@ -337,7 +340,7 @@ The full [`carla.VehiclePhysicsControl`](python_api.md#carla.VehiclePhysicsContr
 | --- | --- | --- |
 | `uint16` | total | Number of records that follow. |
 | `uint32` | id | Per record: the vehicle. |
-| &mdash; | physics control | Every field of the physics control, in the order of the struct, ending with the per-wheel controls. Records are not fixed size, because the number of wheels and the length of the curves vary. |
+| &mdash; | physics control | Every field of the physics control, in the order of the struct, ending with the per-wheel controls. Records are not fixed size, because the number of wheels and the length of the curves vary. The values are the ones `get_physics_control()` returns, in the same units. |
 
 ### Packet 16 - Traffic light time
 
@@ -359,8 +362,8 @@ The trigger volume of each traffic sign, written in the frame the sign is create
 | --- | --- | --- |
 | `uint16` | total | Number of records that follow. |
 | `uint32` | id | Per record: the traffic sign. |
-| `double` &times; 3 | origin | Centre of the volume, relative to the sign. |
-| `double` &times; 3 | extension | Half-size of the volume. |
+| `double` &times; 3 | origin | Centre of the volume in world coordinates, in centimetres. Unlike the bounding box, it is not relative to the actor. |
+| `double` &times; 3 | extension | Half-size of the volume, in centimetres. |
 
 ### Packet 18 - Frame counter
 
@@ -380,8 +383,8 @@ The full skeleton pose of each pedestrian. Recorded only with `additional_data`,
 | `uint32` | id | Per walker: the pedestrian. |
 | `uint16` | bones | Number of bones for this walker. |
 | `string` | name | Per bone: its name. |
-| `double` &times; 3 | location | Bone location, relative to the walker. |
-| `double` &times; 3 | rotation | Bone rotation as roll, pitch, yaw. |
+| `double` &times; 3 | location | Bone location relative to its parent bone, in centimetres. |
+| `double` &times; 3 | rotation | Bone rotation relative to its parent bone, as roll, pitch, yaw in degrees. |
 
 ### Packet 20 - Visual time
 
@@ -412,8 +415,8 @@ The rider's animation state on a bicycle or motorcycle.
 | --- | --- | --- |
 | `uint16` | total | Number of records that follow. |
 | `uint32` | id | Per record: the vehicle. |
-| `float` | forward speed | Speed used to drive the rider's animation. |
-| `float` | engine rotation | Engine rotation used for the same. |
+| `float` | forward speed | Forward speed of the vehicle, in centimetres per second (Unreal units), used to drive the rider's animation. |
+| `float` | engine rotation | Engine speed as a fraction of its maximum, from 0 to 1, used for the same. |
 
 ### Packet 23 - Vehicle door
 
@@ -433,7 +436,7 @@ The weather parameters, written when the weather is set and whenever it changes.
 | Type | Field | Description |
 | --- | --- | --- |
 | `uint16` | total | Number of records that follow. |
-| `float` &times; 14 | parameters | Cloudiness, precipitation, precipitation deposits, wind intensity, sun azimuth, sun altitude, fog density, fog distance, fog falloff, wetness, scattering intensity, Mie scattering scale, Rayleigh scattering scale and dust storm, in that order. |
+| `float` &times; 14 | parameters | Cloudiness, precipitation, precipitation deposits, wind intensity, sun azimuth, sun altitude, fog density, fog distance, fog falloff, wetness, scattering intensity, Mie scattering scale, Rayleigh scattering scale and dust storm, in that order. The values and units are those of [`carla.WeatherParameters`](python_api.md#carla.WeatherParameters): the sun angles in degrees, the fog distance in metres, and most of the others from 0 to 100. |
 
 ---
 ## Frame layout

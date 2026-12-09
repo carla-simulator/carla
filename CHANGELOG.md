@@ -370,6 +370,7 @@
 * Fixed code examples that failed when run, in the Python API reference snippets and in `core_actors.md`, `adv_traffic_manager.md`, `ref_sensors.md` and `tuto_G_bounding_boxes.md`.
 * Fixed broken links in the documentation: the SYNKROTRON page on the home page, the build guides in the contribution guidelines and the colliders tutorial, and Python API links in three tutorials.
 * Fixed typos in `README.md`.
+* **Fixed the units in the recorder file format reference** (#10465): the Kinematics linear velocity is stored in m/s, not cm/s, and the trigger volume origin is in world coordinates, not relative to the sign. Walker bones are relative to their parent bone. Every physical field now gives its unit, including the walker and biker speeds, which are in cm/s while `carla.WalkerControl.speed` is in m/s.
 
 ## CARLA 0.10.0
 
