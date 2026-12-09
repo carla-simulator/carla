@@ -31,7 +31,7 @@ namespace PropAttributes {
 
 static FString PropSizeTypeToString(EPropSize PropSizeType)
 {
-  const UEnum *ptr = FindObject<UEnum>(nullptr, TEXT("/Script/Carla.EPropSize"), true);
+  const UEnum *ptr = FindObject<UEnum>(nullptr, TEXT("/Script/Carla.EPropSize"), EFindObjectFlags::ExactClass);
   if (!ptr)
   {
     return FString("unknown");
@@ -41,7 +41,7 @@ static FString PropSizeTypeToString(EPropSize PropSizeType)
 
 static EPropSize StringToPropSizeType(FString PropSize)
 {
-  const UEnum *EnumPtr = FindObject<UEnum>(nullptr, TEXT("/Script/Carla.EPropSize"), true);
+  const UEnum *EnumPtr = FindObject<UEnum>(nullptr, TEXT("/Script/Carla.EPropSize"), EFindObjectFlags::ExactClass);
   if (EnumPtr)
   {
     return (EPropSize) EnumPtr->GetIndexByName(FName(*PropSize));
