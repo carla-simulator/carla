@@ -11,10 +11,11 @@
 #   PYTHON         interpreter whose python3 imports carla (default python3)
 #
 # NOTE: the recorder writes its .log on the SERVER's filesystem. A relative name
-# lands under the server's CarlaUE4/Saved/ directory; pass an absolute path to
+# lands under the server's CarlaUnreal/Saved/ directory (CarlaUE4/Saved/ on a
+# UE4 server); pass an absolute path to
 # control where it goes. On a remote server the file is on that machine, not here.
 
-set -euo pipefail
+# Sets no shell options: this file is sourced.
 
 # Paths the install skills recorded, for keys with no value yet; an exported
 # variable still wins. See Skills/_common/env_common.sh.

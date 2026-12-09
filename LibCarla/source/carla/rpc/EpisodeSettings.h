@@ -20,6 +20,20 @@
 namespace carla {
 namespace rpc {
 
+  /// How the server builds the world snapshot it sends every tick: always whole, or as a delta when it can.
+  enum class SnapshotBuilderType : uint8_t {
+    Whole = 0u,
+    Delta = 1u
+  };
+
+} // namespace rpc
+} // namespace carla
+
+MSGPACK_ADD_ENUM(carla::rpc::SnapshotBuilderType);
+
+namespace carla {
+namespace rpc {
+
   class EpisodeSettings {
   public:
 
@@ -51,10 +65,14 @@ namespace rpc {
 
     bool adjust_signs_height_to_ground = false;
 
+    bool deterministic_collisions = false;
+
+    SnapshotBuilderType snapshot_builder = SnapshotBuilderType::Delta;
+
     MSGPACK_DEFINE_ARRAY(synchronous_mode, no_rendering_mode, fixed_delta_seconds, substepping,
         max_substep_delta_time, max_substeps, max_culling_distance, deterministic_ragdolls,
         tile_stream_distance, actor_active_distance, spectator_as_ego,
-        adjust_signs_height_to_ground);
+        adjust_signs_height_to_ground, deterministic_collisions, snapshot_builder);
 
     // =========================================================================
     // -- Constructors ---------------------------------------------------------
@@ -74,7 +92,9 @@ namespace rpc {
         float tile_stream_distance = 3000.f,
         float actor_active_distance = 2000.f,
         bool spectator_as_ego = true,
-        bool adjust_signs_height_to_ground = false)
+        bool adjust_signs_height_to_ground = false,
+        bool deterministic_collisions = false,
+        SnapshotBuilderType snapshot_builder = SnapshotBuilderType::Delta)
       : synchronous_mode(synchronous_mode),
         no_rendering_mode(no_rendering_mode),
         fixed_delta_seconds(
@@ -87,7 +107,9 @@ namespace rpc {
         tile_stream_distance(tile_stream_distance),
         actor_active_distance(actor_active_distance),
         spectator_as_ego(spectator_as_ego),
-        adjust_signs_height_to_ground(adjust_signs_height_to_ground) {}
+        adjust_signs_height_to_ground(adjust_signs_height_to_ground),
+        deterministic_collisions(deterministic_collisions),
+        snapshot_builder(snapshot_builder) {}
 
     // =========================================================================
     // -- Comparison operators -------------------------------------------------
@@ -106,7 +128,9 @@ namespace rpc {
           (tile_stream_distance == rhs.tile_stream_distance) &&
           (actor_active_distance == rhs.actor_active_distance) &&
           (spectator_as_ego == rhs.spectator_as_ego) &&
-          (adjust_signs_height_to_ground == rhs.adjust_signs_height_to_ground);
+          (adjust_signs_height_to_ground == rhs.adjust_signs_height_to_ground) &&
+          (deterministic_collisions == rhs.deterministic_collisions) &&
+          (snapshot_builder == rhs.snapshot_builder);
     }
 
     bool operator!=(const EpisodeSettings &rhs) const {
@@ -132,7 +156,9 @@ namespace rpc {
             Settings.TileStreamingDistance,
             Settings.ActorActiveDistance,
             Settings.SpectatorAsEgo,
-            Settings.bAdjustSignsHeightToGround) {
+            Settings.bAdjustSignsHeightToGround,
+            Settings.bDeterministicCollisions,
+            static_cast<SnapshotBuilderType>(Settings.SnapshotBuilder)) {
       constexpr float CMTOM = 1.f/100.f;
       tile_stream_distance = CMTOM * Settings.TileStreamingDistance;
       actor_active_distance = CMTOM * Settings.ActorActiveDistance;
@@ -155,6 +181,8 @@ namespace rpc {
       Settings.ActorActiveDistance = MTOCM * actor_active_distance;
       Settings.SpectatorAsEgo = spectator_as_ego;
       Settings.bAdjustSignsHeightToGround = adjust_signs_height_to_ground;
+      Settings.bDeterministicCollisions = deterministic_collisions;
+      Settings.SnapshotBuilder = static_cast<ESnapshotBuilderType>(snapshot_builder);
 
       return Settings;
     }

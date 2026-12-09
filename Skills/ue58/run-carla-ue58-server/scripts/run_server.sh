@@ -6,7 +6,7 @@
 #   bash run_server.sh package [MAP]       the packaged shipping server
 #   bash run_server.sh editor              open the full editor (interactive)
 #   bash run_server.sh probe               connect a client and report
-#   bash run_server.sh stop                stop any CARLA server
+#   bash run_server.sh stop                stop the server on PORT (STOP_ALL=1: every CARLA server)
 #
 # Env: PORT=2000  TM_PORT=8000  ROS2=1  RMW=fastdds|cyclonedds|zenoh  ROS_DOMAIN_ID=
 #      OFFSCREEN=1 (default for game/package)  NULLRHI=1  QUALITY=Low|Epic
@@ -33,6 +33,41 @@ COMM_EDITOR="UnrealEditor"
 
 port_busy() { (echo >"/dev/tcp/127.0.0.1/$1") >/dev/null 2>&1; }
 
+# PIDs of CARLA server processes listening on TCP port $1, none if the port is free or held by something else.
+server_pids_on_port() {
+  local pids="" p name
+  if carla_is_windows; then
+    pids="$(netstat -ano 2>/dev/null | tr -d '\r' | awk -v port=":$1" '$1 == "TCP" && $4 == "LISTENING" && $2 ~ port"$" {print $5}' | sort -u)"
+  else
+    pids="$(ss -ltnpH "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u)"
+    # ss shows no pid for another user's process; the command line still names the port.
+    [ -n "${pids}" ] || pids="$(pgrep -f -- "-carla-rpc-port=$1( |$)" 2>/dev/null | sort -u)"
+  fi
+  for p in ${pids}; do
+    if carla_is_windows; then
+      name="$(MSYS_NO_PATHCONV=1 tasklist /FI "PID eq ${p}" /FO CSV /NH 2>/dev/null | tr -d '\r' | cut -s -d'"' -f2)"
+    else
+      name="$(cat "/proc/${p}/comm" 2>/dev/null)"
+    fi
+    case "${name}" in
+      "${COMM_PKG}"*|"${COMM_EDITOR}"*|CarlaUnreal*) echo -n "${p} " ;;
+      *) echo "[run] port $1 is held by pid ${p} (${name:-unknown}), not a CARLA server: leaving it" >&2 ;;
+    esac
+  done
+}
+
+kill_pids() {
+  local sig="$1"; shift
+  local p
+  for p in "$@"; do
+    if carla_is_windows; then
+      MSYS_NO_PATHCONV=1 taskkill /F /T /PID "${p}" >/dev/null 2>&1 || true
+    else
+      kill "-${sig}" "${p}" 2>/dev/null || true
+    fi
+  done
+}
+
 preflight_ports() {
   local blocked=0
   for p in "${PORT}" "$(( PORT + 1 ))" "$(( PORT + 2 ))"; do
@@ -44,7 +79,7 @@ preflight_ports() {
   if [ "${blocked}" -eq 1 ]; then
     echo "  CARLA needs the RPC port and the two streaming ports above it." >&2
     echo "  Either stop the running server:" >&2
-    echo "      bash run_server.sh stop" >&2
+    echo "      PORT=${PORT} bash run_server.sh stop" >&2
     echo "  or run this one on different ports:" >&2
     echo "      PORT=3000 bash run_server.sh ${MODE}   (+ CARLA_PORT=3000 for clients)" >&2
     echo "  Launching anyway ends in 'bind: Address already in use' then Signal 11." >&2
@@ -118,7 +153,13 @@ launch() {
     # and when that goes away it dies with 'close: Bad file descriptor' followed
     # by Signal 11. setsid + nohup + </dev/null detaches it properly.
     local log="${TMPDIR:-/tmp}/carla-ue58-${PORT}.log"
-    setsid nohup "$@" >"${log}" 2>&1 </dev/null &
+    if command -v setsid >/dev/null 2>&1; then
+      setsid nohup "$@" >"${log}" 2>&1 </dev/null &
+    else
+      # Git Bash has no setsid; nohup plus disown is the closest it gets.
+      nohup "$@" >"${log}" 2>&1 </dev/null &
+      disown
+    fi
     echo "[run] detached, pid $!, log ${log}"
     wait_ready
   else
@@ -145,9 +186,9 @@ case "${MODE}" in
 
 detect)
   echo "== What can run here =="
-  P="$(carla_ue58_package_sh)"
-  [ -n "${P}" ] && echo "  package : ${P}" || echo "  package : none built (package-carla-ue58)"
-  EB="${CARLA_UNREAL_ENGINE_PATH}/Engine/Binaries/Linux/UnrealEditor"
+  P="$(carla_ue58_package_launcher)"
+  [ -n "${P}" ] && echo "  package : ${P}" || echo "  package : none built (package-carla-ue58), none named by CARLA_TARGET/CARLA_PACKAGE_ROOT"
+  EB="${CARLA_UNREAL_ENGINE_PATH}/Engine/Binaries/$(carla_ue58_platform)/UnrealEditor$(carla_ue58_exe)"
   UPROJ="${CARLA_UE58_ROOT}/Unreal/CarlaUnreal/CarlaUnreal.uproject"
   if [ -x "${EB}" ] && [ -f "${UPROJ}" ]; then
     echo "  editor  : ${EB}"
@@ -157,7 +198,7 @@ detect)
   fi
   # The uncooked Development game target cannot start: it is built to load COOKED
   # content and the tree has none, so it dies on the missing global shader cache.
-  SGB="${CARLA_UE58_ROOT}/Unreal/CarlaUnreal/Binaries/Linux/CarlaUnreal"
+  SGB="${CARLA_UE58_ROOT}/Unreal/CarlaUnreal/Binaries/$(carla_ue58_platform)/CarlaUnreal$(carla_ue58_exe)"
   [ -x "${SGB}" ] && echo "  NOTE    : ${SGB} exists but CANNOT start ('built to load COOKED content')"
   echo
   echo "== Ports =="
@@ -179,7 +220,7 @@ game)
   # binary with -game. nurec/README.md recommends the standalone game binary,
   # which cannot start (see detect).
   preflight_ports
-  EB="${CARLA_UNREAL_ENGINE_PATH}/Engine/Binaries/Linux/UnrealEditor"
+  EB="${CARLA_UNREAL_ENGINE_PATH}/Engine/Binaries/$(carla_ue58_platform)/UnrealEditor$(carla_ue58_exe)"
   UPROJ="${CARLA_UE58_ROOT}/Unreal/CarlaUnreal/CarlaUnreal.uproject"
   [ -x "${EB}" ] || { echo "ERROR ${EB} missing — build the engine" >&2; exit 3; }
   [ -f "${UPROJ}" ] || { echo "ERROR ${UPROJ} missing" >&2; exit 3; }
@@ -192,23 +233,18 @@ game)
 
 package)
   preflight_ports
-  P="$(carla_ue58_package_sh)"
-  [ -n "${P}" ] || { echo "ERROR no package built — see package-carla-ue58" >&2; exit 3; }
+  P="$(carla_ue58_package_launcher)"
+  [ -n "${P}" ] || { echo "ERROR no package built — see package-carla-ue58, or point CARLA_PACKAGE_ROOT at an extracted one" >&2; exit 3; }
   common_args
   CMD=("${P}")
   [ -n "${MAP}" ] && CMD+=("${MAP}")
   CMD+=("${ARGS[@]}")
-  # Measured on this branch, not assumed: a client DOES connect to a packaged
-  # server and get_world(), spawning and navigation all work. What is broken is
-  # map DISCOVERY and switching — get_available_maps() returns [] because
-  # GetAllMapNames() uses a raw FindFilesRecursive("*.umap") that cannot see
-  # inside a .pak. Small maps still load by name; large ones do not.
-  echo "[run] NOTE packaged server limitations (measured on ue58-dev):"
-  echo "[run]   get_available_maps() returns []            (0 vs 29 in game mode)"
-  echo "[run]   load_world('Town12'/'Town13') FAILS        (large/World Partition maps)"
-  echo "[run]   load_world('Town_C'/'Town10HD_Opt') works  (small maps, by exact name)"
-  echo "[run]   get_world/spawn/navigation all work        (contrary to the older report)"
-  echo "[run]   use 'game' mode when you need map switching or discovery."
+  # Measured 2026-10-26 on ue58-dev: map discovery reads the AssetRegistry
+  # (da94ed2b7), so get_available_maps() lists the cooked maps and load_world()
+  # loads them, Town12 included. The map argument was ignored (booted
+  # Town10HD_Opt); switch with load_world() after connecting.
+  echo "[run] NOTE packaged server: only the cooked maps exist (CARLA_MAPS_TO_COOK)."
+  echo "[run]   the map argument may be ignored; call load_world() after connecting."
   launch "packaged shipping server" "${CMD[@]}"
   ;;
 
@@ -235,7 +271,9 @@ try:
     sv, cv = c.get_server_version(), c.get_client_version()
 except Exception as e:
     sys.exit(f"FAIL no server at {host}:{port} ({e})")
-print(f"PASS server {sv} / client {cv}" + ("" if sv == cv else "   <-- MISMATCH"))
+# A source-built server appends its commit (1.0-fe0178f89) to the release the
+# wheel reports (1.0); only the release part has to agree.
+print(f"PASS server {sv} / client {cv}" + ("" if sv.split('-')[0] == cv.split('-')[0] else "   <-- MISMATCH"))
 t0 = time.time()
 try:
     w = c.get_world()
@@ -260,19 +298,37 @@ PY
   ;;
 
 stop)
-  STOPPED=0
-  for comm in "${COMM_PKG}" "${COMM_EDITOR}"; do
-    if pgrep -x "${comm}" >/dev/null 2>&1; then
-      echo "[run] stopping ${comm} ($(pgrep -x "${comm}" | tr '\n' ' '))"
-      pkill -x "${comm}"
-      STOPPED=1
+  if carla_is_windows; then
+    # The packaged CarlaUnreal.exe is a launcher; the server is its child.
+    NAMES=(CarlaUnreal-Win64-Shipping.exe CarlaUnreal.exe UnrealEditor.exe)
+  else
+    NAMES=("${COMM_PKG}" "${COMM_EDITOR}")
+  fi
+  if [ "${STOP_ALL:-0}" = "1" ]; then
+    STOPPED=0
+    for comm in "${NAMES[@]}"; do
+      if PIDS="$(carla_proc_find "${comm}")"; then
+        echo "[run] STOP_ALL=1: stopping every ${comm} (${PIDS})"
+        carla_proc_kill "${comm}"
+        STOPPED=1
+      fi
+    done
+    [ "${STOPPED}" -eq 0 ] && echo "[run] no CARLA server process found"
+  else
+    # Only the server holding PORT: other servers on this machine (parallel tests, agents) keep running.
+    PIDS="$(server_pids_on_port "${PORT}")"
+    if [ -z "${PIDS}" ]; then
+      echo "[run] no CARLA server listening on port ${PORT} (set PORT=, or STOP_ALL=1 to stop every server)"
+      exit 0
     fi
-  done
-  [ "${STOPPED}" -eq 0 ] && echo "[run] no CARLA server process found"
+    echo "[run] stopping the server on port ${PORT} (pid ${PIDS})"
+    kill_pids TERM ${PIDS}
+  fi
   # The port is what other launches collide with, so wait on the port rather than
   # on the process.
-  for _ in $(seq 1 30); do
+  for i in $(seq 1 30); do
     port_busy "${PORT}" || { echo "[run] port ${PORT} released"; exit 0; }
+    [ "${i}" -eq 20 ] && [ -n "${PIDS:-}" ] && { echo "[run] still up after 20s, sending KILL"; kill_pids KILL ${PIDS}; }
     sleep 1
   done
   echo "[run] port ${PORT} still held after 30s — check for a stuck process" >&2

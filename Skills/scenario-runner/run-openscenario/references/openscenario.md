@@ -65,8 +65,9 @@ CARLA-specific controllers live in
 
 Select one with `<ObjectController><CatalogReference>` /
 `<Controller><Properties><Property name="module" value="..."/>`. See
-`srunner/examples/OscControllerExample.xosc` and
-`srunner/examples/catalogs/ControllerCatalog.xosc`.
+`srunner/osc_examples/OscControllerExample.xosc` and
+`srunner/osc_examples/catalogs/ControllerCatalog.xosc` (under `srunner/examples/`
+on `master`).
 
 An entity with `external_control` will not move unless you drive it —
 `manual_control.py -a --rolename=hero` or a route agent.
@@ -81,7 +82,7 @@ An entity with `external_control` will not move unless you drive it —
   raising, which is why a file can load and then do nothing.
 - Timeout is hard-coded to `100000` s in `scenario_runner.py`, so a stalled OSC run
   hangs rather than failing.
-- `.xosc`/`.osc` examples moved to `srunner/osc_examples/` on `ue5-master`.
+- `.xosc`/`.osc` examples moved to `srunner/osc_examples/` on `ue5-master` and `ue58-dev`.
 
 ## OpenSCENARIO 2.0 (`.osc`)
 

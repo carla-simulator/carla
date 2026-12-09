@@ -11,7 +11,6 @@
 #include "Carla/Autoware/Game/AutowareWorldSettings.h"
 #include "Carla/Game/CarlaEpisode.h"
 #include "Carla/Game/CarlaStatics.h"
-#include "Carla/MapGen/LargeMapManager.h"
 
 #include <util/disable-ue4-macros.h>
 #include "carla/geom/Vector3D.h"
@@ -45,13 +44,7 @@ void AAutowareGnssSensor::PostPhysTick(UWorld *World, ELevelTick TickType, float
 {
   TRACE_CPUPROFILER_EVENT_SCOPE(AAutowareGnssSensor::PostPhysTick);
 
-  FVector ActorLocation = GetActorLocation();
-  ALargeMapManager * LargeMap = UCarlaStatics::GetLargeMapManager(GetWorld());
-  if (LargeMap)
-  {
-    ActorLocation = LargeMap->LocalToGlobalLocation(ActorLocation);
-  }
-  carla::geom::Location Location = ActorLocation;
+  carla::geom::Location Location = GetActorLocation();
   carla::geom::GeoLocation CurrentLocation = CurrentGeoProjection.TransformToGeoLocation(Location);
 
   LatitudeValue = CurrentLocation.latitude;
@@ -218,4 +211,20 @@ bool AAutowareGnssSensor::IsNoiseErrorEnabled() const
 void AAutowareGnssSensor::SetNoiseErrorActive(const bool bEnabled)
 {
   bApplyNoiseError = bEnabled;
+}
+
+void AAutowareGnssSensor::GetMirrorState(carla::multigpu::SensorState &State) const
+{
+  if (RandomEngine != nullptr)
+  {
+    State.random_engine = RandomEngine->GetState();
+  }
+}
+
+void AAutowareGnssSensor::SetMirrorState(const carla::multigpu::SensorState &State)
+{
+  if (State.random_engine && (RandomEngine != nullptr))
+  {
+    RandomEngine->SetState(*State.random_engine);
+  }
 }

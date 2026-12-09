@@ -40,6 +40,12 @@ carla_option (
 )
 
 carla_option (
+  BUILD_LIBCARLA_MULTIGPU_TESTS
+  "Build the Multi-GPU LibCarla tests (test_multigpu_*). Off for now while the Multi-GPU work stabilises."
+  OFF
+)
+
+carla_option (
   ENABLE_PYTORCH
   "Enable PyTorch for CARLA."
   OFF
@@ -51,6 +57,12 @@ carla_option (
   ON
 )
 
+carla_string_option (
+  CARLA_PYTHON_VERSIONS
+  "Semicolon-separated list of Python versions (X.Y) to build the Python API wheel for, e.g. 3.10;3.11;3.12. The interpreter of each one is python<X.Y> in PATH or CARLA_PYTHON_<XY>_EXECUTABLE. Empty builds only for the Python CMake finds."
+  ""
+)
+
 carla_option (
   ENABLE_ROS2
   "Enable ROS2."
@@ -60,12 +72,6 @@ carla_option (
 carla_option (
   ENABLE_ROS2_DEMO
   "Enable ROS2 demo."
-  OFF
-)
-
-carla_option (
-  ENABLE_OSM2ODR
-  "Enable OSM2ODR."
   OFF
 )
 
@@ -125,8 +131,8 @@ carla_option (
 
 carla_string_option (
   LIBCARLA_IMAGE_SUPPORTED_FORMATS
-  "Semicolon-separated list of supported image formats by LibCarla. Available formats: png, jpeg, tiff."
-  "png"
+  "Semicolon-separated list of supported image formats by LibCarla. Available formats: png, jpeg, tiff, bmp, tga, pnm."
+  "png;jpeg;tiff;bmp;tga;pnm"
 )
 
 carla_option (
@@ -159,6 +165,15 @@ carla_string_option (
   CARLA_UNREAL_ENGINE_PATH
   "Path to the CARLA fork of Unreal Engine."
   "${CARLA_UNREAL_ENGINE_PATH_INFERRED}"
+)
+
+# A value passed with -D can hold Windows backslashes, which break the generated CMake files.
+cmake_path (
+  CONVERT
+  "${CARLA_UNREAL_ENGINE_PATH}"
+  TO_CMAKE_PATH_LIST
+  CARLA_UNREAL_ENGINE_PATH
+  NORMALIZE
 )
 
 carla_message ("Using ${CARLA_UNREAL_ENGINE_PATH} as Unreal Engine root path.")
@@ -292,8 +307,8 @@ set (
   ""
   CACHE STRING
   "Override the cooked map list ('+'-separated full package paths, e.g. \
-\"/Game/Carla/Maps/Town10HD_Opt+/Game/Carla/Maps/Mine_01\"). \
-Empty means use the +MapsToCook list from DefaultGame.ini (cook all maps)."
+\"/Game/Carla/Maps/Town10HD_Opt+/Game/Carla/Maps/Town15/Town15\"). \
+Empty means use the +MapsToCook list from DefaultGame.ini (the maps of the default package)."
 )
 
 set (
@@ -302,7 +317,16 @@ set (
   CACHE STRING
   "Name of the release version the package target creates with UAT's \
 -createreleaseversion (the base a content pack's DLC cook is 'based on'). \
-Empty means carla-<CARLA_VERSION>-<UE_SYSTEM_NAME>, e.g. carla-0.10.0-Linux."
+Empty means carla-<CARLA_VERSION>-<UE_SYSTEM_NAME>, e.g. carla-1.0-Linux."
+)
+
+set (
+  CARLA_RELEASE_VERSION
+  ""
+  CACHE STRING
+  "Version string carla::version() reports (client and server), e.g. 1.0. \
+Set by the release CI. Empty means the git tag at HEAD if there is one, \
+otherwise <CARLA_VERSION>-<short commit hash>, with -dirty for local changes."
 )
 
 
@@ -355,19 +379,44 @@ carla_string_option (
 
 # ==== LIBPNG ====
 
-# We can not upgrade any further due to ZLIB.
-# See https://github.com/madler/zlib/issues/1019
-# Once this is resolved we can target 1.6.50
 carla_string_option (
   CARLA_LIBPNG_VERSION
   "Target libpng version."
-  1.6.40
+  1.6.58
 )
 
 carla_string_option (
   CARLA_LIBPNG_TAG
   "Target libpng git tag."
   v${CARLA_LIBPNG_VERSION}
+)
+
+# ==== LIBJPEG-TURBO ====
+
+carla_string_option (
+  CARLA_LIBJPEG_TURBO_VERSION
+  "Target libjpeg-turbo version."
+  3.1.2
+)
+
+carla_string_option (
+  CARLA_LIBJPEG_TURBO_TAG
+  "Target libjpeg-turbo git tag."
+  ${CARLA_LIBJPEG_TURBO_VERSION}
+)
+
+# ==== LIBTIFF ====
+
+carla_string_option (
+  CARLA_LIBTIFF_VERSION
+  "Target libtiff version."
+  4.7.1
+)
+
+carla_string_option (
+  CARLA_LIBTIFF_TAG
+  "Target libtiff git tag."
+  v${CARLA_LIBTIFF_VERSION}
 )
 
 # ==== PROJ ====
@@ -405,13 +454,13 @@ carla_string_option (
 carla_string_option (
   CARLA_SQLITE_VERSION
   "Target SQLite version (major[1].minor[2].patch[2].revision[2])."
-  3.50.04.00
+  3.53.04.00
 )
 
 carla_string_option (
   CARLA_SQLITE_RELEASE_YEAR
   "Year corresponding to the target SQLite release."
-  2025
+  2026
 )
 
 # ==== XERCESC ====
@@ -433,7 +482,7 @@ carla_string_option (
 carla_string_option (
   CARLA_ZLIB_VERSION
   "Target zlib git tag."
-  1.3.1
+  1.3.2
 )
 
 carla_string_option (
@@ -475,7 +524,7 @@ carla_string_option (
 carla_string_option (
   CARLA_FASTDDS_VERSION
   "Target Fast-DDS version."
-  2.14.6
+  2.14.7
 )
 
 carla_string_option (

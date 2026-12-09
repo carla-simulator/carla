@@ -7,6 +7,7 @@
 #include "CaService.h"
 
 #include "Carla.h"
+#include "Carla/Actor/CarlaActor.h"
 #include "Carla/Game/CarlaStatics.h"
 #include "Carla/Game/Tagger.h"
 #include "Carla/Util/BoundingBoxCalculator.h"
@@ -319,13 +320,7 @@ ITSContainer::StationType_t CaService::GetStationType()const
 FVector CaService::GetReferencePosition()const
 {
     FVector RefPos;
-    carla::geom::Location ActorLocation = mActorOwner->GetActorLocation();
-    ALargeMapManager *LargeMap = UCarlaStatics::GetLargeMapManager(mWorld);
-    if (LargeMap)
-    {
-        ActorLocation = LargeMap->LocalToGlobalLocation(ActorLocation);
-    }
-    carla::geom::Location Location = ActorLocation;
+    carla::geom::Location Location = mActorOwner->GetActorLocation();
     carla::geom::GeoLocation CurrentLocation = CurrentGeoProjection.TransformToGeoLocation(Location);
 
     // Compute the noise for the sensor
@@ -521,9 +516,12 @@ void CaService::AddBasicVehicleContainerHighFrequency(CAMContainer::HighFrequenc
     float length = bb.Extent.X * 2.0;                                   // half box
     float width = bb.Extent.Y * 2.0;                                    // half box
 
-    bvc.vehicleLength.vehicleLengthValue = std::round(length * 10.0); // 0.1 meter
+    // cm -> 0.1 m units, clamped to the ETSI range (outOfRange marks anything larger)
+    bvc.vehicleLength.vehicleLengthValue = FMath::Clamp<long>(std::lround(length / 10.0),
+        ITSContainer::VehicleLengthValue_tenCentimeters, ITSContainer::VehicleLengthValue_outOfRange);
     bvc.vehicleLength.vehicleLengthConfidenceIndication = ITSContainer::VehicleLengthConfidenceIndication_unavailable;
-    bvc.vehicleWidth = std::round(width * 10.0); // 0.1 meter
+    bvc.vehicleWidth = FMath::Clamp<long>(std::lround(width / 10.0),
+        ITSContainer::VehicleWidth_tenCentimeters, ITSContainer::VehicleWidth_outOfRange);
 
     // acceleration
     carla::geom::Vector3D Accel = ComputeAccelerometer(DeltaTime);
@@ -670,7 +668,7 @@ float CaService::ComputeYawRate()const
     if (const auto *RootComponent = Cast<UPrimitiveComponent>(mActorOwner->GetRootComponent()))
     {
         const FQuat ActorGlobalRotation = RootComponent->GetComponentTransform().GetRotation();
-        const FVector GlobalAngularVelocity = RootComponent->GetPhysicsAngularVelocityInRadians();
+        const FVector GlobalAngularVelocity = CarlaGetActorAngularVelocityInRadians(*mActorOwner);
         AngularVelocity = ActorGlobalRotation.UnrotateVector(GlobalAngularVelocity);
     }
 

@@ -26,7 +26,6 @@
 #include <util/ue-header-guard-begin.h>
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
-#include "MapGen/LargeMapManager.h"
 #include <util/ue-header-guard-end.h>
 
 #include <optional>
@@ -82,6 +81,31 @@ public:
 
   void EnableEnvironmentObjects(const TSet<uint64>& EnvObjectIds, bool Enable);
 
+  /// The registered environment objects disabled now, and a count of the
+  /// changes to that set: Multi-GPU secondaries mirror it.
+  const TSet<uint64> &GetDisabledEnvironmentObjects() const
+  {
+    return DisabledEnvironmentObjects;
+  }
+
+  uint64 GetEnvironmentObjectsSerial() const
+  {
+    return EnvironmentObjectsSerial;
+  }
+
+  /// How many times the environment objects were registered (on every map
+  /// layer streamed in or out).
+  uint64 GetEnvironmentObjectsRegistrations() const
+  {
+    return EnvironmentObjectsRegistrations;
+  }
+
+  /// rpc::MapLayer bits of the layers loaded now.
+  int32 GetLoadedMapLayers() const
+  {
+    return LoadedMapLayers;
+  }
+
   void EnableOverlapEvents();
 
   void CheckForEmptyMeshes();
@@ -100,10 +124,6 @@ public:
 
   UFUNCTION(BlueprintCallable, Category = "Carla Game Mode")
   void OnUnloadStreamLevel();
-
-  ALargeMapManager* GetLMManager() const {
-    return LMManager;
-  }
 
   AActor* FindActorByName(const FString& ActorName);
 
@@ -149,10 +169,9 @@ protected:
 
 private:
 
-  /// Tags actors of World Partition cells as they stream in. The legacy
-  /// ALargeMapManager used to do this for WorldComposition tiles, but it
-  /// retires itself on World Partition maps, which left streamed-in cells
-  /// untagged (semantic segmentation rendered them unlabeled).
+  /// Tags actors of World Partition cells as they stream in; without it,
+  /// streamed-in cells are untagged and semantic segmentation renders them
+  /// unlabeled.
   void OnLevelAddedToWorld(ULevel* InLevel, UWorld* InWorld);
 
   void SpawnActorFactories();
@@ -206,13 +225,19 @@ private:
   UPROPERTY()
   ATrafficLightManager* TrafficLightManager = nullptr;
 
-  ALargeMapManager* LMManager = nullptr;
-
   FDelegateHandle OnEpisodeSettingsChangeHandle;
 
   std::optional<carla::road::Map> Map;
 
   int PendingLevelsToLoad = 0;
+
+  TSet<uint64> DisabledEnvironmentObjects;
+
+  uint64 EnvironmentObjectsSerial = 0u;
+
+  uint64 EnvironmentObjectsRegistrations = 0u;
+
+  int32 LoadedMapLayers = 0;
   int PendingLevelsToUnLoad = 0;
 
   bool ReadyToRegisterObjects = false;

@@ -7,6 +7,7 @@
 #pragma once
 
 #include <memory>
+#include <tuple>
 #include "carla/client/Actor.h"
 #include "carla/trafficmanager/SimpleWaypoint.h"
 
@@ -19,6 +20,20 @@ using Route = std::vector<uint8_t>;
 using WaypointPtr = carla::SharedPtr<carla::client::Waypoint>;
 using Action = std::pair<RoadOption, WaypointPtr>;
 using ActionBuffer = std::vector<Action>;
+/// An action as it crosses the TM RPC: a client waypoint cannot, so it travels as road id, lane id and s.
+using ActionInfo = std::tuple<uint8_t, carla::road::RoadId, carla::road::LaneId, double>;
+using ActionInfoBuffer = std::vector<ActionInfo>;
+
+inline ActionInfoBuffer ToActionInfo(const ActionBuffer &actions) {
+  ActionInfoBuffer infos;
+  for (const auto &action : actions) {
+    if (action.second != nullptr) {
+      infos.emplace_back(static_cast<uint8_t>(action.first), action.second->GetRoadId(),
+                         action.second->GetLaneId(), action.second->GetDistance());
+    }
+  }
+  return infos;
+}
 
 
 /// The function of this class is to integrate all the various stages of
@@ -35,8 +50,11 @@ public:
   /// To release the traffic manager.
   virtual void Release() = 0;
 
-  /// To reset the traffic manager.
-  virtual void Reset() = 0;
+  /// To reset the traffic manager for the episode @a episode_id.
+  virtual void Reset(uint64_t episode_id) = 0;
+
+  /// Vehicles released since the last call; the caller drops them with no TM lock held.
+  virtual std::vector<ActorPtr> TakeReleasedActors() { return {}; }
 
   /// Protected constructor for singleton lifecycle management.
   TrafficManagerBase() {};
@@ -157,15 +175,6 @@ public:
 
   /// Method to update an already set route.
   virtual void UpdateImportedRoute(const ActorId &actor_id, const Route route) = 0;
-
-  /// Method to set automatic respawn of dormant vehicles.
-  virtual void SetRespawnDormantVehicles(const bool mode_switch) = 0;
-
-  /// Method to set boundaries for respawning vehicles.
-  virtual void SetBoundariesRespawnDormantVehicles(const float lower_bound, const float upper_bound) = 0;
-
-  /// Method to set limits for boundaries when respawning vehicles.
-  virtual void SetMaxBoundaries(const float lower, const float upper) = 0;
 
   /// Method to get the vehicle's next action.
   virtual Action GetNextAction(const ActorId &actor_id) = 0;

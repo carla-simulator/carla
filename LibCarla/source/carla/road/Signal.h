@@ -10,8 +10,11 @@
 #include "carla/NonCopyable.h"
 #include "carla/road/RoadTypes.h"
 #include "carla/road/LaneValidity.h"
+#include "carla/road/SignalType.h"
+#include "carla/road/element/RoadInfoSpeed.h"
 #include "carla/geom/Transform.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -120,6 +123,14 @@ namespace road {
       return _zOffset;
     }
 
+    /// Whether the transform comes from the signal's <positionInertial>. That
+    /// transform is the inertial position as the OpenDRIVE file writes it,
+    /// whereas the transform of a signal placed by s and t has the zOffset
+    /// added into it.
+    bool IsUsingInertialPosition() const {
+      return _using_inertial_position;
+    }
+
     const std::string &GetCountry() const {
       return _country;
     }
@@ -138,6 +149,18 @@ namespace road {
 
     const std::string &GetUnit() const {
       return _unit;
+    }
+
+    /// For a maximum speed sign (type 274), its limit in km/h: the value
+    /// converted from its unit (km/h when the unit is omitted, as CARLA reads
+    /// the StVO catalogue). Empty for any other signal, and for a 274 without
+    /// a value: the meaning of the subtype depends on the country catalogue,
+    /// so it is not read as a speed.
+    std::optional<double> GetSpeedLimitKmh() const {
+      if (_type != SignalType::MaximumSpeed() || _value <= 0.0) {
+        return std::nullopt;
+      }
+      return element::SpeedToKmh(_value, _unit, "km/h");
     }
 
     double GetHeight() const {

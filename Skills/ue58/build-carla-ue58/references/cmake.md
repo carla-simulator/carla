@@ -24,7 +24,7 @@ and `bash scripts/build.sh options` — those read the tree, not this file.
 | `Config/OptionalModules.ini` `Ros2 ON` | `-DENABLE_ROS2=ON` at configure |
 | `UE4_ROOT` | `CARLA_UNREAL_ENGINE_PATH` |
 | `Unreal/CarlaUE4/` | `Unreal/CarlaUnreal/` |
-| `Dist/CARLA_*/LinuxNoEditor/CarlaUE4.sh` | `Build/<preset>/Package/Carla-<ver>-Linux-<cfg>/Linux/CarlaUnreal.sh` |
+| `Dist/CARLA_*/LinuxNoEditor/CarlaUE4.sh` | `Build/<preset>/Package/Carla-<ver>-Linux-<cfg>/CarlaUnreal.sh` |
 
 ## Presets
 
@@ -82,7 +82,6 @@ on every re-configure or they revert to the default.**
 | `ENABLE_ROS2` | **OFF** | native ROS 2 |
 | `ENABLE_ROS2_DEMO` | OFF | |
 | `ENABLE_RSS` | **OFF** | ad-rss-lib; why `sensor.other.rss` and the `Rss*` classes are absent |
-| `ENABLE_OSM2ODR` | **OFF** | |
 | `ENABLE_PYTORCH` | **OFF** | |
 | `ENABLE_PEP517` | ON | wheel build path |
 | `ENABLE_STREETMAP` | ON | fetches the StreetMap plugin (`ue5-dev-carla` tag) |
@@ -95,7 +94,7 @@ on every re-configure or they revert to the default.**
 | `CARLA_LAUNCH_ARGS` | `-log` | semicolon-separated, passed to the editor by `launch` |
 | `CARLA_MAPS_TO_COOK` | *(empty = all)* | **`+`-separated package paths** |
 | `CARLA_DLSS_SDK_PATH` | `$DLSS_SDK` → `~/SDKs/DLSS` | `disabled` builds without DLSS |
-| `LIBCARLA_IMAGE_SUPPORTED_FORMATS` | `"png"` | `png;jpeg;tiff` |
+| `LIBCARLA_IMAGE_SUPPORTED_FORMATS` | `"png;jpeg;tiff;bmp;tga;pnm"` | the formats `Image.save_to_disk` can write; `jpeg` and `tiff` fetch libjpeg-turbo and libtiff |
 | `PREFER_CLONE` | OFF | clone dependencies instead of downloading archives |
 | `CARLA_UNREAL_CONTENT_PREFER_CLONE` | OFF | "extremely discouraged" per the option's own doc |
 | `VERBOSE_CONFIGURE` | OFF | |

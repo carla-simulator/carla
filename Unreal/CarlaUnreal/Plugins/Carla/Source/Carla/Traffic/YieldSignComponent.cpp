@@ -9,7 +9,6 @@
 #include <queue>
 
 #include "Carla/Game/CarlaStatics.h"
-#include "Carla/MapGen/LargeMapManager.h"
 #include "Carla/Vehicle/CarlaWheeledVehicle.h"
 
 #include <util/disable-ue4-macros.h>
@@ -73,7 +72,8 @@ void UYieldSignComponent::InitializeSign(const carla::road::Map &Map)
         double LaneDistance = Map.GetLane(box_waypoint).GetDistance();
         // Safe distance to avoid overlapping the bounding box with the intersection
         float AdditionalDistance = 1.5f;
-        if(lane < 0)
+        // Step back against the lane's direction of travel, which left-hand traffic reverses.
+        if(Map.GetLane(box_waypoint).IsPositiveDirection())
         {
           box_waypoint.s = FMath::Clamp(box_waypoint.s - (BoxLength + AdditionalDistance),
               LaneDistance + epsilon, LaneDistance + LaneLength - epsilon);
@@ -84,10 +84,9 @@ void UYieldSignComponent::InitializeSign(const carla::road::Map &Map)
               LaneDistance + epsilon, LaneDistance + LaneLength - epsilon);
         }
         FTransform BoxTransform = Map.ComputeTransform(box_waypoint);
-        ALargeMapManager* LargeMapManager = UCarlaStatics::GetLargeMapManager(GetWorld());
-        if (LargeMapManager)
+        if (HasEffectTriggerVolumeAt(BoxTransform.GetLocation()))
         {
-          BoxTransform = LargeMapManager->GlobalToLocalTransform(BoxTransform);
+          continue;
         }
         GenerateYieldBox(BoxTransform, FVector(100*BoxLength, 100*BoxWidth, 100*BoxHeight));
 
@@ -144,11 +143,6 @@ void UYieldSignComponent::InitializeSign(const carla::road::Map &Map)
             float UEBoxSize = 100*BoxSize;
 
             FTransform BoxTransform = Map.ComputeTransform(NextWaypoint);
-            ALargeMapManager* LargeMapManager = UCarlaStatics::GetLargeMapManager(GetWorld());
-            if (LargeMapManager)
-            {
-              BoxTransform = LargeMapManager->GlobalToLocalTransform(BoxTransform);
-            }
             GenerateCheckBox(BoxTransform, UEBoxSize);
 
             while (true)
@@ -164,10 +158,6 @@ void UYieldSignComponent::InitializeSign(const carla::road::Map &Map)
                 break;
               }
               BoxTransform = Map.ComputeTransform(NextWaypoint);
-              if (LargeMapManager)
-              {
-                BoxTransform = LargeMapManager->GlobalToLocalTransform(BoxTransform);
-              }
               GenerateCheckBox(BoxTransform, UEBoxSize);
 
             }
@@ -222,9 +212,15 @@ void UYieldSignComponent::GenerateYieldBox(const FTransform BoxTransform,
 void UYieldSignComponent::GenerateCheckBox(const FTransform BoxTransform,
     float BoxSize)
 {
+  // Junction lanes of one approach share their conflicts, which would get the same boxes again.
+  if (HasCheckTriggerVolumeAt(BoxTransform.GetLocation()))
+  {
+    return;
+  }
   UBoxComponent* BoxComponent = GenerateTriggerBox(BoxTransform, BoxSize);
   BoxComponent->OnComponentBeginOverlap.AddDynamic(this, &UYieldSignComponent::OnOverlapBeginYieldCheckBox);
   BoxComponent->OnComponentEndOverlap.AddDynamic(this, &UYieldSignComponent::OnOverlapEndYieldCheckBox);
+  AddCheckTriggerVolume(BoxComponent);
 }
 
 void UYieldSignComponent::GiveWayIfPossible()

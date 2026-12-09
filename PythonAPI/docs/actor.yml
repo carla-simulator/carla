@@ -28,10 +28,6 @@
       type: bool
       doc: >
         Returns whether this actor is active (True) or not (False).
-    - var_name: is_dormant
-      type: bool
-      doc: >
-        Returns whether this actor is dormant (True) or not (False) - the opposite of is_active.
     - var_name: parent
       type: carla.Actor
       doc: >
@@ -43,7 +39,7 @@
     - var_name: actor_state
       type: carla.ActorState
       doc: >
-        Returns the carla.ActorState, which can identify if the actor is Active, Dormant or Invalid.
+        Returns the carla.ActorState, which can identify if the actor is Active or Invalid.
     - var_name: bounding_box
       type: carla.BoundingBox
       doc: >
@@ -242,11 +238,11 @@
           Velocity vector in local space.  
         param_units: m/s
       doc: >
-        Sets a vehicle's velocity vector to a constant value over time. The resulting velocity will be approximately the `velocity` being set, as with __<font color="#7fb800">set_target_velocity()</font>__.  
+        Sets a vehicle's velocity vector to a constant value over time. The resulting velocity will be approximately the `velocity` being set, as with __<font color="#7fb800">set_target_velocity()</font>__. The component of the vehicle's velocity along `velocity` is forced to its length; the perpendicular components are left to physics, so the vehicle can still corner and follow the ground. A zero vector holds the vehicle still.
       note: >
         Only carla.Vehicle actors can use this method.  
       warning: >
-        Enabling a constant velocity for a vehicle managed by the [Traffic Manager](https://carla.readthedocs.io/en/latest/adv_traffic_manager/) may cause conflicts. This method overrides any changes in velocity by the TM.  
+        Enabling a constant velocity for a vehicle managed by the [Traffic Manager](core_traffic_manager.md) may cause conflicts. This method overrides any changes in velocity by the TM.  
     # --------------------------------------
     - def_name: get_acceleration
       return: carla.Vector3D
@@ -342,9 +338,6 @@
     - var_name: Active
       doc: >
         An actor is Active when it visualized and can affect other actors. 
-    - var_name: Dormant
-      doc: >
-        An actor is Dormant when it is not visualized and will not affect other actors through physics. For example, actors are dormant if they are on an unloaded tile in a large map. 
 
 
   - class_name: VehicleLightState
@@ -464,7 +457,7 @@
       return: float
       return_units: km/h
       doc: >
-        The client returns the speed limit affecting this vehicle according to last tick (it does not call the simulator). The speed limit is updated when passing by a speed limit signal, so a vehicle might have none right after spawning.
+        The client returns the speed limit affecting this vehicle according to last tick (it does not call the simulator). Where the OpenDRIVE map gives a limit for the vehicle's lane, it is that limit, the same as carla.Waypoint.speed_limit: the lane or road `<speed>`, capped by the last maximum speed sign (`274`) passed on the road. Junction roads without a limit keep the previous road's limit. Elsewhere, it is updated when passing by a speed limit signal, and is 30 km/h until then.
     # --------------------------------------
     - def_name: get_traffic_light
       return: carla.TrafficLight
@@ -619,11 +612,6 @@
       doc: >
         Returns the suspension offset in meters of a vehicle's wheel, following the same rules as carla.Vehicle.get_wheel_steer_angle.
     # --------------------------------------
-    - def_name: get_failure_state
-      return: carla.VehicleFailureState
-      doc: >
-        Vehicle have failure states, to  indicate that it is incapable of continuing its route. This function returns the vehicle's specific failure state, or in other words, the cause that resulted in it.
-    # --------------------------------------
     - def_name: show_debug_telemetry
       params:
       - param_name: enabled
@@ -649,6 +637,16 @@
           door index
       doc: >
         Close the door `door_idx` if the vehicle has it. Use carla.VehicleDoor.All to close all available doors.
+    # --------------------------------------
+    - def_name: is_door_open
+      params:
+      - param_name: door_idx
+        type: carla.VehicleDoor
+        doc: >
+          door index
+      return: bool
+      doc: >
+        Returns whether the door `door_idx` is open, whoever opened it (this client, another client or the replayer). With carla.VehicleDoor.All, returns whether every door the vehicle has is open. A door the vehicle does not have is never open. The client returns the state of the last tick: the method does not call the simulator, so a door opened with open_door() reads as open after the next tick.
 
 
   - class_name: Walker
@@ -720,7 +718,7 @@
     parent: carla.Actor
     # - DESCRIPTION ------------------------
     doc: >
-      Class that conducts AI control for a walker. The controllers are defined as actors, but they are quite different from the rest. They need to be attached to a parent actor during their creation, which is the walker they will be controlling (take a look at carla.World if you are yet to learn on how to spawn actors). They also need for a special blueprint (already defined in carla.BlueprintLibrary as "controller.ai.walker"). This is an empty blueprint, as the AI controller will be invisible in the simulation but will follow its parent around to dictate every step of the way. 
+      Class that conducts AI control for a walker. The controllers are defined as actors, but they are quite different from the rest. They need to be attached to a parent actor during their creation, which is the walker they will be controlling (take a look at carla.World if you are yet to learn on how to spawn actors). They also need for a special blueprint (already defined in carla.BlueprintLibrary as "controller.ai.walker"). This is an empty blueprint, as the AI controller will be invisible in the simulation but will follow its parent around to dictate every step of the way. A controller attached to its walker with no offset (the default `carla.Transform()`) is not part of carla.WorldSnapshot: __<font color="#7fb800">get_transform()</font>__ returns the transform of the walker, and carla.World.get_actors still lists it. 
     # - METHODS ----------------------------
     methods:
     - def_name: go_to_location
@@ -733,11 +731,11 @@
     # --------------------------------------
     - def_name: start
       doc: >
-        Enables AI control for its parent walker. 
+        Enables AI control for its parent walker. The walker keeps its collision, so ray-cast sensors and carla.World.cast_ray detect it.
     # --------------------------------------
     - def_name: stop
       doc: >
-        Disables AI control for its parent walker. 
+        Disables AI control for its parent walker and gives the walker its movement back, so it obeys carla.Walker.apply_control again.
     # --------------------------------------
     - def_name: set_max_speed
       params:
@@ -762,13 +760,27 @@
     instance_variables:
     - var_name: trigger_volume
       doc: >
-        A carla.BoundingBox situated near a traffic sign where the carla.Actor who is inside can know about it.
+        A carla.BoundingBox situated near a traffic sign where the carla.Actor who is inside can know about it, relative to the sign. A sign placed from the OpenDRIVE file has one box per lane, and this is only the first of them.
+
+        <b>Deprecated:</b> use get_trigger_volumes().
     # - METHODS ----------------------------
     methods:
     - def_name: get_opendrive_id
       return: str
       doc: >
         Returns the OpenDRIVE id of this traffic sign.
+    # --------------------------------------
+    - def_name: get_trigger_volumes
+      return: list(carla.BoundingBox)
+      doc: >
+        Returns every trigger box of the traffic sign, in world coordinates. A carla.Actor inside any of them is affected by the sign. A sign placed from the OpenDRIVE file has one box per lane it controls. The check boxes of a stop or yield are returned by get_check_volumes().
+      warning: This method does call the simulator.
+    # --------------------------------------
+    - def_name: get_check_volumes
+      return: list(carla.BoundingBox)
+      doc: >
+        Returns the check boxes of a stop or yield, in world coordinates: boxes laid along the junction lanes that cross its own, where it watches for incoming traffic before it lets a stopped vehicle go. Other signs return an empty list.
+      warning: This method does call the simulator.
     # --------------------------------------
     - def_name: get_stop_waypoints
       return: list(carla.Waypoint)
@@ -801,6 +813,8 @@
       A traffic light actor, considered a specific type of traffic sign. As traffic lights will mostly appear at junctions, they belong to a group which contains the different traffic lights in it. Inside the group, traffic lights are differenciated by their pole index.
            
         Within a group the state of traffic lights is changed in a cyclic pattern: one index is chosen and it spends a few seconds in green, yellow and eventually red. The rest of the traffic lights remain frozen in red this whole time, meaning that there is a gap in the last seconds of the cycle where all the traffic lights are red. However, the state of a traffic light can be changed manually.  
+
+        A traffic light is a static actor: carla.World.get_static_actors lists it and it is not part of carla.WorldSnapshot. Its state, elapsed time and frozen flag reach the client on every tick; its transform, OpenDRIVE id, phase times and pole index are asked for when they change.  
     # - PROPERTIES -------------------------
     instance_variables:
     - var_name: state
@@ -873,7 +887,7 @@
       - param_name: state
         type: carla.TrafficLightState
       doc: >
-        Sets a given state to a traffic light actor.
+        Sets a given state to a traffic light actor. The call returns once the server has applied it, so the snapshot of the next tick already carries the new state.
     # --------------------------------------
     - def_name: set_green_time
       params:
@@ -957,20 +971,15 @@
     - var_name: RR
       doc: >
         Back right door.
+    - var_name: Hood
+      doc: >
+        Hood, on vehicles that have one configured as a fifth door.
+    - var_name: Trunk
+      doc: >
+        Trunk, on vehicles that have one configured as a sixth door.
     - var_name: All
       doc: >
         Represents all doors.
     # --------------------------------------
 
-  - class_name: VehicleFailureState
-    # - DESCRIPTION ------------------------
-    doc: >
-      Enum containing the different failure states of a vehicle, from which the it cannot recover. These are returned by __<font color="#7fb800">get_failure_state()</font>__ and only Rollover is currently implemented.
-
-    # - PROPERTIES -------------------------
-    instance_variables:
-    - var_name: NONE
-    - var_name: Rollover
-    - var_name: Engine
-    - var_name: TirePuncture
 ...

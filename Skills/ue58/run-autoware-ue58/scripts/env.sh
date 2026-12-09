@@ -14,7 +14,7 @@
 #   PYTHON                      interpreter that imports carla   (default python3)
 #   DLSS_SDK                    optional NVIDIA DLSS SDK checkout
 
-set -euo pipefail
+# Sets no shell options: this file is sourced.
 
 # Paths the install skills recorded, for keys with no value yet; an exported
 # variable still wins. See Skills/_common/env_common.sh.
@@ -78,7 +78,7 @@ carla_ue58_flavor() {
 
 # Newest packaged server launcher produced by the `package` target.
 carla_ue58_package_sh() {
-  ls -1dt "${CARLA_UE58_ROOT:-/nonexistent}"/Build/*/Package/Carla-*/Linux/CarlaUnreal.sh 2>/dev/null | head -1
+  ls -1dt "${CARLA_UE58_ROOT:-/nonexistent}"/Build/*/Package/Carla-*/CarlaUnreal.sh 2>/dev/null | head -1
 }
 
 # --- resolution --------------------------------------------------------------

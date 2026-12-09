@@ -644,6 +644,12 @@ public:
   static bool ApplyPostProcessVolumeToSensor(APostProcessVolume *Origin, ASceneCaptureSensor *Dest, bool bOverrideCurrentCamera = false);
 
 protected:
+  /// False for sensors whose output never reads scene colour; without the G-buffer API they skip volumetric clouds while SkyLighting is off.
+  virtual bool ReadsSceneColor() const
+  {
+    return true;
+  }
+
   /// True for sensors that cannot render without hardware ray tracing
   /// (path-traced lens cameras); the tier policy never switches them off.
   virtual bool RequiresRayTracing() const
@@ -670,6 +676,16 @@ protected:
 
   /// Exposure time of the last capture in seconds (exposure-linked motion blur).
   float ExposureSeconds = 0.0f;
+
+  /// Bloom and lens flare scaled down with the scene brightness (carla.Camera.ExposureBloom).
+  void UpdateExposureBloom();
+
+  /// Bloom and lens flare intensities of the profile or attributes, before the
+  /// exposure scale, and the values last written over them (-1: not read yet).
+  float BloomIntensityBase = -1.0f;
+  float BloomIntensityApplied = -1.0f;
+  float LensFlareIntensityBase = -1.0f;
+  float LensFlareIntensityApplied = -1.0f;
 
   virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 

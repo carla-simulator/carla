@@ -23,6 +23,18 @@
   #define LIBCARLA_IMAGE_SUPPORT_TIFF false
 #endif
 
+#ifndef LIBCARLA_IMAGE_SUPPORT_BMP
+  #define LIBCARLA_IMAGE_SUPPORT_BMP false
+#endif
+
+#ifndef LIBCARLA_IMAGE_SUPPORT_TGA
+  #define LIBCARLA_IMAGE_SUPPORT_TGA false
+#endif
+
+#ifndef LIBCARLA_IMAGE_SUPPORT_PNM
+  #define LIBCARLA_IMAGE_SUPPORT_PNM false
+#endif
+
 #if defined(__clang__)
 #  pragma clang diagnostic push
 #  pragma clang diagnostic ignored "-Wunused-parameter"
@@ -46,17 +58,31 @@
 #  endif
 #endif
 
-#if LIBCARLA_IMAGE_WITH_JPEG_SUPPORT
+#if LIBCARLA_IMAGE_SUPPORT_JPEG
 #  include <boost/gil/extension/io/jpeg.hpp>
 #endif
 
-#if LIBCARLA_IMAGE_WITH_TIFF_SUPPORT
+#if LIBCARLA_IMAGE_SUPPORT_TIFF
 #  include <boost/gil/extension/io/tiff.hpp>
+#endif
+
+#if LIBCARLA_IMAGE_SUPPORT_BMP
+#  include <boost/gil/extension/io/bmp.hpp>
+#endif
+
+#if LIBCARLA_IMAGE_SUPPORT_TGA
+#  include <boost/gil/extension/io/targa.hpp>
+#endif
+
+#if LIBCARLA_IMAGE_SUPPORT_PNM
+#  include <boost/gil/extension/io/pnm.hpp>
 #endif
 
 #if defined(__clang__)
 #  pragma clang diagnostic pop
 #endif
+
+#include <initializer_list>
 
 namespace carla {
 namespace image {
@@ -74,12 +100,28 @@ namespace io {
     return LIBCARLA_IMAGE_SUPPORT_TIFF;
   }
 
+  constexpr bool has_bmp_support() {
+    return LIBCARLA_IMAGE_SUPPORT_BMP;
+  }
+
+  constexpr bool has_tga_support() {
+    return LIBCARLA_IMAGE_SUPPORT_TGA;
+  }
+
+  constexpr bool has_pnm_support() {
+    return LIBCARLA_IMAGE_SUPPORT_PNM;
+  }
+
   static_assert(
-    has_png_support() || has_jpeg_support() || has_tiff_support(),
+    has_png_support() || has_jpeg_support() || has_tiff_support() ||
+    has_bmp_support() || has_tga_support() || has_pnm_support(),
     "No image format supported, please compile with at least one of "
     "LIBCARLA_IMAGE_SUPPORT_PNG, "
-    "LIBCARLA_IMAGE_SUPPORT_JPEG "
-    "or LIBCARLA_IMAGE_SUPPORT_TIFF");
+    "LIBCARLA_IMAGE_SUPPORT_JPEG, "
+    "LIBCARLA_IMAGE_SUPPORT_TIFF, "
+    "LIBCARLA_IMAGE_SUPPORT_BMP, "
+    "LIBCARLA_IMAGE_SUPPORT_TGA "
+    "or LIBCARLA_IMAGE_SUPPORT_PNM");
 
 namespace detail {
 
@@ -87,6 +129,30 @@ namespace detail {
   struct is_write_supported {
     static constexpr bool value = boost::gil::is_write_supported<typename boost::gil::get_pixel_type<ViewT>::type, IOTag>::value;
   };
+
+  // True if the file name ends with ".<ext>" for one of the given extensions, ignoring case.
+  template <typename Str>
+  static bool match_any_extension(const Str &str, std::initializer_list<const char *> extensions) {
+    for (const char *ext : extensions) {
+      if (StringUtil::EndsWith(str, std::string(".") + ext)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Writes the view as is when the format supports its pixel type, otherwise as 8-bit RGB.
+  template <typename IOTag, typename Str, typename ViewT>
+  static void write_view_or_rgb8(Str &&out_filename, const ViewT &view) {
+    if constexpr (is_write_supported<ViewT, IOTag>::value) {
+      boost::gil::write_view(std::forward<Str>(out_filename), view, IOTag());
+    } else {
+      boost::gil::write_view(
+          std::forward<Str>(out_filename),
+          boost::gil::color_converted_view<boost::gil::rgb8_pixel_t>(view),
+          IOTag());
+    }
+  }
 
   struct io_png {
 
@@ -100,7 +166,7 @@ namespace detail {
 
     template <typename Str>
     static bool match_extension(const Str &str) {
-      return StringUtil::EndsWith(str, get_default_extension());
+      return match_any_extension(str, {"png"});
     }
 
     template <typename Str, typename ImageT>
@@ -120,39 +186,28 @@ namespace detail {
 
     static constexpr bool is_supported = has_jpeg_support();
 
-#if LIBCARLA_IMAGE_WITH_JPEG_SUPPORT
+#if LIBCARLA_IMAGE_SUPPORT_JPEG
 
     static constexpr const char *get_default_extension() {
-      return "jpeg";
+      return "jpg";
     }
 
     template <typename Str>
     static bool match_extension(const Str &str) {
-      return StringUtil::EndsWith(str, get_default_extension()) ||
-             StringUtil::EndsWith(str, "jpg");
+      return match_any_extension(str, {"jpg", "jpeg"});
     }
 
     template <typename Str, typename ImageT>
     static void read_image(Str &&in_filename, ImageT &image) {
-      boost::gil::read_image(std::forward<Str>(in_filename), image, boost::gil::jpeg_tag());
+      boost::gil::read_and_convert_image(std::forward<Str>(in_filename), image, boost::gil::jpeg_tag());
     }
 
     template <typename Str, typename ViewT>
-    static typename std::enable_if<is_write_supported<ViewT, boost::gil::jpeg_tag>::value>::type
-    write_view(Str &&out_filename, const ViewT &view) {
-      boost::gil::write_view(std::forward<Str>(out_filename), view, boost::gil::jpeg_tag());
+    static void write_view(Str &&out_filename, const ViewT &view) {
+      write_view_or_rgb8<boost::gil::jpeg_tag>(std::forward<Str>(out_filename), view);
     }
 
-    template <typename Str, typename ViewT>
-    static typename std::enable_if<!is_write_supported<ViewT, boost::gil::jpeg_tag>::value>::type
-    write_view(Str &&out_filename, const ViewT &view) {
-      boost::gil::write_view(
-          std::forward<Str>(out_filename),
-          boost::gil::color_converted_view<boost::gil::rgb8_pixel_t>(view),
-          boost::gil::jpeg_tag());
-    }
-
-#endif // LIBCARLA_IMAGE_WITH_JPEG_SUPPORT
+#endif // LIBCARLA_IMAGE_SUPPORT_JPEG
   };
 
   struct io_tiff {
@@ -167,7 +222,7 @@ namespace detail {
 
     template <typename Str>
     static bool match_extension(const Str &str) {
-      return StringUtil::EndsWith(str, get_default_extension());
+      return match_any_extension(str, {"tiff", "tif"});
     }
 
     template <typename Str, typename ImageT>
@@ -176,21 +231,99 @@ namespace detail {
     }
 
     template <typename Str, typename ViewT>
-    static typename std::enable_if<is_write_supported<ViewT, boost::gil::tiff_tag>::value>::type
-    write_view(Str &&out_filename, const ViewT &view) {
-      boost::gil::write_view(std::forward<Str>(out_filename), view, boost::gil::tiff_tag());
-    }
-
-    template <typename Str, typename ViewT>
-    static typename std::enable_if<!is_write_supported<ViewT, boost::gil::tiff_tag>::value>::type
-    write_view(Str &&out_filename, const ViewT &view) {
-      boost::gil::write_view(
-          std::forward<Str>(out_filename),
-          boost::gil::color_converted_view<boost::gil::rgb8_pixel_t>(view),
-          boost::gil::tiff_tag());
+    static void write_view(Str &&out_filename, const ViewT &view) {
+      write_view_or_rgb8<boost::gil::tiff_tag>(std::forward<Str>(out_filename), view);
     }
 
 #endif // LIBCARLA_IMAGE_SUPPORT_TIFF
+  };
+
+  struct io_bmp {
+
+    static constexpr bool is_supported = has_bmp_support();
+
+#if LIBCARLA_IMAGE_SUPPORT_BMP
+
+    static constexpr const char *get_default_extension() {
+      return "bmp";
+    }
+
+    template <typename Str>
+    static bool match_extension(const Str &str) {
+      return match_any_extension(str, {"bmp"});
+    }
+
+    template <typename Str, typename ImageT>
+    static void read_image(Str &&in_filename, ImageT &image) {
+      boost::gil::read_and_convert_image(std::forward<Str>(in_filename), image, boost::gil::bmp_tag());
+    }
+
+    template <typename Str, typename ViewT>
+    static void write_view(Str &&out_filename, const ViewT &view) {
+      write_view_or_rgb8<boost::gil::bmp_tag>(std::forward<Str>(out_filename), view);
+    }
+
+#endif // LIBCARLA_IMAGE_SUPPORT_BMP
+  };
+
+  struct io_tga {
+
+    static constexpr bool is_supported = has_tga_support();
+
+#if LIBCARLA_IMAGE_SUPPORT_TGA
+
+    static constexpr const char *get_default_extension() {
+      return "tga";
+    }
+
+    template <typename Str>
+    static bool match_extension(const Str &str) {
+      return match_any_extension(str, {"tga"});
+    }
+
+    template <typename Str, typename ImageT>
+    static void read_image(Str &&in_filename, ImageT &image) {
+      boost::gil::read_and_convert_image(std::forward<Str>(in_filename), image, boost::gil::targa_tag());
+    }
+
+    template <typename Str, typename ViewT>
+    static void write_view(Str &&out_filename, const ViewT &view) {
+      write_view_or_rgb8<boost::gil::targa_tag>(std::forward<Str>(out_filename), view);
+    }
+
+#endif // LIBCARLA_IMAGE_SUPPORT_TGA
+  };
+
+  struct io_pnm {
+
+    static constexpr bool is_supported = has_pnm_support();
+
+#if LIBCARLA_IMAGE_SUPPORT_PNM
+
+    static constexpr const char *get_default_extension() {
+      return "ppm";
+    }
+
+    template <typename Str>
+    static bool match_extension(const Str &str) {
+      return match_any_extension(str, {"ppm", "pnm"});
+    }
+
+    template <typename Str, typename ImageT>
+    static void read_image(Str &&in_filename, ImageT &image) {
+      boost::gil::read_and_convert_image(std::forward<Str>(in_filename), image, boost::gil::pnm_tag());
+    }
+
+    // Always RGB, so that a ".ppm" file never holds a grayscale (PGM) image.
+    template <typename Str, typename ViewT>
+    static void write_view(Str &&out_filename, const ViewT &view) {
+      boost::gil::write_view(
+          std::forward<Str>(out_filename),
+          boost::gil::color_converted_view<boost::gil::rgb8_pixel_t>(view),
+          boost::gil::pnm_tag());
+    }
+
+#endif // LIBCARLA_IMAGE_SUPPORT_PNM
   };
 
   struct io_resolver {
@@ -218,7 +351,7 @@ namespace detail {
 
     template <typename IO, typename... Args>
     static typename std::enable_if<IO::is_supported>::type write_view(std::string &path, Args &&... args) {
-      FileSystem::ValidateFilePath(path, IO::get_default_extension());
+      FileSystem::ValidateFilePath(path, IO::match_extension(path) ? "" : IO::get_default_extension());
       log_debug("writing", path, "as", IO::get_default_extension());
       IO::write_view(path, std::forward<Args>(args)...);
     }
@@ -312,19 +445,42 @@ namespace detail {
 
   struct tiff : detail::io_impl<detail::io_tiff> {};
 
+  struct bmp : detail::io_impl<detail::io_bmp> {};
+
+  struct tga : detail::io_impl<detail::io_tga> {};
+
+  struct pnm : detail::io_impl<detail::io_pnm> {};
+
+  // The first format is the fallback for file names whose extension matches no other.
+#define LIBCARLA_IMAGE_OTHER_IOS detail::io_jpeg, detail::io_tiff, detail::io_bmp, detail::io_tga, detail::io_pnm
+
 #if LIBCARLA_IMAGE_SUPPORT_PNG
 
-  struct any : detail::io_any<detail::io_png, detail::io_tiff, detail::io_jpeg> {};
+  struct any : detail::io_any<detail::io_png, LIBCARLA_IMAGE_OTHER_IOS> {};
+
+#elif LIBCARLA_IMAGE_SUPPORT_JPEG
+
+  struct any : detail::io_any<detail::io_jpeg, LIBCARLA_IMAGE_OTHER_IOS> {};
 
 #elif LIBCARLA_IMAGE_SUPPORT_TIFF
 
-  struct any : detail::io_any<detail::io_tiff, detail::io_jpeg> {};
+  struct any : detail::io_any<detail::io_tiff, LIBCARLA_IMAGE_OTHER_IOS> {};
+
+#elif LIBCARLA_IMAGE_SUPPORT_BMP
+
+  struct any : detail::io_any<detail::io_bmp, LIBCARLA_IMAGE_OTHER_IOS> {};
+
+#elif LIBCARLA_IMAGE_SUPPORT_TGA
+
+  struct any : detail::io_any<detail::io_tga, LIBCARLA_IMAGE_OTHER_IOS> {};
 
 #else // Then for sure this one is available.
 
-  struct any : detail::io_any<detail::io_jpeg> {};
+  struct any : detail::io_any<detail::io_pnm, LIBCARLA_IMAGE_OTHER_IOS> {};
 
 #endif
+
+#undef LIBCARLA_IMAGE_OTHER_IOS
 
 } // namespace io
 } // namespace image

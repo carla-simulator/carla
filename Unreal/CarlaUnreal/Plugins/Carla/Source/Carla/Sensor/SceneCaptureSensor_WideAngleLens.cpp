@@ -117,10 +117,7 @@ ASceneCaptureSensor_WideAngleLens::ASceneCaptureSensor_WideAngleLens(const FObje
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.TickGroup = TG_PrePhysics;
 
-    using ProjectionMatrixType = std::conditional_t<
-        (bool)ERHIZBuffer::IsInverted,
-        FReversedZPerspectiveMatrix,
-        FPerspectiveMatrix>;
+    using ProjectionMatrixType = FReversedZPerspectiveMatrix;
 
     constexpr auto Deg2Rad = (PI / 180.0F);
     constexpr auto FOV = 90.0F * Deg2Rad;
@@ -742,6 +739,14 @@ void ASceneCaptureSensor_WideAngleLens::BeginPlay()
         PostProcessConfig.EnablePostProcessingEffects(bEnablePostProcessingEffects);
         FaceCapture->ShowFlags = PostProcessConfig.EngineShowFlags;
         FaceCapture->PostProcessSettings = PostProcessConfig.PostProcessSettings;
+        // Clouds only reach scene colour; with SkyLighting on, this face would capture a cloud-less sky light for every camera.
+        if (!ReadsSceneColor() && !FaceCapture->ShowFlags.SkyLighting)
+            FaceCapture->ShowFlags.SetCloud(false);
+
+        // The assignment above replaces the settings the constructor put on
+        // this face, auto exposure included: each face would then adapt to its
+        // own view and the cube's faces meet at visible brightness seams.
+        SceneCaptureSensorWideAngleLens_local_ns::SetCameraDefaultOverrides(*FaceCapture);
 
         FaceCapture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
         FaceCapture->UpdateContent();
@@ -855,8 +860,16 @@ namespace SceneCaptureSensorWideAngleLens_local_ns {
         PostProcessSettings.VignetteIntensity = 0;
         PostProcessSettings.bOverride_DepthOfFieldVignetteSize = true;
         PostProcessSettings.DepthOfFieldVignetteSize = 0;
+        // Every face must expose identically, or the faces meet at a visible
+        // brightness seam in the resampled lens image.
         PostProcessSettings.bOverride_AutoExposureMethod = true;
         PostProcessSettings.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
+        PostProcessSettings.bOverride_AutoExposureBias = true;
+        PostProcessSettings.AutoExposureBias = 0.0f;
+        PostProcessSettings.bOverride_AutoExposureMinBrightness = true;
+        PostProcessSettings.AutoExposureMinBrightness = 1.0f;
+        PostProcessSettings.bOverride_AutoExposureMaxBrightness = true;
+        PostProcessSettings.AutoExposureMaxBrightness = 1.0f;
     }
 
 

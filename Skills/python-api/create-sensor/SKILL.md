@@ -1,6 +1,6 @@
 ---
 name: create-sensor
-description: Spawns and attaches sensors on a running CARLA server — cameras (rgb/depth/semantic/instance/optical-flow/normals), lidar, radar, IMU, GNSS, collision/lane-invasion/obstacle — to the ego or any actor, with a mount transform and blueprint attributes (resolution, fov, sensor_tick, lidar range/points, …). Also sets up native ROS 2 publishing (--ros to enable_for_ros, --ros-name/--ros-frame-id topic and TF naming) and prints the topics the sensor will publish. Use when the user asks to "add a camera/lidar/sensor", "put a dashcam on the ego", "attach a depth camera", "mount a sensor", or "publish a sensor to ROS". Prints the sensor id; read its data with the read-sensor skill.
+description: Spawns and attaches sensors on a running CARLA server — cameras (rgb/depth/semantic/instance/optical-flow/normals), lidar, radar, IMU, GNSS, collision/lane-invasion/obstacle — to the ego or any actor, one at a time, several on one mount in one command (--type camera.rgb,camera.depth,camera.semantic_segmentation), or a whole rig from a JSON file or a preset (av, surround), with a mount transform and blueprint attributes (resolution, fov, sensor_tick, lidar range/points, …). Also sets up native ROS 2 publishing (--ros to enable_for_ros, --ros-name/--ros-topic-name topic naming, --ros-frame-id/--no-ros-tf on UE4 servers) and prints the topics the sensor will publish. Use when the user asks to "add a camera/lidar/sensor", "put a dashcam on the ego", "attach a depth camera", "mount a sensor", or "publish a sensor to ROS". Prints the sensor id; read its data with the read-sensor skill.
 license: MIT
 compatibility: Any OS with the CARLA PythonAPI installed for the active interpreter and a reachable, already-running CARLA server (and an actor to attach to, for attached sensors). Does NOT need UE4_ROOT. Tested against CARLA 0.9.16.
 metadata:
@@ -70,6 +70,29 @@ python3 scripts/sensors.py ros --filter 'sensor.camera.*' --disable
 attaches to any actor; omit both for a world-fixed sensor. `--attachment SpringArm`
 gives a smooth chase mount. Repeat `--attr key=value` for blueprint attributes.
 
+### Several sensors at once
+
+Several types on **one mount** — no file needed. Give `--type` a comma list:
+
+```bash
+# RGB + depth + semantic cameras, same pose, on the ego
+python3 scripts/sensors.py spawn --type camera.rgb,camera.depth,camera.semantic_segmentation \
+    --attach-to hero --attr image_size_x=1280 --attr image_size_y=720
+# a camera and a lidar, world-fixed at a point
+python3 scripts/sensors.py spawn --type camera.rgb,lidar.ray_cast --x 10 --y 20 --z 5 --attr range=50
+```
+
+All share the transform and attachment. Each `--attr` is applied to every blueprint that has it (`image_size_x` sizes the cameras and skips the lidar); one that **no** blueprint has is an error. It is all or nothing, like `rig`, and prints a name → id table plus the `read-sensor save --ids …` and `show --ids …` lines. With `--ros` each sensor's `ros_name` is its type (`camera_rgb`, `camera_depth`, …); `--ros-name`/`--ros-topic-name` are rejected because they name one sensor. The same type twice, or different mounts, is a `rig`:
+
+
+```bash
+python3 scripts/sensors.py rig --preset av --attach-to hero --out ids.json        # 3 cameras, lidar, radar, GNSS, IMU, collision, lane invasion
+python3 scripts/sensors.py rig --preset surround --attach-to hero                 # 6 cameras around the car
+python3 scripts/sensors.py rig --file my_rig.json --attach-to hero --ros          # your own rig; topics named after each sensor
+```
+
+A rig file is a JSON list; each entry has `name`, `type` and optionally `x`, `y`, `z`, `pitch`, `yaw`, `roll`, `attachment` and `attrs` (blueprint attributes). The presets are in `assets/rigs/`. Every entry is checked against the blueprint library before anything spawns, and if one spawn fails the sensors already spawned are destroyed, so a rig is all or nothing. `rig` prints a name → id table and the `read-sensor save --ids ...` line that records all of them frame-aligned; `--out` writes the table as JSON.
+
 ### Publishing to ROS 2
 
 Only meaningful on a server started with `--ros2` ([[run-carla-server]] `ROS2=1`).
@@ -78,7 +101,10 @@ Only meaningful on a server started with `--ros2` ([[run-carla-server]] `ROS2=1`
 # a lidar that publishes on rt/carla/hero/lidar/point_cloud
 python3 scripts/sensors.py spawn --type lidar.ray_cast --attach-to hero --z 2.4 \
     --ros --ros-name lidar
-# a camera with its own TF frame and no transform broadcast
+# a camera on an exact topic of your choosing (UE5 line)
+python3 scripts/sensors.py spawn --type camera.rgb --attach-to hero \
+    --ros --ros-topic-name sensing/camera/front
+# UE4 line only: its own TF frame and no transform broadcast
 python3 scripts/sensors.py spawn --type camera.rgb --attach-to hero \
     --ros --ros-name front --ros-frame-id front_cam --no-ros-tf
 ```
@@ -86,10 +112,15 @@ python3 scripts/sensors.py spawn --type camera.rgb --attach-to hero \
 **`--ros` is not optional decoration — without it the sensor publishes nothing.**
 A CARLA sensor is only ticked while something listens to its stream
 (`ASensor::Tick` returns early otherwise), and `enable_for_ros()` is what marks
-the stream as listened-to without a Python client. `--ros-name`/`--ros-frame-id`/
-`--no-ros-tf` set the `ros_name` / `ros_frame_id` / `ros_publish_tf` blueprint
-attributes, which the server reads **once at registration**: they cannot be
-changed after spawn.
+the stream as listened-to without a Python client. `--ros-name`,
+`--ros-topic-name`, `--ros-frame-id` and `--no-ros-tf` set the `ros_name`,
+`ros_topic_name`, `ros_frame_id` and `ros_publish_tf` blueprint attributes,
+which the server reads **once at registration**: they cannot be changed after
+spawn. Which of them exist depends on the server line. `ros_name` is everywhere.
+`ros_topic_name` is UE5 only. `ros_frame_id` and `ros_publish_tf` are UE4 only.
+On UE5 the frame id is the ros name, and `rt/tf` is switched for the whole
+world with `World.set_publish_tf()`. A flag whose attribute is missing is
+reported and ignored; the spawn goes ahead.
 
 Topic layout (`spawn` prints the exact list):
 
@@ -104,8 +135,10 @@ Topic layout (`spawn` prints the exact list):
 | `other.lane_invasion`, `other.obstacle`, `other.rss` | **none** — no native publisher exists | — |
 
 Base name is `rt/carla/<ros_name>`, nested as
-`rt/carla/<parent ros_name>/<ros_name>` when attached; unnamed sensors become
-`actor<id>`. Transforms go to the single `rt/tf` topic, parented to the attach
+`rt/carla/<parent ros_name>/<ros_name>` when attached. Without a `ros_name`, a
+vehicle becomes `vehicle<actor id>` and a sensor `<last blueprint token><stream id>`
+(e.g. `rgb123`, stable for a run but not across runs), so a camera on an unnamed
+vehicle publishes on `/carla/vehicle30/rgb123/image`. Transforms go to the single `rt/tf` topic, parented to the attach
 parent's frame (or `map`).
 
 All of this is verified against a live server: a lidar spawned as

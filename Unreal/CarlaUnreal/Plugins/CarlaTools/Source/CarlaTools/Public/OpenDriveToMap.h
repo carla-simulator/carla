@@ -32,10 +32,10 @@ struct FRoadSignInfo
   FString RoadId;
 
   UPROPERTY(BlueprintReadOnly)
-  double S;
+  double S = 0.0;
 
   UPROPERTY(BlueprintReadOnly)
-  double T;
+  double T = 0.0;
 
   UPROPERTY(BlueprintReadOnly)
   FString Orientation;
@@ -120,9 +120,6 @@ public:
   UFUNCTION(BlueprintCallable)
   TArray<FRoadSignInfo> GetAllRoadSignsInfo();
 
-  UFUNCTION(BlueprintCallable, Category = "Assets Placement")
-  static void MoveActorsToSubLevelWithLargeMap(TArray<AActor*> Actors, ALargeMapManager* LargeMapManager);
-
   UFUNCTION(BlueprintCallable, Category = "HoudiniImporterWidget")
   static void UpdateGenericActorCoordinates(AActor* Actor, FVector TileOrigin);
 
@@ -130,14 +127,18 @@ public:
   static void UpdateInstancedMeshCoordinates(
       UHierarchicalInstancedStaticMeshComponent* Component, FVector TileOrigin);
 
-  /// Push InLocation (cm) sideways out of the driving lanes of the level's OpenDRIVE (looked
+  /// Push InLocation (cm) sideways out of the carriageway of the level's OpenDRIVE (looked
   /// up next to the level, see ResolveLevelXodrPath). Returns InLocation unchanged when the
   /// level has no OpenDRIVE file.
   UFUNCTION(BlueprintCallable, Category = "Assets Placement")
   static FVector DisplaceLocationOutsideNeighboringRoads(const UObject* WorldContextObject, FVector InLocation, float SteppingPercentage = 0.66f, float RoadLimitPadding = 10.0f);
 
-  /// Same on an already parsed map (no file access per call).
-  static FVector DisplaceLocationOutsideNeighboringRoads(const carla::road::Map& Map, FVector InLocation, float SteppingPercentage = 0.66f, float RoadLimitPadding = 10.0f);
+  /// Same on an already parsed map (no file access per call). The location moves to just past
+  /// the outer edge of the nearest carriageway (driving, shoulder, parking, biking lanes) plus
+  /// RoadLimitPadding (cm), repeated while it still lands in a carriageway, at most
+  /// MaxIterations times. bOutIsClear, when given, tells whether it ended clear of every lane.
+  /// Z is returned unchanged.
+  static FVector DisplaceLocationOutsideNeighboringRoads(const carla::road::Map& Map, FVector InLocation, float SteppingPercentage = 0.66f, float RoadLimitPadding = 10.0f, int32 MaxIterations = 10, bool* bOutIsClear = nullptr);
 
   /// Absolute path of the .xodr of the named level: Content/Carla/Maps/Twins/<Level>/OpenDrive,
   /// Content/Carla/Maps/OpenDrive, then the legacy Plugins/<Level>/Content/Maps/OpenDrive. Empty when none exists.
@@ -303,9 +304,6 @@ protected:
   UFUNCTION( BlueprintImplementableEvent )
   void ExecuteTileCommandlet();
 
-  UFUNCTION( BlueprintCallable )
-  void MoveActorsToSubLevels(TArray<AActor*> ActorsToMove);
-
 
 private:
 
@@ -321,7 +319,6 @@ private:
   void GenerateTreePositions(const std::optional<carla::road::Map>& ParamCarlaMap, FVector MinLocation, FVector MaxLocation);
   void GenerateLaneMarks(const std::optional<carla::road::Map>& ParamCarlaMap, FVector MinLocation, FVector MaxLocation);
   void GenerateTrafficLights(const std::optional<carla::road::Map>& ParamCarlaMap, FVector MinLocation, FVector MaxLocation);
-  bool TryResolveContentFileAnywhere(const FString& RelativePathUnderContent, FString& OutAbsPath);
 
 
   FTransform GetSnappedPosition(FTransform Origin);

@@ -8,6 +8,13 @@
 
 #include "EpisodeSettings.generated.h"
 
+/// Same values as carla::rpc::SnapshotBuilderType.
+enum class ESnapshotBuilderType : uint8
+{
+  Whole = 0u,
+  Delta = 1u
+};
+
 USTRUCT(BlueprintType)
 struct CARLA_API FEpisodeSettings
 {
@@ -43,5 +50,11 @@ struct CARLA_API FEpisodeSettings
   // Drives ATrafficLightManager's flag at runtime via carla.WorldSettings so
   // the feature can be toggled on maps whose manager is spawned with defaults.
   bool bAdjustSignsHeightToGround = false;
+
+  // When true, contacts are detected on the same frame in every run. Applied
+  // when a world is created, not on apply_settings: see FCarlaEngine.
+  bool bDeterministicCollisions = false;
+
+  ESnapshotBuilderType SnapshotBuilder = ESnapshotBuilderType::Delta;
 
 };

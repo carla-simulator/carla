@@ -2,7 +2,7 @@
 name: build-carla-ue58
 description: Builds CARLA on Unreal Engine 5.8 from the ue58-dev branch using its CMake build system — configure a preset, then build the carla-unreal / carla-unreal-editor / carla-python-api-install / launch targets — with ROS 2, DLSS, RSS and cook-scope options, and the engine-side build of the CarlaUnreal UE 5.8 fork. There is no Makefile and no Util/BuildTools in this tree, so every UE4 `make` recipe is invalid here. Use when the user asks to "build CARLA UE5", "build ue58-dev", "compile CARLA with cmake", "rebuild the Python API", or hits a CMake configure or target failure.
 license: MIT
-compatibility: Linux (Ubuntu 22.04/24.04). Needs CMake >= 3.28, ninja, git-lfs, Python 3.8-3.12, the CarlaUnreal/UnrealEngine fork on branch ue58-dev-carla, and ~400 GB free on a LOCAL disk. Verified against ue58-dev HEAD 718efd7cc, engine 5.8, CARLA 0.10.0.
+compatibility: Linux (Ubuntu 22.04/24.04). Needs CMake >= 3.28, ninja, git-lfs, Python 3.10-3.15, the CarlaUnreal/UnrealEngine fork on branch ue58-dev-carla, and ~400 GB free on a LOCAL disk. Verified against ue58-dev HEAD 718efd7cc, engine 5.8, CARLA 0.10.0.
 metadata:
   group: ue58
   prerequisites: scripts/check_env.sh
@@ -105,7 +105,7 @@ options worth knowing:
 | `-DCARLA_UNREAL_ENGINE_PATH=` | engine fork path (else the env var) |
 | `-DCARLA_UNREAL_RHI=vulkan` | RHI for the editor/game |
 | `-DCARLA_DLSS_SDK_PATH=` | DLSS SDK; `disabled` builds without it |
-| `-DENABLE_RSS=ON`, `-DENABLE_OSM2ODR=ON`, `-DENABLE_PYTORCH=ON` | all default **OFF** |
+| `-DENABLE_RSS=ON`, `-DENABLE_PYTORCH=ON` | both default **OFF**; the OSM to OpenDRIVE converter is always built |
 | `-DCARLA_UNREAL_PACKAGE_BUILD_TYPE=Shipping` | package configuration |
 | `-DCMAKE_DISABLE_FIND_PACKAGE_Qt5=ON -DCMAKE_DISABLE_FIND_PACKAGE_Qt6=ON` | when system Qt is installed but not linkable with the UE toolchain |
 
@@ -136,6 +136,16 @@ Order matters on a cold tree: LibCarla → Python API → `carla-unreal` → edi
 `carla-python-api-install` both builds the wheel and pip-installs it, so it is the
 one to use rather than `carla-python-api`.
 
+Wheels for more Python versions: configure with
+`-DCARLA_PYTHON_VERSIONS="3.10;3.11;3.12"` and build `carla-python-api`. Each
+extra version is looked up as `python3.XY` in PATH; for conda or venv
+interpreters set `-DCARLA_PYTHON_<XY>_EXECUTABLE=/path/to/python`. Each extra
+version adds a reduced client build in `Build/<preset>/PythonAPI-<XY>`, and all
+the wheels land in `Build/<preset>/PythonAPI/dist/`. `carla-python-api-install`
+installs into the *active* python3 (PATH / activated env): editable for the
+main version, the matching wheel for another built version, and an error
+listing the built versions if the active Python has no wheel.
+
 First `carla-unreal` build is 30–60 min; the first editor launch spends another
 30–60 min compiling shaders with no progress output that means anything.
 
@@ -150,6 +160,32 @@ Python wheel and whether `carla` imports, and — when ROS 2 was configured —
 whether `libcarla-ros2-native.so` exists and the plugin actually carries
 `carla::ros2` symbols. A CMake target can report success while the artifact it
 was supposed to produce is stale or absent.
+
+## On Windows
+
+The scripts above are bash and Linux-only; on Windows the build is driven by `CarlaSetup.bat` and plain `cmake` from the **x64 Native Tools Command Prompt for VS 2022**. This section follows `Docs/build_windows_ue5.md` and has not been run by this skill: no step below was verified on a Windows machine.
+
+```bat
+git clone -b ue58-dev https://github.com/carla-simulator/carla.git CarlaUE5
+cd CarlaUE5
+CarlaSetup.bat                      &REM first time: prerequisites, engine, content, configure and build
+cmake -G Ninja -S . -B Build --toolchain=CMake/Toolchain.cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build Build --target carla-unreal-editor
+cmake --build Build --target carla-python-api-install
+cmake --build Build --target launch
+```
+
+The differences from Linux that change what you do:
+
+| | Linux | Windows |
+|---|---|---|
+| First build | engine by hand, then `cmake --preset` | `CarlaSetup.bat` does everything, engine included when `CARLA_UNREAL_ENGINE_PATH` is unset and `..\UnrealEngine5_carla` is absent (over an hour, ~225 GB) |
+| Build directory | `Build/<preset>` | `Build` (the docs configure without a preset) |
+| Compiler | the engine's bundled clang | Visual Studio 2022 with the MSVC v14.38 toolset, or v14.44.35211 or later; import `Unreal\CarlaUnreal\.vsconfig` to add v14.38 |
+| ROS 2 | `-DENABLE_ROS2=ON` | not built on Windows |
+| Package | `Build/<preset>/Package/Carla-<ver>-Linux-Shipping/` | `Build\Package\Carla-<ver>-Win64-Shipping\` plus a `.zip` (skip it with `-DCARLA_UNREAL_PACKAGE_NO_COMPRESSION=ON`) |
+
+Before the first build, check the three things that fail late on Windows: **Developer Mode** must be on, the checkout must be on an **internal disk** (external disks lack the permissions the build needs), and Visual Studio must carry one of the supported MSVC toolsets. `CarlaSetup.bat` takes `--skip-prerequisites` (`-p`), `--launch` (`-l`) and `--python-root=C:\Path\To\PythonDir`; with `--python-root`, also pass `-DPython_ROOT_DIR=` and `-DPython3_ROOT_DIR=` to every later configure. Options, DLSS and `CARLA_MAPS_TO_COOK` work as on Linux. Detail in [references/windows.md](references/windows.md).
 
 ## Examples
 
