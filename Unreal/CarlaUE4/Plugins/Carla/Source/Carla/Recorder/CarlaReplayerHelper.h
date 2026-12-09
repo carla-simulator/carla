@@ -1,4 +1,4 @@
-// Copyright (c) 2017 Computer Vision Center (CVC) at the Universitat Autonoma
+// Copyright (c) 2025 Computer Vision Center (CVC) at the Universitat Autonoma
 // de Barcelona (UAB).
 //
 // This work is licensed under the terms of the MIT license.
@@ -81,6 +81,9 @@ public:
   // set walker bones
   void ProcessReplayerWalkerBones(const CarlaRecorderWalkerBones &Walker);
 
+  // set weather
+  void ProcessReplayerWeather(const CarlaRecorderWeather &Weather);
+  
   // replay finish
   bool ProcessReplayerFinish(bool bApplyAutopilot, bool bIgnoreHero, std::unordered_map<uint32_t, bool> &IsHero);
 

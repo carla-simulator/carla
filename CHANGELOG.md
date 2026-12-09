@@ -1,5 +1,36 @@
 ## Latest Changes
+ * Extended the native ROS2 interface (`--ros2`) with the data outputs standard AD stacks need: a latched OpenDRIVE map on `/carla/map`, ego vehicle odometry, status and info topics, a REP-105 TF tree (`map -> odom -> vehicle -> sensors`), and always-on traffic light info/status topics. Every topic uses standard or ros-carla-msgs message definitions and no new CARLA flags are introduced; see `Docs/ros2/topics.md` for the full topic reference.
+ * Corrected the instance segmentation camera documentation example to use the car semantic tag (14) and explain how the instance ID is encoded in the green and blue channels.
+ * Added `UVehicleAuthoringLibrary` to the CarlaTools editor plugin: editor-only `CallInEditor` UFUNCTIONs (exposed to Python via the PythonScriptPlugin) that assemble and register a drivable 4-wheeled vehicle headlessly — create/retarget the AnimBlueprint, build a dedicated per-mesh PhysicsAsset (auto convex chassis hull + kinematic wheel spheres), configure wheel BPs, duplicate/repoint the vehicle blueprint, and append the vehicle to the shipped VehicleFactory — automating steps 8–19 of the "Add a new vehicle" tutorial without the editor GUI.
+ * Upgraded the bundled eProsima Fast-DDS used by the native ROS 2 integration from v2.11.2 to the v2.14.6 LTS line, moving serialization onto Fast-CDR 2.x while keeping the classic XCDRv1 wire format so published topics stay compatible with every ROS 2 distribution.
+ * Added Zenoh as a third ROS 2 middleware backend, selectable at runtime via `--rmw=zenoh` alongside `--rmw=fastdds` and `--rmw=cyclonedds`.
+ * Added a `--ros-domain-id=<N>` server option to set the ROS2 domain ID at startup. The value (0 to 232) is stored in the middleware abstraction layer and honored by every middleware (FastDDS, CycloneDDS, and Zenoh), so future middlewares pick it up automatically. When the option is omitted, the server falls back to the `ROS_DOMAIN_ID` environment variable, and then to the default domain 0. The resolution order is: `--ros-domain-id`, then `ROS_DOMAIN_ID`, then 0.
+ * Renamed the ROS2 abstraction layer from dds/DDS* to generic middleware/Middleware* naming to support future non-DDS backends like Zenoh. FastDDS and CycloneDDS vendor classes are unchanged.
+ * Added NumPy 2 compatibility to the PythonAPI: replaced removed aliases (`np.bool`, `np.matrix`) in example scripts and upgraded Boost to 1.90.0, which ships the upstream NumPy 2 C ABI fix (boostorg/python#432) so the C extension builds against both NumPy 1.x (>=1.18.4) and NumPy 2.x
+ * Fixed North/South latitude inversion in geo-coordinate conversion for Transverse Mercator and UTM projections
+ * Decoupled ROS2 DDS middleware from a hard FastDDS dependency to an agnostic strategy-pattern abstraction supporting both FastDDS and CycloneDDS, selectable at runtime via `--rmw=` CLI flag
+ * Fixed all 282 compiler warnings in LibCarla across 27 files (unused variables, missing braces, narrowing conversions, implicit casts, initializer order, etc.) establishing a zero-warning baseline for server and client release builds
+ * Fixed ROS2 native sensors not streaming data when no Python client is listening for UE4, caused by a missing ROS2 enablement check in AreClientsListening() after the multistream refactor (PR #9431)
+ * Fix possible RPC Server deadlock on shutdown
+ * Change foonathan memory vendor branch to v1.3.1.
+ * Improved the way the TrafficManager controls large vehicles at junctions, reducing the frequency of collisions with other elements in the simulation.
+ * Improved the turning behavior of vehicles controlled by the TrafficManager, making them smoother.
+ * Added a hybrid solid-state LiDAR with adjustable parameters (blueprint attributes)
+ * Fix OpenDrive Builder lane width
+ * Introduced geom::AngularVelocity, geom::Velocity, geom::Acceleration, geom::Quaternion types
+ * Prepare server for multistream support and ROS2 client calls
+ * Improved V2X sensor capabilities: send complex custom user-defined data, support V2I sensors not attached to a vehicle
+ * Introduced fine grained ServerSynchronization mechanism: each client decides for its own if it requires synchronization or not and provides its own synchronization window.
+   Be aware: some existing code using master/slave sync mechanism might need rework. See also generate_traffic.py.
+ * Fixed issue with disabled environment objects (ISMs) appearing in segmentation and depth images.
+ * Added support for parsing offsets from OpenDRIVE using optional offset transforms.
+ * Added ad-rss type-stubs for the PythonAPI when building with RSS support
+ * Make TrafficManager PID controller use actual delta times to improve robustness to different fixed_delta_seconds
+ * Fix segfault on LaneCrossingCalculator nullptr access
 
+## CARLA 0.9.16
+
+ * Added NVIDIA Cosmos Transfer1 integration
  * Added NVIDIA Neural Reconstruction Engine (NuRec) integration
  * Added the SimReady OpenUSD and MDL Converters to provide export and import support for SimReady OpenUSD stages and MDL materials.
  * Added support for left-handed traffic maps
@@ -48,6 +79,11 @@
  * Added API function `world.set_annotations_traverse_translucency` and implemented functionality to configure, whether depth and semantic + instance segmentation traverse translucent materials or not.
  * Fixed `frame`, `timestamp` and `transform` of `SensorData` not matching to the actually sent image for camera sensors.
  * Fixed: Add link to the Plutovg lib in BuildOSMRenderer sh and CMakeLists
+ * Added  "geolocation_to_transform" function to the Map object in the PythonAPI
+ * Add support for NVIDIA NuRec 25.07 (CARLA-NuRec 0.2)
+ * Added `set_wheel_pitch_angle()` to change the bone pitch angle of each wheel of a vehicle
+ * Added `get_wheel_pitch_angle()` to get the rotation (pitch) angle of a vehicle wheel
+
 
 ## CARLA 0.9.15
 

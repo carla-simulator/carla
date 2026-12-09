@@ -25,7 +25,7 @@ rem -- Parse arguments ---------------------------------------------------------
 rem ============================================================================
 
 set GENERATOR=""
-set BOOST_VERSION=1.84.0
+set BOOST_VERSION=1.90.0
 set INSTALLERS_DIR=%ROOT_PATH:/=\%Util\InstallersWin\
 set VERSION_FILE=%ROOT_PATH:/=\%Util\ContentVersions.txt
 set CONTENT_DIR=%ROOT_PATH:/=\%Unreal\CarlaUE4\Content\Carla\
@@ -34,6 +34,7 @@ set CARLA_BINARIES_FOLDER=%ROOT_PATH:/=\%Unreal\CarlaUE4\Plugins\Carla\Binaries\
 set CARLA_PYTHON_DEPENDENCIES=%ROOT_PATH:/=\%PythonAPI\carla\dependencies\
 set USE_CHRONO=false
 set USE_ROS2=false
+set CHRONO_PATH=
 
 :arg-parse
 if not "%1"=="" (
@@ -45,6 +46,11 @@ if not "%1"=="" (
     )
     if "%1"=="--chrono" (
         set USE_CHRONO=true
+    )
+    if "%1"=="--chrono-path" (
+        set CHRONO_PATH=%2
+        set USE_CHRONO=true
+        shift
     )
     if "%1"=="--ros2" (
         set USE_ROS2=true
@@ -263,9 +269,16 @@ rem ============================================================================
 
 if %USE_CHRONO% == true (
     echo %FILE_N% Installing Chrono...
-    call "%INSTALLERS_DIR%install_chrono.bat"^
-     --build-dir "%INSTALLATION_DIR%" ^
-     --generator %GENERATOR%
+    if not "%CHRONO_PATH%"=="" (
+        call "%INSTALLERS_DIR%install_chrono.bat"^
+         --build-dir "%INSTALLATION_DIR%" ^
+         --generator %GENERATOR% ^
+         --chrono-path "%CHRONO_PATH%"
+    ) else (
+        call "%INSTALLERS_DIR%install_chrono.bat"^
+         --build-dir "%INSTALLATION_DIR%" ^
+         --generator %GENERATOR%
+    )
 
     if not exist "%CARLA_DEPENDENCIES_FOLDER%" (
         mkdir "%CARLA_DEPENDENCIES_FOLDER%"
@@ -299,12 +312,16 @@ IF "%USE_ROS2%"=="true" (
   :build_fastdds_extension
   SET LIB_SOURCE=%1
   SET LIB_REPO=%2
-  SET CMAKE_FLAGS=%3
+  SET LIB_BRANCH=%3
 
   IF NOT EXIST "%LIB_SOURCE%" (
     mkdir "%LIB_SOURCE%"
     echo %LIB_REPO%
-    git clone %LIB_REPO% %LIB_SOURCE%
+    if "%LIB_BRANCH%"=="" (
+      git clone %LIB_REPO% %LIB_SOURCE%
+    ) else (
+      git clone --depth 1 --branch %LIB_BRANCH% %LIB_REPO% %LIB_SOURCE%
+    )
     mkdir "%LIB_SOURCE%\build"
   )
 
@@ -314,8 +331,8 @@ IF "%USE_ROS2%"=="true" (
     SET FOONATHAN_MEMORY_VENDOR_BASENAME=foonathan-memory-vendor
     SET FOONATHAN_MEMORY_VENDOR_SOURCE_DIR=%CD%\%FOONATHAN_MEMORY_VENDOR_BASENAME%-source
     SET FOONATHAN_MEMORY_VENDOR_REPO="https://github.com/eProsima/foonathan_memory_vendor.git"
-    SET FOONATHAN_MEMORY_VENDOR_CMAKE_FLAGS=-DBUILD_SHARED_LIBS=ON
-    CALL :build_fastdds_extension "%FOONATHAN_MEMORY_VENDOR_SOURCE_DIR%" "%FOONATHAN_MEMORY_VENDOR_REPO%"
+    SET FOONATHAN_MEMORY_VENDOR_BRANCH=v1.3.2
+    CALL :build_fastdds_extension "%FOONATHAN_MEMORY_VENDOR_SOURCE_DIR%" "%FOONATHAN_MEMORY_VENDOR_REPO%" "%FOONATHAN_MEMORY_VENDOR_BRANCH%"
     pushd "%FOONATHAN_MEMORY_VENDOR_SOURCE_DIR%\build" >nul
     cmake -G "Ninja" ^
       -DCMAKE_INSTALL_PREFIX="%FASTDDS_INSTALL_DIR%" ^
@@ -362,14 +379,15 @@ IF "%USE_ROS2%"=="true" (
 )
 
 rem ============================================================================
-rem -- Assets download URL -----------------------------------------------------
+rem -- Assets content repository -----------------------------------------------
 rem ============================================================================
 
 FOR /F "usebackq tokens=1,2" %%i in ("%VERSION_FILE%") do (
     set ASSETS_VERSION=%%i
     set HASH=%%j
 )
-set URL=https://carla-assets.s3.us-east-005.backblazeb2.com/%HASH%.tar.gz
+FOR /F "tokens=2 delims=_" %%i in ("%HASH%") do set ASSETS_COMMIT=%%i
+set CONTENT_REPO=https://bitbucket.org/carla-simulator/carla-content.git
 
 rem ============================================================================
 rem -- Generate CMake ----------------------------------------------------------
@@ -398,6 +416,14 @@ set CMAKE_CONFIG_FILE=%INSTALLATION_DIR%CMakeLists.txt.in
 >>"%CMAKE_CONFIG_FILE%" echo.
 >>"%CMAKE_CONFIG_FILE%" echo add_definitions(-DBOOST_ERROR_CODE_HEADER_ONLY)
 >>"%CMAKE_CONFIG_FILE%" echo add_definitions(-DLIBCARLA_IMAGE_WITH_PNG_SUPPORT)
+>>"%CMAKE_CONFIG_FILE%" echo.
+if "%USE_ROS2%"=="true" (
+    >>"%CMAKE_CONFIG_FILE%" echo set(LIBCARLA_WITH_ROS2 true)
+    >>"%CMAKE_CONFIG_FILE%" echo set(FASTDDS_INCLUDE_PATH "%FASTDDS_INCLUDE:\=/%")
+    >>"%CMAKE_CONFIG_FILE%" echo set(FASTDDS_LIB_PATH "%FASTDDS_LIB:\=/%")
+) else (
+    >>"%CMAKE_CONFIG_FILE%" echo set(LIBCARLA_WITH_ROS2 false)
+)
 >>"%CMAKE_CONFIG_FILE%" echo.
 >>"%CMAKE_CONFIG_FILE%" echo set(BOOST_INCLUDE_PATH "%CMAKE_INSTALLATION_DIR%boost-%BOOST_VERSION%-install/include")
 >>"%CMAKE_CONFIG_FILE%" echo set(BOOST_LIB_PATH "%CMAKE_INSTALLATION_DIR%boost-%BOOST_VERSION%-install/lib")
@@ -453,11 +479,14 @@ rem ============================================================================
     echo    You only need the ASSET PACK with all the meshes and textures.
     echo.
     echo    This script provides the assets for CARLA %ASSETS_VERSION%
-    echo    You can download the assets from here:
+    echo    You can clone the assets from here:
     echo.
-    echo        %URL%
+    echo        set GIT_LFS_SKIP_SMUDGE=1
+    echo        git clone %CONTENT_REPO% "%CONTENT_DIR%"
+    echo        git -C "%CONTENT_DIR%" checkout %ASSETS_COMMIT%
+    echo        set GIT_LFS_SKIP_SMUDGE=
+    echo        git -C "%CONTENT_DIR%" lfs pull
     echo.
-    echo    Unzip it in the "%CONTENT_DIR%" folder.
     echo    If you want another version, search it in %VERSION_FILE%.
     echo.
     goto good_exit
@@ -472,8 +501,10 @@ rem ============================================================================
     echo                               Visual Studio 2013 -^> msvc-12.0
     echo                               Visual Studio 2015 -^> msvc-14.0
     echo                               Visual Studio 2017 -^> msvc-14.1
-    echo                               Visual Studio 2019 -^> msvc-14.2 
+    echo                               Visual Studio 2019 -^> msvc-14.2
     echo                               Visual Studio 2022 -^> msvc-14.3 *
+    echo     --chrono            -^> Enable Chrono library support.
+    echo     --chrono-path [P]   -^> Use existing Chrono source at path P instead of downloading.
     goto good_exit
 
 :error_cl

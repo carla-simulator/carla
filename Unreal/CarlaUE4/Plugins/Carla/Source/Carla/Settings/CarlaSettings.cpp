@@ -1,4 +1,4 @@
-// Copyright (c) 2017 Computer Vision Center (CVC) at the Universitat Autonoma
+// Copyright (c) 2025 Computer Vision Center (CVC) at the Universitat Autonoma
 // de Barcelona (UAB).
 //
 // This work is licensed under the terms of the MIT license.
@@ -158,6 +158,16 @@ void UCarlaSettings::LoadSettings()
     if (FParse::Param(FCommandLine::Get(), TEXT("-ros2")))
     {
       ROS2 = true;
+    }
+    FString RmwValue;
+    if (FParse::Value(FCommandLine::Get(), TEXT("-rmw="), RmwValue))
+    {
+      ROS2MiddlewareName = RmwValue.ToLower();
+    }
+    int32 DomainIdValue;
+    if (FParse::Value(FCommandLine::Get(), TEXT("-ros-domain-id="), DomainIdValue))
+    {
+      ROS2DomainId = DomainIdValue;
     }
   }
 }

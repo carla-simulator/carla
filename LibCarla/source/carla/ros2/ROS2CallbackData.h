@@ -1,4 +1,4 @@
-// Copyright (c) 2023 Computer Vision Center (CVC) at the Universitat Autonoma
+// Copyright (c) 2025 Computer Vision Center (CVC) at the Universitat Autonoma
 // de Barcelona (UAB).
 //
 // This work is licensed under the terms of the MIT license.
@@ -32,7 +32,19 @@ namespace ros2 {
     bool    manual_gear_shift;
   };
 
-  using ROS2CallbackData = boost::variant2::variant<VehicleControl>;
+  struct AckermannControl
+  {
+    float steer;
+    float steer_speed;
+    float speed;
+    float acceleration;
+    float jerk;
+  };
+
+  using ROS2CallbackData = boost::variant2::variant<
+    VehicleControl,
+    AckermannControl
+  >;
 
   using ActorCallback = std::function<void(void *actor, ROS2CallbackData data)>;
 

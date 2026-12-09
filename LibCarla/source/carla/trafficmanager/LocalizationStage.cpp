@@ -19,10 +19,11 @@ LocalizationStage::LocalizationStage(
   const SimulationState &simulation_state,
   TrackTraffic &track_traffic,
   const LocalMapPtr &local_map,
+  std::unordered_map<ActorId, std::pair<float, bool>> &large_vehicles,
   Parameters &parameters,
   std::vector<ActorId>& marked_for_removal,
   LocalizationFrame &output_array,
-  RandomGenerator &random_device)
+  UniformPRNG &random_device)
     : vehicle_id_list(vehicle_id_list),
     buffer_map(buffer_map),
     simulation_state(simulation_state),
@@ -31,7 +32,8 @@ LocalizationStage::LocalizationStage(
     parameters(parameters),
     marked_for_removal(marked_for_removal),
     output_array(output_array),
-    random_device(random_device){}
+    random_device(random_device),
+    large_vehicles(large_vehicles){}
 
 void LocalizationStage::Update(const unsigned long index) {
 
@@ -197,8 +199,7 @@ void LocalizationStage::Update(const unsigned long index) {
       uint64_t selection_index = 0u;
       // Pseudo-randomized path selection if found more than one choice.
       if (next_waypoints.size() > 1) {
-        double r_sample = random_device.next();
-        selection_index = static_cast<uint64_t>(r_sample*next_waypoints.size()*0.01);
+        selection_index = random_device.next<uint64_t>(0, next_waypoints.size() - 1);
       } else if (next_waypoints.size() == 0) {
         if (!parameters.GetOSMMode()) {
           std::cout << "This map has dead-end roads, please change the set_open_street_map parameter to true" << std::endl;
@@ -215,6 +216,7 @@ void LocalizationStage::Update(const unsigned long index) {
     }
   }
   ExtendAndFindSafeSpace(actor_id, is_at_junction_entrance, waypoint_buffer);
+  HandleLargeVehicleJunction(actor_id, is_at_junction_entrance, waypoint_buffer);
 
   // Editing output array
   LocalizationData &output = output_array.at(index);
@@ -239,7 +241,7 @@ void LocalizationStage::ExtendAndFindSafeSpace(const ActorId actor_id,
 
   SimpleWaypointPtr junction_end_point = nullptr;
   SimpleWaypointPtr safe_point_after_junction = nullptr;
-
+  
   if (is_at_junction_entrance
       && vehicles_at_junction_entrance.find(actor_id) == vehicles_at_junction_entrance.end()) {
 
@@ -319,6 +321,133 @@ void LocalizationStage::ExtendAndFindSafeSpace(const ActorId actor_id,
 
     vehicles_at_junction_entrance.erase(actor_id);
   }
+}
+
+void LocalizationStage::HandleLargeVehicleJunction(const ActorId actor_id,
+                                                   const bool is_at_junction_entrance,
+                                                   Buffer &waypoint_buffer) {
+
+  if (large_vehicles.find(actor_id) == large_vehicles.end()){
+    return;
+  }
+
+  SimpleWaypointPtr current_waypoint = nullptr;
+  bool is_at_junction = waypoint_buffer.front()->CheckJunction();
+
+  if (is_at_junction_entrance
+      && large_vehicles_at_junction_entrance.find(actor_id) == large_vehicles_at_junction_entrance.end()
+      && large_vehicles_at_junction.find(actor_id) == large_vehicles_at_junction.end()) {
+
+    large_vehicles_at_junction_entrance.insert(actor_id);
+
+    const SimpleWaypointPtr first_waypoint = waypoint_buffer.front();
+    const SimpleWaypointPtr last_waypoint = waypoint_buffer.back();
+    const SimpleWaypointPtr middle_waypoint = waypoint_buffer.at(static_cast<uint16_t>(waypoint_buffer.size() / 2));
+  
+    float radius = GetThreePointCircleRadius(first_waypoint->GetLocation(),
+                                             middle_waypoint->GetLocation(),
+                                             last_waypoint->GetLocation());
+
+    if (radius > LARGE_VEHICLES_JUNCTION_MAX_RADIUS){
+      return; // Straight path
+    }
+
+    bool entered_junction = false;
+    float junction_length = 0.0f;
+    bool is_straight_path = true;
+
+    for (unsigned long i = 0u; i < waypoint_buffer.size(); ++i) {
+      current_waypoint = waypoint_buffer.at(i);
+
+      if (!entered_junction && current_waypoint->CheckJunction()) {
+        entered_junction = true;
+      }
+
+      if (i > 0 && entered_junction) {
+        SimpleWaypointPtr prev_waypoint = waypoint_buffer.at(i-1);
+        float new_distance = current_waypoint->Distance(prev_waypoint->GetLocation());
+        junction_length = junction_length + new_distance;
+
+        if (is_straight_path){
+          RoadOption junction_type = current_waypoint->GetRoadOption();
+          if (junction_type == RoadOption::Right){
+            large_vehicles[actor_id].second = true;
+            is_straight_path = false;
+          } else if (junction_type == RoadOption::Left) {
+            large_vehicles[actor_id].second = false;
+            is_straight_path = false;
+          } else {
+          }
+        }
+      }
+
+      if (entered_junction && !current_waypoint->CheckJunction()){
+        break;
+      }
+    }
+    if (!is_straight_path){
+      large_vehicles[actor_id].first = junction_length;
+    }
+
+  }
+  else if (is_at_junction
+      && large_vehicles_at_junction_entrance.find(actor_id) != large_vehicles_at_junction_entrance.end()) {
+
+    large_vehicles_at_junction_entrance.erase(actor_id);
+    large_vehicles_at_junction.insert(actor_id);
+  }
+  else if (!is_at_junction
+      && large_vehicles_at_junction.find(actor_id) != large_vehicles_at_junction.end()) {
+
+    large_vehicles_at_junction.erase(actor_id);
+    if (large_vehicles.find(actor_id) != large_vehicles.end()){
+      large_vehicles[actor_id].first = 0.0f;
+    }
+  }
+}
+
+float LocalizationStage::GetThreePointCircleRadius(cg::Location first_location,
+                                                   cg::Location middle_location,
+                                                   cg::Location last_location) {
+
+    float x1 = first_location.x;
+    float y1 = first_location.y;
+    float x2 = middle_location.x;
+    float y2 = middle_location.y;
+    float x3 = last_location.x;
+    float y3 = last_location.y;
+
+    float x12 = x1 - x2;
+    float x13 = x1 - x3;
+    float y12 = y1 - y2;
+    float y13 = y1 - y3;
+    float y31 = y3 - y1;
+    float y21 = y2 - y1;
+    float x31 = x3 - x1;
+    float x21 = x2 - x1;
+
+    float sx13 = x1 * x1 - x3 * x3;
+    float sy13 = y1 * y1 - y3 * y3;
+    float sx21 = x2 * x2 - x1 * x1;
+    float sy21 = y2 * y2 - y1 * y1;
+
+    float f_denom = 2 * (y31 * x12 - y21 * x13);
+    if (f_denom == 0) {
+      return std::numeric_limits<float>::max();
+    }
+    float f = (sx13 * x12 + sy13 * x12 + sx21 * x13 + sy21 * x13) / f_denom;
+
+    float g_denom = 2 * (x31 * y12 - x21 * y13);
+    if (g_denom == 0) {
+      return std::numeric_limits<float>::max();
+    }
+    float g = (sx13 * y12 + sy13 * y12 + sx21 * y13 + sy21 * y13) / g_denom;
+
+    float c = - (x1 * x1 + y1 * y1) - 2 * g * x1 - 2 * f * y1;
+    float h = -g;
+    float k = -f;
+
+  return std::sqrt(h * h + k * k - c);
 }
 
 void LocalizationStage::RemoveActor(ActorId actor_id) {
@@ -482,7 +611,7 @@ void LocalizationStage::ImportPath(Path &imported_path, Buffer &waypoint_buffer,
 
       // Choose correct path.
       if (next_waypoints.size() > 1) {
-        const float imported_road_id = imported->GetWaypoint()->GetRoadId();
+        road::RoadId imported_road_id = imported->GetWaypoint()->GetRoadId();
         float min_distance = std::numeric_limits<float>::infinity();
         for (uint64_t k = 0u; k < next_waypoints.size(); ++k) {
           SimpleWaypointPtr junction_end_point = next_waypoints.at(k);
@@ -495,7 +624,7 @@ void LocalizationStage::ImportPath(Path &imported_path, Buffer &waypoint_buffer,
           while (next_waypoints.at(k)->DistanceSquared(junction_end_point) < 50.0f) {
             junction_end_point = junction_end_point->GetNextWaypoint().front();
           }
-          float jep_road_id = junction_end_point->GetWaypoint()->GetRoadId();
+          road::RoadId jep_road_id = junction_end_point->GetWaypoint()->GetRoadId();
           if (jep_road_id == imported_road_id) {
             selection_index = k;
             break;

@@ -1,4 +1,4 @@
-// Copyright (c) 2017 Computer Vision Center (CVC) at the Universitat Autonoma
+// Copyright (c) 2025 Computer Vision Center (CVC) at the Universitat Autonoma
 // de Barcelona (UAB).
 //
 // This work is licensed under the terms of the MIT license.
@@ -18,6 +18,12 @@
 #include "Runtime/Core/Public/Misc/App.h"
 #include "PhysicsEngine/PhysicsSettings.h"
 #include "Carla/MapGen/LargeMapManager.h"
+#include "Carla/OpenDrive/OpenDrive.h"
+#include "Carla/Traffic/TrafficLightState.h"
+#include "Carla/Util/BoundingBoxCalculator.h"
+#include "Carla/Vehicle/VehicleControl.h"
+
+#include "Components/PrimitiveComponent.h"
 
 #include <compiler/disable-ue4-macros.h>
 #include <carla/Logging.h>
@@ -26,6 +32,8 @@
 #include <carla/multigpu/secondary.h>
 #include <carla/multigpu/secondaryCommands.h>
 #include <carla/ros2/ROS2.h>
+#include <carla/ros2/middleware/Middleware.h>
+#include <carla/rpc/VehicleControl.h>
 #include <carla/streaming/EndPoint.h>
 #include <carla/streaming/Server.h>
 #include <compiler/enable-ue4-macros.h>
@@ -164,10 +172,9 @@ void FCarlaEngine::NotifyInitGame(const UCarlaSettings &Settings)
           }
           case carla::multigpu::MultiGPUCommand::ENABLE_ROS:
           {
-            // get the sensor id
-            auto sensor_id = *(reinterpret_cast<carla::streaming::detail::stream_id_type *>(Data.data()));
+            auto stream_actor_id = *(reinterpret_cast<carla::streaming::detail::stream_actor_id_type *>(Data.data()));
             // query dispatcher
-            Server.GetStreamingServer().EnableForROS(sensor_id);
+            Server.GetStreamingServer().EnableForROS(stream_actor_id);
             // return a 'true'
             bool res = true;
             carla::Buffer buf(reinterpret_cast<unsigned char *>(&res), (size_t) sizeof(bool));
@@ -177,10 +184,9 @@ void FCarlaEngine::NotifyInitGame(const UCarlaSettings &Settings)
           }
           case carla::multigpu::MultiGPUCommand::DISABLE_ROS:
           {
-            // get the sensor id
-            auto sensor_id = *(reinterpret_cast<carla::streaming::detail::stream_id_type *>(Data.data()));
+            auto stream_actor_id = *(reinterpret_cast<carla::streaming::detail::stream_actor_id_type *>(Data.data()));
             // query dispatcher
-            Server.GetStreamingServer().DisableForROS(sensor_id);
+            Server.GetStreamingServer().DisableForROS(stream_actor_id);
             // return a 'true'
             bool res = true;
             carla::Buffer buf(reinterpret_cast<unsigned char *>(&res), (size_t) sizeof(bool));
@@ -190,10 +196,9 @@ void FCarlaEngine::NotifyInitGame(const UCarlaSettings &Settings)
           }
           case carla::multigpu::MultiGPUCommand::IS_ENABLED_ROS:
           {
-            // get the sensor id
-            auto sensor_id = *(reinterpret_cast<carla::streaming::detail::stream_id_type *>(Data.data()));
+            auto stream_actor_id = *(reinterpret_cast<carla::streaming::detail::stream_actor_id_type *>(Data.data()));
             // query dispatcher
-            bool res = Server.GetStreamingServer().IsEnabledForROS(sensor_id);
+            bool res = Server.GetStreamingServer().IsEnabledForROS(stream_actor_id);
             carla::Buffer buf(reinterpret_cast<unsigned char *>(&res), (size_t) sizeof(bool));
             carla::log_info("responding IS_ENABLED_ROS with: ", res);
             Secondary->Write(std::move(buf));
@@ -205,7 +210,7 @@ void FCarlaEngine::NotifyInitGame(const UCarlaSettings &Settings)
       Secondary = std::make_shared<carla::multigpu::Secondary>(PrimaryIP, PrimaryPort, CommandExecutor);
       Secondary->Connect();
       // set this server in synchronous mode
-      bSynchronousMode = true;
+      Server.EnableSynchronousMode();
     }
     else
     {
@@ -225,7 +230,37 @@ void FCarlaEngine::NotifyInitGame(const UCarlaSettings &Settings)
   if (Settings.ROS2)
   {
     auto ROS2 = carla::ros2::ROS2::GetInstance();
-    ROS2->Enable(true);
+    std::string middleware_str = TCHAR_TO_UTF8(*Settings.ROS2MiddlewareName);
+    auto parse_result = carla::ros2::MiddlewareFromString(middleware_str);
+    if (!parse_result.valid)
+    {
+      std::string available = carla::ros2::GetAvailableMiddlewareString();
+      UE_LOG(LogCarla, Error,
+          TEXT("ROS2: unrecognized --rmw value '%s'. "
+               "Available: %s. ROS2 is DISABLED for this session."),
+          *Settings.ROS2MiddlewareName,
+          UTF8_TO_TCHAR(available.c_str()));
+    }
+    else
+    {
+      int32 DomainId = Settings.ROS2DomainId;
+      if (DomainId != carla::ros2::kUnsetDomainId && !carla::ros2::IsValidDomainId(DomainId))
+      {
+        UE_LOG(LogCarla, Error,
+            TEXT("ROS2: --ros-domain-id=%d is out of range [%d, %d]; using the default domain."),
+            DomainId, carla::ros2::kMinDomainId, carla::ros2::kMaxDomainId);
+        DomainId = carla::ros2::kUnsetDomainId;
+      }
+      if (!ROS2->Enable(true, parse_result.middleware, DomainId))
+      {
+        std::string available = carla::ros2::GetAvailableMiddlewareString();
+        UE_LOG(LogCarla, Error,
+            TEXT("ROS2: --rmw='%s' is not compiled into this binary. "
+                 "Available: %s. ROS2 is DISABLED for this session."),
+            *Settings.ROS2MiddlewareName,
+            UTF8_TO_TCHAR(available.c_str()));
+      }
+    }
   }
   #endif
 
@@ -268,6 +303,23 @@ void FCarlaEngine::NotifyBeginEpisode(UCarlaEpisode &Episode)
   Server.NotifyBeginEpisode(Episode);
 
   Episode.bIsPrimaryServer = bIsPrimaryServer;
+
+  #if defined(WITH_ROS2)
+  {
+    // The latched traffic light info of the previous episode no longer
+    // matches the new map; gather it again on the first post-tick.
+    bROS2TrafficLightsInfoPublished = false;
+
+    auto ROS2 = carla::ros2::ROS2::GetInstance();
+    if (ROS2->IsEnabled())
+    {
+      // Latched rt/carla/map sample; re-published on every map load so late
+      // joiners always receive the OpenDRIVE description of the current map.
+      const FString XODR = UOpenDrive::GetXODR(World);
+      ROS2->ProcessDataFromMap(std::string(TCHAR_TO_UTF8(*XODR)));
+    }
+  }
+  #endif
 }
 
 void FCarlaEngine::NotifyEndEpisode()
@@ -284,21 +336,24 @@ void FCarlaEngine::OnPreTick(UWorld *, ELevelTick TickType, float DeltaSeconds)
 
     if (bIsPrimaryServer)
     {
-      if (CurrentEpisode && !bSynchronousMode && SecondaryServer->HasClientsConnected())
-      {
-        // set synchronous mode
-        CurrentSettings.bSynchronousMode = true;
-        CurrentSettings.FixedDeltaSeconds = 1 / 20.0f;
-        OnEpisodeSettingsChanged(CurrentSettings);
-        CurrentEpisode->ApplySettings(CurrentSettings);
-      }
-
       // process RPC commands
       do
       {
         Server.RunSome(1u);
       }
-      while (bSynchronousMode && !Server.TickCueReceived());
+      while (Server.IsSynchronousModeActive() && !Server.TickCueReceived());
+
+      if ( (CurrentEpisode && !Server.IsSynchronousModeActive() && SecondaryServer->HasClientsConnected())
+          || ( Server.IsSynchronousModeActive() && (!CurrentSettings.FixedDeltaSeconds || !CurrentSettings.bSynchronousMode) ) )
+      {
+        // ensure the delta seconds are also considered in this run
+        DeltaSeconds = Server.GetTickDeltaSeconds();
+
+        CurrentSettings.bSynchronousMode = true;
+        CurrentSettings.FixedDeltaSeconds = DeltaSeconds;
+        OnEpisodeSettingsChanged(CurrentSettings);
+        CurrentEpisode->ApplySettings(CurrentSettings);
+      }
     }
     else
     {
@@ -377,15 +432,139 @@ void FCarlaEngine::OnPostTick(UWorld *World, ELevelTick TickType, float DeltaSec
     // send the worldsnapshot
     WorldObserver.BroadcastTick(*CurrentEpisode, DeltaSeconds, bMapChanged, LightUpdatePending);
     CurrentEpisode->GetSensorManager().PostPhysTick(World, TickType, DeltaSeconds);
+    #if defined(WITH_ROS2)
+    PublishROS2VehicleState(DeltaSeconds);
+    PublishROS2TrafficLights();
+    #endif
     ResetSimulationState();
   }
 }
+
+#if defined(WITH_ROS2)
+void FCarlaEngine::PublishROS2VehicleState(float DeltaSeconds)
+{
+  TRACE_CPUPROFILER_EVENT_SCOPE_STR(__FUNCTION__);
+  auto ROS2 = carla::ros2::ROS2::GetInstance();
+  if (!ROS2->IsEnabled() || !CurrentEpisode)
+  {
+    return;
+  }
+
+  constexpr float TO_METERS = 1e-2;
+  const FActorRegistry &Registry = CurrentEpisode->GetActorRegistry();
+  for (auto &It : Registry)
+  {
+    FCarlaActor *View = It.Value.Get();
+    if (!View || View->GetActorType() != FCarlaActor::ActorType::Vehicle)
+    {
+      continue;
+    }
+    AActor *Actor = View->GetActor();
+    if (!Actor || !ROS2->IsVehicleRegistered(static_cast<void*>(Actor)))
+    {
+      continue;
+    }
+
+    const carla::geom::Transform Transform(View->GetActorGlobalTransform());
+    const FVector Velocity = TO_METERS * Actor->GetVelocity();
+    const auto *RootComponent = Cast<UPrimitiveComponent>(Actor->GetRootComponent());
+    const FVector AngularVelocity =
+        RootComponent != nullptr ?
+            RootComponent->GetPhysicsAngularVelocityInDegrees() :
+            FVector{0.0f, 0.0f, 0.0f};
+
+    FVehicleControl VehicleControl;
+    View->GetVehicleControl(VehicleControl);
+
+    ROS2->ProcessDataFromVehicle(
+        static_cast<void*>(Actor),
+        Transform,
+        carla::geom::Vector3D(Velocity.X, Velocity.Y, Velocity.Z),
+        carla::geom::Vector3D(AngularVelocity.X, AngularVelocity.Y, AngularVelocity.Z),
+        DeltaSeconds,
+        carla::rpc::VehicleControl(VehicleControl));
+  }
+}
+
+void FCarlaEngine::PublishROS2TrafficLights()
+{
+  TRACE_CPUPROFILER_EVENT_SCOPE_STR(__FUNCTION__);
+  auto ROS2 = carla::ros2::ROS2::GetInstance();
+  if (!ROS2->IsEnabled() || !CurrentEpisode)
+  {
+    return;
+  }
+
+  constexpr float TO_METERS = 1e-2;
+  const bool bGatherInfo = !bROS2TrafficLightsInfoPublished;
+  std::vector<carla::ros2::TrafficLightState> States;
+  std::vector<carla::ros2::TrafficLightInfo> Info;
+
+  const FActorRegistry &Registry = CurrentEpisode->GetActorRegistry();
+  for (auto &It : Registry)
+  {
+    FCarlaActor *View = It.Value.Get();
+    if (!View || View->GetActorType() != FCarlaActor::ActorType::TrafficLight)
+    {
+      continue;
+    }
+
+    carla::ros2::TrafficLightState State;
+    State.id = View->GetActorId();
+    // Explicit mapping to the carla_msgs/CarlaTrafficLightStatus constants;
+    // ETrafficLightState has no Unknown value, so anything unexpected maps
+    // to UNKNOWN.
+    switch (View->GetTrafficLightState())
+    {
+      case ETrafficLightState::Red:    State.state = 0u; break;
+      case ETrafficLightState::Yellow: State.state = 1u; break;
+      case ETrafficLightState::Green:  State.state = 2u; break;
+      case ETrafficLightState::Off:    State.state = 3u; break;
+      default:                         State.state = 4u; break;
+    }
+    States.push_back(State);
+
+    if (bGatherInfo)
+    {
+      carla::ros2::TrafficLightInfo LightInfo;
+      LightInfo.id = View->GetActorId();
+      LightInfo.transform = carla::geom::Transform(View->GetActorGlobalTransform());
+      // Actor-local trigger box, same source as the Python API
+      // actor.trigger_volume; origin and extent arrive in centimeters.
+      const FBoundingBox TriggerVolume =
+          UBoundingBoxCalculator::GetTrafficSignTriggerVolume(View->GetActor());
+      LightInfo.trigger_center = carla::geom::Location(
+          TO_METERS * TriggerVolume.Origin.X,
+          TO_METERS * TriggerVolume.Origin.Y,
+          TO_METERS * TriggerVolume.Origin.Z);
+      LightInfo.trigger_extent = carla::geom::Vector3D(
+          TO_METERS * TriggerVolume.Extent.X,
+          TO_METERS * TriggerVolume.Extent.Y,
+          TO_METERS * TriggerVolume.Extent.Z);
+      Info.push_back(LightInfo);
+    }
+  }
+
+  ROS2->ProcessTrafficLightStates(States);
+
+  if (bGatherInfo)
+  {
+    ROS2->ProcessTrafficLightInfo(Info);
+    bROS2TrafficLightsInfoPublished = true;
+  }
+}
+#endif
 
 void FCarlaEngine::OnEpisodeSettingsChanged(const FEpisodeSettings &Settings)
 {
   CurrentSettings = FEpisodeSettings(Settings);
 
-  bSynchronousMode = Settings.bSynchronousMode;
+  if (Settings.bSynchronousMode && !Server.IsSynchronousModeActive()) {
+    Server.EnableSynchronousMode();
+  }
+  else if (!Settings.bSynchronousMode && Server.IsSynchronousModeActive()) {
+    Server.DisableSynchronousMode();
+  }
 
   if (GEngine && GEngine->GameViewport)
   {

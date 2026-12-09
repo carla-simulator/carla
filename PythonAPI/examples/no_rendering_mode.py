@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 
-# Copyright (c) 2019 Computer Vision Center (CVC) at the Universitat Autonoma de
+# Copyright (c) 2025 Computer Vision Center (CVC) at the Universitat Autonoma de
 # Barcelona (UAB).
 #
 # This work is licensed under the terms of the MIT license.
@@ -31,22 +31,6 @@ Welcome to CARLA No-Rendering Mode Visualizer
 """
 
 # ==============================================================================
-# -- find carla module ---------------------------------------------------------
-# ==============================================================================
-
-import glob
-import os
-import sys
-
-try:
-    sys.path.append(glob.glob('../carla/dist/carla-*%d.%d-%s.egg' % (
-        sys.version_info.major,
-        sys.version_info.minor,
-        'win-amd64' if os.name == 'nt' else 'linux-x86_64'))[0])
-except IndexError:
-    pass
-
-# ==============================================================================
 # -- imports -------------------------------------------------------------------
 # ==============================================================================
 
@@ -56,9 +40,12 @@ from carla import TrafficLightState as tls
 import argparse
 import logging
 import datetime
+import glob
 import weakref
 import math
+import os
 import random
+import sys
 import hashlib
 
 try:
@@ -993,7 +980,7 @@ class World(object):
 
         # Register event for receiving server tick
         weak_self = weakref.ref(self)
-        self.world.on_tick(lambda timestamp: World.on_world_tick(weak_self, timestamp))
+        self.world.on_tick(lambda world_snapshot: World.on_world_tick(weak_self, world_snapshot))
 
     def select_hero_actor(self):
         """Selects only one hero actor if there are more than one. If there are not any, it will spawn one."""
@@ -1081,7 +1068,7 @@ class World(object):
         self._hud.add_info('HERO', hero_mode_text)
 
     @staticmethod
-    def on_world_tick(weak_self, timestamp):
+    def on_world_tick(weak_self, world_snapshot):
         """Updates the server tick"""
         self = weak_self()
         if not self:
@@ -1089,7 +1076,7 @@ class World(object):
 
         self.server_clock.tick()
         self.server_fps = self.server_clock.get_fps()
-        self.simulation_time = timestamp.elapsed_seconds
+        self.simulation_time = world_snapshot.elapsed_seconds
 
     def _show_nearby_vehicles(self, vehicles):
         """Shows nearby vehicles of the hero actor"""

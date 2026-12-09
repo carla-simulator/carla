@@ -1,4 +1,4 @@
-// Copyright (c) 2017 Computer Vision Center (CVC) at the Universitat Autonoma
+// Copyright (c) 2025 Computer Vision Center (CVC) at the Universitat Autonoma
 // de Barcelona (UAB).
 //
 // This work is licensed under the terms of the MIT license.
@@ -99,15 +99,30 @@ private:
 
   void OnPostTick(UWorld *World, ELevelTick TickType, float DeltaSeconds);
 
+#if defined(WITH_ROS2)
+  // Publishes odometry, status and TF for every ROS2-registered vehicle.
+  void PublishROS2VehicleState(float DeltaSeconds);
+
+  // Publishes the traffic light status list (on change) and, once per
+  // episode, the latched traffic light info list.
+  void PublishROS2TrafficLights();
+#endif
+
   void OnEpisodeSettingsChanged(const FEpisodeSettings &Settings);
 
   void ResetSimulationState();
 
   bool bIsRunning = false;
 
-  bool bSynchronousMode = false;
-
   bool bMapChanged = false;
+
+#if defined(WITH_ROS2)
+  // True once the latched traffic light info list of the current episode has
+  // been published; reset on every NotifyBeginEpisode. The gather waits for
+  // the first post-tick because the lights spawn during level BeginPlay,
+  // after NotifyBeginEpisode.
+  bool bROS2TrafficLightsInfoPublished = false;
+#endif
 
   FCarlaServer Server;
 

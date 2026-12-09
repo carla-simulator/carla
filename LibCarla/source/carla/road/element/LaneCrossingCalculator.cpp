@@ -1,4 +1,4 @@
-// Copyright (c) 2017 Computer Vision Center (CVC) at the Universitat Autonoma
+// Copyright (c) 2025 Computer Vision Center (CVC) at the Universitat Autonoma
 // de Barcelona (UAB).
 //
 // This work is licensed under the terms of the MIT license.
@@ -38,15 +38,23 @@ namespace element {
 
     if (dest_is_at_right) {
       if (w0_is_offroad) {
-        return { LaneMarking(*w1_marks.second) };
+        if ( w1_marks.second != nullptr ) {
+          return { LaneMarking(*w1_marks.second) };
+        }
       } else {
-        return { LaneMarking(*w0_marks.first) };
+        if ( w0_marks.first != nullptr ) {
+          return { LaneMarking(*w0_marks.first) };
+        }
       }
     } else {
       if (w0_is_offroad) {
-        return { LaneMarking(*w1_marks.first) };
+        if ( w1_marks.first != nullptr ) {
+          return { LaneMarking(*w1_marks.first) };
+        }
       } else {
-        return { LaneMarking(*w0_marks.second) };
+        if ( w0_marks.second != nullptr ) {
+          return { LaneMarking(*w0_marks.second) };
+        }
       }
     }
 
@@ -92,7 +100,7 @@ namespace element {
 
     const auto transform = map.ComputeTransform(*w0);
     geom::Vector3D orig_vec = transform.GetForwardVector();
-    geom::Vector3D dest_vec = (destination - origin).MakeSafeUnitVector(2 * std::numeric_limits<float>::epsilon());
+    geom::Vector3D dest_vec = (destination - origin).MakeUnitVector(2 * std::numeric_limits<float>::epsilon());
 
     // cross product
     const auto dest_is_at_right =

@@ -1,4 +1,4 @@
-// Copyright (c) 2017 Computer Vision Center (CVC) at the Universitat Autonoma
+// Copyright (c) 2025 Computer Vision Center (CVC) at the Universitat Autonoma
 // de Barcelona (UAB).
 //
 // This work is licensed under the terms of the MIT license.
@@ -210,6 +210,17 @@ bool UCarlaEpisode::LoadNewOpendriveEpisode(
   if (FPaths::FileExists(AbsoluteRecastBuilderPath) &&
       Params.enable_pedestrian_navigation)
   {
+    if(FPlatformProcess::IsProcRunning(RecastBuilderProcessHandle))
+    {
+      UE_LOG(LogCarla, Warning, TEXT("RecastBuilder process is already running, "
+          "it will be replaced with the new one."));
+      FPlatformProcess::CloseProc(RecastBuilderProcessHandle);
+    }
+    else
+    {
+      UE_LOG(LogCarla, Log, TEXT("Starting RecastBuilder process..."));
+    }
+
     /// @todo this can take too long to finish, clients need a method
     /// to know if the navigation is available or not.
     RecastBuilderProcessHandle = FPlatformProcess::CreateProc(
@@ -415,13 +426,13 @@ void UCarlaEpisode::EndPlay(void)
   }
 }
 
-std::string UCarlaEpisode::StartRecorder(std::string Name, bool AdditionalData)
+std::string UCarlaEpisode::StartRecorder(std::string Name, bool AdditionalData, bool StopReplayer)
 {
   std::string result;
 
   if (Recorder)
   {
-    result = Recorder->Start(Name, MapName, AdditionalData);
+    result = Recorder->Start(Name, MapName, AdditionalData, StopReplayer);
   }
   else
   {

@@ -1,4 +1,4 @@
-// Copyright (c) 2017 Computer Vision Center (CVC) at the Universitat Autonoma
+// Copyright (c) 2025 Computer Vision Center (CVC) at the Universitat Autonoma
 // de Barcelona (UAB).
 //
 // This work is licensed under the terms of the MIT license.
@@ -119,8 +119,8 @@ namespace client {
       return _simulator->GetCurrentEpisode();
     }
 
-    std::string StartRecorder(std::string name, bool additional_data = false) {
-      return _simulator->StartRecorder(name, additional_data);
+    std::string StartRecorder(std::string name, bool additional_data = false, bool stop_replayer = true) {
+      return _simulator->StartRecorder(name, additional_data, stop_replayer);
     }
 
     void StopRecorder(void) {
@@ -139,9 +139,11 @@ namespace client {
       return _simulator->ShowRecorderActorsBlocked(name, min_time, min_distance);
     }
 
-    std::string ReplayFile(std::string name, double start, double duration,
-        uint32_t follow_id, bool replay_sensors, geom::Transform offset) {
-      return _simulator->ReplayFile(name, start, duration, follow_id, replay_sensors, offset);
+    std::string ReplayFile(
+      std::string name, double start, double duration,
+      uint32_t follow_id, bool replay_sensors, bool replay_weather, geom::Transform offset,
+      std::string map_override) {
+      return _simulator->ReplayFile(name, start, duration, follow_id, replay_sensors, replay_weather, offset, map_override);
     }
 
     void StopReplayer(bool keep_actors) {

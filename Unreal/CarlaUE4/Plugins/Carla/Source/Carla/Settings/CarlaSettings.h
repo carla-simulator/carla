@@ -1,4 +1,4 @@
-// Copyright (c) 2017 Computer Vision Center (CVC) at the Universitat Autonoma
+// Copyright (c) 2025 Computer Vision Center (CVC) at the Universitat Autonoma
 // de Barcelona (UAB).
 //
 // This work is licensed under the terms of the MIT license.
@@ -159,6 +159,32 @@ public:
       config,
       DisplayName = "Enable ROS2")
   bool ROS2 = false;
+
+  /// Default ROS2 Topic Visibility
+  UPROPERTY(Category = "Quality Settings/ROS2",
+      BlueprintReadOnly,
+      EditAnywhere,
+      config,
+      DisplayName = "  ROS2 Topics Visible On Startup")
+  bool ROS2TopicVisibility = true;
+
+  /// Middleware for ROS2 publishing. Accepted values: "fastdds", "cyclonedds", "zenoh".
+  /// Set via --rmw=<value> on the command line.
+  UPROPERTY(Category = "Quality Settings/ROS2",
+      BlueprintReadOnly,
+      EditAnywhere,
+      config,
+      DisplayName = "  ROS2 Middleware")
+  FString ROS2MiddlewareName = TEXT("fastdds");
+
+  /// ROS2 domain id. Set via --ros-domain-id=<N> on the command line.
+  /// -1 (the default) keeps each middleware's native default domain.
+  UPROPERTY(Category = "Quality Settings/ROS2",
+      BlueprintReadOnly,
+      EditAnywhere,
+      config,
+      DisplayName = "  ROS2 Domain ID")
+  int32 ROS2DomainId = -1;
 
   /// @}
 };

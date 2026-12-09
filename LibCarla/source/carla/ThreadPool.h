@@ -1,4 +1,4 @@
-// Copyright (c) 2019 Computer Vision Center (CVC) at the Universitat Autonoma
+// Copyright (c) 2025 Computer Vision Center (CVC) at the Universitat Autonoma
 // de Barcelona (UAB).
 //
 // This work is licensed under the terms of the MIT license.
@@ -16,6 +16,7 @@
 
 #include <future>
 #include <thread>
+#include <chrono>
 #include <type_traits>
 
 namespace carla {
@@ -24,11 +25,16 @@ namespace carla {
   class ThreadPool : private NonCopyable {
   public:
 
-    ThreadPool() : _work_to_do(_io_context) {}
+    ThreadPool() : _work_to_do(boost::asio::make_work_guard(_io_context)) {}
 
     /// Stops the ThreadPool and joins all its threads.
     ~ThreadPool() {
       Stop();
+      // Give some time to boost asio to properly stop.
+      // below 20ms this might be useless if there is heavy load.
+      // Without this, segmentation faults were observed
+      // within the boost asio code on destruction of the io_context.
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
 
     /// Return the underlying io_context.
@@ -74,6 +80,7 @@ namespace carla {
 
     /// Stop the ThreadPool and join all its threads.
     void Stop() {
+      _work_to_do.reset();
       _io_context.stop();
       _workers.JoinAll();
     }
@@ -82,7 +89,7 @@ namespace carla {
 
     boost::asio::io_context _io_context;
 
-    boost::asio::io_context::work _work_to_do;
+    boost::asio::executor_work_guard<boost::asio::io_context::executor_type> _work_to_do;
 
     ThreadGroup _workers;
   };

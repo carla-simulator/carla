@@ -1,4 +1,4 @@
-// Copyright (c) 2017 Computer Vision Center (CVC) at the Universitat Autonoma
+// Copyright (c) 2025 Computer Vision Center (CVC) at the Universitat Autonoma
 // de Barcelona (UAB).
 //
 // This work is licensed under the terms of the MIT license.
@@ -406,6 +406,7 @@ void CarlaReplayerHelper::ProcessReplayerAnimVehicle(CarlaRecorderAnimVehicle Ve
     Control.bReverse = (Vehicle.Gear < 0);
     Control.Gear = Vehicle.Gear;
     Control.bManualGearShift = false;
+    Control.Timestamp = float(Episode->GetElapsedGameTime());
     CarlaActor->ApplyControlToVehicle(Control, EVehicleInputPriority::User);
   }
 }
@@ -437,6 +438,32 @@ void CarlaReplayerHelper::ProcessReplayerLightVehicle(CarlaRecorderLightVehicle 
   {
     carla::rpc::VehicleLightState LightState(LightVehicle.State);
     CarlaActor->SetVehicleLightState(FVehicleLightState(LightState));
+  }
+}
+
+void CarlaReplayerHelper::ProcessReplayerWeather(const CarlaRecorderWeather &Weather)
+{
+  check(Episode != nullptr);
+
+  AWeather *WeatherActor = Episode->GetWeather();
+  if (WeatherActor != nullptr)
+  {
+    FWeatherParameters Params;
+    Params.Cloudiness              = Weather.Cloudiness;
+    Params.Precipitation           = Weather.Precipitation;
+    Params.PrecipitationDeposits   = Weather.PrecipitationDeposits;
+    Params.WindIntensity           = Weather.WindIntensity;
+    Params.SunAzimuthAngle         = Weather.SunAzimuthAngle;
+    Params.SunAltitudeAngle        = Weather.SunAltitudeAngle;
+    Params.FogDensity              = Weather.FogDensity;
+    Params.FogDistance             = Weather.FogDistance;
+    Params.FogFalloff              = Weather.FogFalloff;
+    Params.Wetness                 = Weather.Wetness;
+    Params.ScatteringIntensity     = Weather.ScatteringIntensity;
+    Params.MieScatteringScale      = Weather.MieScatteringScale;
+    Params.RayleighScatteringScale = Weather.RayleighScatteringScale;
+    Params.DustStorm               = Weather.DustStorm;
+    WeatherActor->ApplyWeather(Params);
   }
 }
 
@@ -537,6 +564,7 @@ bool CarlaReplayerHelper::ProcessReplayerFinish(bool bApplyAutopilot, bool bIgno
             Control.bReverse = false;
             Control.Gear = 1;
             Control.bManualGearShift = false;
+            Control.Timestamp = float(Episode->GetElapsedGameTime());
             CarlaActor->ApplyControlToVehicle(Control, EVehicleInputPriority::User);
         }
         break;

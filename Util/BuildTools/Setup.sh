@@ -8,7 +8,7 @@ DOC_STRING="Download and install the required libraries for carla."
 
 USAGE_STRING="Usage: $0 [--python-version=VERSION]"
 
-OPTS=`getopt -o h --long help,chrono,ros2,pytorch,python-version: -n 'parse-options' -- "$@"`
+OPTS=`getopt -o h --long help,chrono,chrono-path:,ros2,pytorch,python-version: -n 'parse-options' -- "$@"`
 
 eval set -- "$OPTS"
 
@@ -16,6 +16,7 @@ PY_VERSION_LIST=3
 USE_CHRONO=false
 USE_PYTORCH=false
 USE_ROS2=false
+CHRONO_PATH=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -25,6 +26,10 @@ while [[ $# -gt 0 ]]; do
     --chrono )
       USE_CHRONO=true;
       shift ;;
+    --chrono-path )
+      CHRONO_PATH="$2";
+      USE_CHRONO=true;
+      shift 2 ;;
     --pytorch )
       USE_PYTORCH=true;
       shift ;;
@@ -59,9 +64,11 @@ IFS="," read -r -a PY_VERSION_LIST <<< "${PY_VERSION_LIST}"
 mkdir -p ${CARLA_BUILD_FOLDER}
 pushd ${CARLA_BUILD_FOLDER} >/dev/null
 
+source $(dirname "$0")/Ubuntu24Compat.sh
+
 LLVM_INCLUDE="$UE4_ROOT/Engine/Source/ThirdParty/Linux/LibCxx/include/c++/v1"
 LLVM_LIBPATH="$UE4_ROOT/Engine/Source/ThirdParty/Linux/LibCxx/lib/Linux/x86_64-unknown-linux-gnu"
-UNREAL_HOSTED_CFLAGS="--sysroot=$UE4_ROOT/Engine/Extras/ThirdPartyNotUE/SDKs/HostLinux/Linux_x64/v17_clang-10.0.1-centos7/x86_64-unknown-linux-gnu/"
+UNREAL_HOSTED_CFLAGS="--sysroot=$UE4_ROOT/Engine/Extras/ThirdPartyNotUE/SDKs/HostLinux/Linux_x64/v17_clang-10.0.1-centos7/x86_64-unknown-linux-gnu/ -idirafter /usr/include -idirafter /usr/include/x86_64-linux-gnu"
 
 # ==============================================================================
 # -- Generate CMake toolchains -------------------------------------------------
@@ -112,9 +119,9 @@ move_if_changed "${LIBCPP_TOOLCHAIN_FILE}.gen" "${LIBCPP_TOOLCHAIN_FILE}"
 # -- Get boost includes --------------------------------------------------------
 # ==============================================================================
 
-BOOST_VERSION=1.84.0
+BOOST_VERSION=1.90.0
 BOOST_BASENAME="boost-${BOOST_VERSION}-${CXX_TAG}"
-BOOST_SHA256SUM="a5800f405508f5df8114558ca9855d2640a2de8f0445f051fa1c7c3383045724"
+BOOST_SHA256SUM="5e93d582aff26868d581a52ae78c7d8edf3f3064742c6e77901a1f18a437eea9"
 
 BOOST_INCLUDE=${PWD}/${BOOST_BASENAME}-install/include
 BOOST_LIBPATH=${PWD}/${BOOST_BASENAME}-install/lib
@@ -166,26 +173,37 @@ for PY_VERSION in ${PY_VERSION_LIST[@]} ; do
 
     pushd ${BOOST_BASENAME}-source >/dev/null
 
-    BOOST_TOOLSET="clang-10.0"
+    BOOST_TOOLSET="clang"
     BOOST_CFLAGS="-fPIC -std=c++14 -DBOOST_ERROR_CODE_HEADER_ONLY"
 
     py3="/usr/bin/env python${PY_VERSION}"
-    py3_root=`${py3} -c "import sys; print(sys.prefix)"`
+    py3_root=`${py3} -c "import sysconfig; print(sysconfig.get_config_var('prefix'))"`
+    py3_include=$(${py3} -c "from sysconfig import get_paths as gp; print(gp()['include'])")
+    py3_lib=$(${py3} -c "from sysconfig import get_paths as gp; print(gp()['stdlib'])")
     pyv=`$py3 -c "import sys;x='{v[0]}.{v[1]}'.format(v=list(sys.version_info[:2]));sys.stdout.write(x)";`
     ./bootstrap.sh \
-        --with-toolset=clang \
+        --with-toolset=gcc \
         --prefix=../boost-install \
         --with-libraries=python,filesystem,system,program_options \
         --with-python=${py3} --with-python-root=${py3_root}
 
     if ${TRAVIS} ; then
-      echo "using python : ${pyv} : ${py3_root}/bin/python${PY_VERSION} ;" > ${HOME}/user-config.jam
+        echo "using python : ${pyv} : ${py3_root}/bin/python${PY_VERSION} : \
+        ${py3_include} : ${py3_lib} ;" > ${HOME}/user-config.jam
     else
-      echo "using python : ${pyv} : ${py3_root}/bin/python${PY_VERSION} ;" > project-config.jam
+        echo "using python : ${pyv} : ${py3_root}/bin/python${PY_VERSION} : \
+        ${py3_include} : ${py3_lib} ;" > project-config.jam
+    fi
+    if ${_NEED_LLD:-false}; then
+        echo "using clang : : \"${_CXX_REAL}\" : <linkflags>-fuse-ld=lld ;" >> project-config.jam
+        _B2_LINK_EXTRA="linkflags=-fuse-ld=lld"
+    else
+        echo "using clang : : \"${CXX}\" ;" >> project-config.jam
+        _B2_LINK_EXTRA=""
     fi
 
-    ./b2 toolset="${BOOST_TOOLSET}" cxxflags="${BOOST_CFLAGS}" --prefix="../${BOOST_BASENAME}-install" -j ${CARLA_BUILD_CONCURRENCY} stage release
-    ./b2 toolset="${BOOST_TOOLSET}" cxxflags="${BOOST_CFLAGS}" --prefix="../${BOOST_BASENAME}-install" -j ${CARLA_BUILD_CONCURRENCY} install
+    ./b2 toolset="${BOOST_TOOLSET}" cxxflags="${BOOST_CFLAGS}" ${_B2_LINK_EXTRA} --prefix="../${BOOST_BASENAME}-install" -j ${CARLA_BUILD_CONCURRENCY} stage release
+    ./b2 toolset="${BOOST_TOOLSET}" cxxflags="${BOOST_CFLAGS}" ${_B2_LINK_EXTRA} --prefix="../${BOOST_BASENAME}-install" -j ${CARLA_BUILD_CONCURRENCY} install
 
     popd >/dev/null
 
@@ -208,7 +226,7 @@ unset BOOST_BASENAME
 # -- Get rpclib and compile it with libc++ and libstdc++ -----------------------
 # ==============================================================================
 
-RPCLIB_PATCH=v2.2.1_c5
+RPCLIB_PATCH=carla-callbacks
 RPCLIB_BASENAME=rpclib-${RPCLIB_PATCH}-${CXX_TAG}
 
 RPCLIB_LIBCXX_INCLUDE=${PWD}/${RPCLIB_BASENAME}-libcxx-install/include
@@ -413,7 +431,7 @@ unset RECAST_BASENAME
 # ==============================================================================
 
 LIBPNG_VERSION=1.6.37
-LIBPNG_REPO=https://sourceforge.net/projects/libpng/files/libpng16/${LIBPNG_VERSION}/libpng-${LIBPNG_VERSION}.tar.xz
+LIBPNG_REPO=https://sourceforge.net/projects/libpng/files/libpng16/older-releases/${LIBPNG_VERSION}/libpng-${LIBPNG_VERSION}.tar.xz
 LIBPNG_BASENAME=libpng-${LIBPNG_VERSION}
 LIBPNG_INSTALL=${LIBPNG_BASENAME}-install
 
@@ -490,6 +508,7 @@ else
   echo "Elapsed Time Extracting xerces-c: $(($end-$start)) seconds"
 
   mv ${XERCESC_BASENAME} ${XERCESC_SRC_DIR}
+
   mkdir -p ${XERCESC_INSTALL_DIR}
   mkdir -p ${XERCESC_SRC_DIR}/build
 
@@ -513,7 +532,7 @@ else
   pushd ${XERCESC_SRC_DIR}/build >/dev/null
 
   cmake -G "Ninja" \
-      -DCMAKE_CXX_FLAGS="-std=c++14 -stdlib=libc++ -fPIC -w -I${LLVM_INCLUDE} -L${LLVM_LIBPATH}" \
+      -DCMAKE_CXX_FLAGS="-std=c++14 -stdlib=libc++ -fPIC -w ${UNREAL_HOSTED_CFLAGS} -I${LLVM_INCLUDE} -L${LLVM_LIBPATH}" \
       -DCMAKE_INSTALL_PREFIX="../../${XERCESC_INSTALL_SERVER_DIR}" \
       -DCMAKE_BUILD_TYPE=Release \
       -DBUILD_SHARED_LIBS=OFF \
@@ -538,9 +557,8 @@ cp -p ${XERCESC_SERVER_LIB} ${LIBCARLA_INSTALL_SERVER_FOLDER}/lib/
 # ==============================================================================
 # -- Get Eigen headers 3.1.0 (CARLA dependency) -------------------------------------
 # ==============================================================================
-
-EIGEN_VERSION=3.1.0
-EIGEN_REPO=https://gitlab.com/libeigen/eigen/-/archive/${EIGEN_VERSION}/eigen-${EIGEN_VERSION}.tar.gz
+EIGEN_VERSION=3.3.7
+EIGEN_REPO=https://gitlab.com/libeigen/eigen/-/archive/3.3.7/eigen-3.3.7.tar.gz
 EIGEN_BASENAME=eigen-${EIGEN_VERSION}
 
 EIGEN_SRC_DIR=eigen-${EIGEN_VERSION}-src
@@ -549,51 +567,8 @@ EIGEN_INCLUDE=${EIGEN_INSTALL_DIR}/include
 
 
 if [[ -d ${EIGEN_INSTALL_DIR} ]] ; then
-  log "Eigen already installed."
-else
-  log "Retrieving Eigen."
-
-  start=$(date +%s)
-  wget ${EIGEN_REPO}
-  end=$(date +%s)
-  echo "Elapsed Time downloading from eigen repo: $(($end-$start)) seconds"
-
-  log "Extracting Eigen."
-  start=$(date +%s)
-  tar -xzf ${EIGEN_BASENAME}.tar.gz
-  end=$(date +%s)
-  echo "Elapsed Time Extracting EIGEN: $(($end-$start)) seconds"
-
-  mv ${EIGEN_BASENAME} ${EIGEN_SRC_DIR}
-  mkdir -p ${EIGEN_INCLUDE}/unsupported
-  mv ${EIGEN_SRC_DIR}/Eigen ${EIGEN_INCLUDE}
-  mv ${EIGEN_SRC_DIR}/unsupported/Eigen ${EIGEN_INCLUDE}/unsupported/Eigen
-
-  rm -Rf ${EIGEN_BASENAME}.tar.gz
-  rm -Rf ${EIGEN_SRC_DIR}
-fi
-
-mkdir -p ${LIBCARLA_INSTALL_SERVER_FOLDER}/include/
-cp -p -r ${EIGEN_INCLUDE}/* ${LIBCARLA_INSTALL_SERVER_FOLDER}/include/
-
-if ${USE_CHRONO} ; then
-
-  # ==============================================================================
-  # -- Get Eigen headers (Chrono dependency) -------------------------------------
-  # ==============================================================================
-
-  EIGEN_VERSION=3.3.7
-  EIGEN_REPO=https://gitlab.com/libeigen/eigen/-/archive/3.3.7/eigen-3.3.7.tar.gz
-  EIGEN_BASENAME=eigen-${EIGEN_VERSION}
-
-  EIGEN_SRC_DIR=eigen-${EIGEN_VERSION}-src
-  EIGEN_INSTALL_DIR=eigen-${EIGEN_VERSION}-install
-  EIGEN_INCLUDE=${EIGEN_INSTALL_DIR}/include
-
-
-  if [[ -d ${EIGEN_INSTALL_DIR} ]] ; then
     log "Eigen already installed."
-  else
+else
     log "Retrieving Eigen."
 
     start=$(date +%s)
@@ -615,54 +590,63 @@ if ${USE_CHRONO} ; then
 
     rm -Rf ${EIGEN_BASENAME}.tar.gz
     rm -Rf ${EIGEN_SRC_DIR}
-  fi
+fi
 
-  mkdir -p ${LIBCARLA_INSTALL_SERVER_FOLDER}/include/
-  cp -p -r ${EIGEN_INCLUDE}/* ${LIBCARLA_INSTALL_SERVER_FOLDER}/include/
+mkdir -p ${LIBCARLA_INSTALL_SERVER_FOLDER}/include/
+cp -p -r ${EIGEN_INCLUDE}/* ${LIBCARLA_INSTALL_SERVER_FOLDER}/include/
 
+if ${USE_CHRONO} ; then
   # ==============================================================================
-  # -- Get Chrono and compile it with libc++ -------------------------------------
+  # -- Get Eigen headers (Chrono dependency) -------------------------------------
   # ==============================================================================
-
-  CHRONO_TAG=6.0.0
-  # CHRONO_TAG=develop
-  CHRONO_REPO=https://github.com/projectchrono/chrono.git
-
-  CHRONO_SRC_DIR=chrono-source
   CHRONO_INSTALL_DIR=chrono-install
-
   if [[ -d ${CHRONO_INSTALL_DIR} ]] ; then
     log "chrono library already installed."
   else
-    log "Retrieving chrono library."
-    start=$(date +%s)
-    git clone --depth 1 --branch ${CHRONO_TAG} ${CHRONO_REPO} ${CHRONO_SRC_DIR}
-    end=$(date +%s)
-    echo "Elapsed Time dowloading chrono: $(($end-$start)) seconds"
-
+    if [[ -n "${CHRONO_PATH}" ]] ; then
+      log "Using user-provided Chrono at: ${CHRONO_PATH}"
+      CHRONO_SRC_DIR="${CHRONO_PATH}"
+    else
+      # ==============================================================================
+      # -- Get Chrono and compile it with libc++ -------------------------------------
+      # ==============================================================================
+      CHRONO_TAG=6.0.0
+      CHRONO_REPO=https://github.com/projectchrono/chrono.git
+      CHRONO_SRC_DIR=chrono-source
+      if [[ -d ${CHRONO_INSTALL_DIR} ]] ; then
+        log "chrono library already installed."
+      else
+        log "Retrieving chrono library."
+        start=$(date +%s)
+        git clone --depth 1 --branch ${CHRONO_TAG} ${CHRONO_REPO} ${CHRONO_SRC_DIR}
+        end=$(date +%s)
+        echo "Elapsed Time dowloading chrono: $(($end-$start)) seconds"
+      fi
+    fi
+    EIGEN_INCLUDE=$(realpath "${EIGEN_INSTALL_DIR}/include")
     mkdir -p ${CHRONO_SRC_DIR}/build
-
     pushd ${CHRONO_SRC_DIR}/build >/dev/null
-
     cmake -G "Ninja" \
-        -DCMAKE_CXX_FLAGS="-fPIC -std=c++14 -stdlib=libc++ -I${LLVM_INCLUDE} -L${LLVM_LIBPATH} -Wno-unused-command-line-argument ${UNREAL_HOSTED_CFLAGS}" \
-        -DEIGEN3_INCLUDE_DIR="../../${EIGEN_INCLUDE}" \
-        -DCMAKE_INSTALL_PREFIX="../../${CHRONO_INSTALL_DIR}" \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DENABLE_MODULE_VEHICLE=ON \
-        ..
+      -DCMAKE_CXX_FLAGS="-fPIC -std=c++14 -stdlib=libc++ -I${LLVM_INCLUDE} -L${LLVM_LIBPATH} -Wno-unused-command-line-argument ${UNREAL_HOSTED_CFLAGS}" \
+      -DEIGEN3_INCLUDE_DIR="${EIGEN_INCLUDE}" \
+      -DCMAKE_INSTALL_PREFIX="${CARLA_BUILD_FOLDER}/${CHRONO_INSTALL_DIR}" \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DBUILD_DEMOS=OFF \
+      -DENABLE_MODULE_VEHICLE=ON \
+      ..
     ninja
     ninja install
-
     popd >/dev/null
-
-    rm -Rf ${CHRONO_SRC_DIR}
+    if [[ -n "${CHRONO_PATH}" ]] ; then
+      log "Skipping src removal."
+    else
+      rm -Rf ${CHRONO_SRC_DIR}
+    fi
+    mkdir -p ${LIBCARLA_INSTALL_SERVER_FOLDER}/lib/
+    mkdir -p ${LIBCARLA_INSTALL_SERVER_FOLDER}/include/
+    cp -p ${CHRONO_INSTALL_DIR}/lib/*.so ${LIBCARLA_INSTALL_SERVER_FOLDER}/lib/
+    cp -p -r ${CHRONO_INSTALL_DIR}/include/* ${LIBCARLA_INSTALL_SERVER_FOLDER}/include/
   fi
-
-  mkdir -p ${LIBCARLA_INSTALL_SERVER_FOLDER}/lib/
-  mkdir -p ${LIBCARLA_INSTALL_SERVER_FOLDER}/include/
-  cp -p ${CHRONO_INSTALL_DIR}/lib/*.so ${LIBCARLA_INSTALL_SERVER_FOLDER}/lib/
-  cp -p -r ${CHRONO_INSTALL_DIR}/include/* ${LIBCARLA_INSTALL_SERVER_FOLDER}/include/
 fi
 
 # ==============================================================================
@@ -761,7 +745,7 @@ else
   pushd ${PROJ_SRC_DIR}/build >/dev/null
 
   cmake -G "Ninja" .. \
-      -DCMAKE_CXX_FLAGS="-std=c++14 -fPIC" \
+      -DCMAKE_CXX_FLAGS="-std=c++14 -fPIC -include cstdint" \
       -DSQLITE3_INCLUDE_DIR=${SQLITE_INCLUDE_DIR} -DSQLITE3_LIBRARY=${SQLITE_LIB} \
       -DEXE_SQLITE3=${SQLITE_EXE} \
       -DENABLE_TIFF=OFF -DENABLE_CURL=OFF -DBUILD_SHARED_LIBS=OFF -DBUILD_PROJSYNC=OFF \
@@ -779,7 +763,7 @@ else
   pushd ${PROJ_SRC_DIR}/build >/dev/null
 
   cmake -G "Ninja" .. \
-      -DCMAKE_CXX_FLAGS="-std=c++14 -fPIC -stdlib=libc++ -I${LLVM_INCLUDE} -Wl,-L${LLVM_LIBPATH}"  \
+      -DCMAKE_CXX_FLAGS="-std=c++14 -fPIC -include cstdint -stdlib=libc++ ${UNREAL_HOSTED_CFLAGS} -I${LLVM_INCLUDE} -Wl,-L${LLVM_LIBPATH}"  \
       -DSQLITE3_INCLUDE_DIR=${SQLITE_INCLUDE_DIR} -DSQLITE3_LIBRARY=${SQLITE_LIB} \
       -DEXE_SQLITE3=${SQLITE_EXE} \
       -DENABLE_TIFF=OFF -DENABLE_CURL=OFF -DBUILD_SHARED_LIBS=OFF -DBUILD_PROJSYNC=OFF \
@@ -943,6 +927,18 @@ FASTDDS_BASENAME=fast-dds
 FASTDDS_INSTALL_DIR=${PWD}/${FASTDDS_BASENAME}-install
 FASTDDS_INCLUDE=${FASTDDS_INSTALL_DIR}/include
 FASTDDS_LIB=${FASTDDS_INSTALL_DIR}/lib
+
+CYCLONEDDS_BASENAME=cyclone-dds
+CYCLONEDDS_INSTALL_DIR=${PWD}/${CYCLONEDDS_BASENAME}-install
+CYCLONEDDS_INCLUDE=${CYCLONEDDS_INSTALL_DIR}/include
+CYCLONEDDS_LIB=${CYCLONEDDS_INSTALL_DIR}/lib
+
+ZENOH_VERSION=1.8.0
+ZENOH_BASENAME=zenoh
+ZENOH_INSTALL_DIR=${PWD}/${ZENOH_BASENAME}-install
+ZENOH_INCLUDE=${ZENOH_INSTALL_DIR}/include
+ZENOH_LIB=${ZENOH_INSTALL_DIR}/lib
+
 if ${USE_ROS2} ; then
 
   if [[ -d ${FASTDDS_INSTALL_DIR} ]] ; then
@@ -955,7 +951,7 @@ if ${USE_ROS2} ; then
     FOONATHAN_MEMORY_VENDOR_BASENAME=foonathan-memory-vendor
     FOONATHAN_MEMORY_VENDOR_SOURCE_DIR=${PWD}/${FOONATHAN_MEMORY_VENDOR_BASENAME}-source
     FOONATHAN_MEMORY_VENDOR_REPO="https://github.com/eProsima/foonathan_memory_vendor.git"
-    FOONATHAN_MEMORY_VENDOR_BRANCH=master
+    FOONATHAN_MEMORY_VENDOR_BRANCH=v1.3.2
 
     git clone --depth 1 --branch ${FOONATHAN_MEMORY_VENDOR_BRANCH} ${FOONATHAN_MEMORY_VENDOR_REPO} ${FOONATHAN_MEMORY_VENDOR_SOURCE_DIR}
 
@@ -976,8 +972,8 @@ if ${USE_ROS2} ; then
     FAST_DDS_LIB_BASENAME=fast-dds-lib
     FAST_DDS_LIB_SOURCE_DIR=${PWD}/${FAST_DDS_LIB_BASENAME}-source
     FAST_DDS_LIB_REPO="https://github.com/eProsima/Fast-DDS.git"
-    FAST_DDS_LIB_BRANCH=v2.11.2
-    
+    FAST_DDS_LIB_BRANCH=v2.14.6
+
     git clone --recurse-submodules --depth 1 --branch ${FAST_DDS_LIB_BRANCH} ${FAST_DDS_LIB_REPO} ${FAST_DDS_LIB_SOURCE_DIR}
 
     # copy OpenSSL from UE4
@@ -1027,6 +1023,82 @@ if ${USE_ROS2} ; then
     cp -p ${FASTDDS_LIB}/*.a ${LIBCARLA_INSTALL_SERVER_FOLDER}/lib/
     cp -p -r ${FASTDDS_INCLUDE}/* ${LIBCARLA_INSTALL_SERVER_FOLDER}/include/
   fi
+
+  # ==============================================================================
+  # -- Download CycloneDDS -------------------------------------------------------
+  # ==============================================================================
+
+  if [[ -d ${CYCLONEDDS_INSTALL_DIR} ]] ; then
+      log "CycloneDDS already installed."
+    else
+      mkdir -p ${CYCLONEDDS_INSTALL_DIR}
+
+      log "Building CycloneDDS"
+      CYCLONE_DDS_SOURCE_DIR=${PWD}/cyclone-dds-source
+      CYCLONE_DDS_REPO="https://github.com/eclipse-cyclonedds/cyclonedds.git"
+      CYCLONE_DDS_BRANCH=0.10.5
+
+      git clone --depth 1 --branch ${CYCLONE_DDS_BRANCH} ${CYCLONE_DDS_REPO} ${CYCLONE_DDS_SOURCE_DIR}
+
+      mkdir -p ${CYCLONE_DDS_SOURCE_DIR}/build
+      pushd ${CYCLONE_DDS_SOURCE_DIR}/build >/dev/null
+      cmake -G "Ninja" \
+        -DCMAKE_C_COMPILER="${CC}" \
+        -DCMAKE_INSTALL_PREFIX="${CYCLONEDDS_INSTALL_DIR}" \
+        -DCMAKE_C_FLAGS="-fPIC ${UNREAL_HOSTED_CFLAGS}" \
+        -DBUILD_SHARED_LIBS=OFF \
+        -DBUILD_TESTING=OFF \
+        -DBUILD_EXAMPLES=OFF \
+        -DBUILD_IDLC=OFF \
+        -DBUILD_DDSPERF=OFF \
+        -DENABLE_SSL=OFF \
+        -DENABLE_SECURITY=OFF \
+        -DENABLE_SHM=OFF \
+        ..
+      ninja
+      ninja install
+      popd >/dev/null
+      rm -Rf ${CYCLONE_DDS_SOURCE_DIR}
+
+      mkdir -p ${LIBCARLA_INSTALL_SERVER_FOLDER}/lib/
+      cp -p ${CYCLONEDDS_LIB}/*.a ${LIBCARLA_INSTALL_SERVER_FOLDER}/lib/
+      cp -p -r ${CYCLONEDDS_INCLUDE}/* ${LIBCARLA_INSTALL_SERVER_FOLDER}/include/
+    fi
+
+  # ==============================================================================
+  # -- Download prebuilt Zenoh-c -------------------------------------------------
+  # ==============================================================================
+
+  if [[ -d ${ZENOH_INSTALL_DIR} ]] ; then
+    log "Zenoh already installed."
+  else
+    log "Downloading prebuilt zenoh-c ${ZENOH_VERSION}"
+    ZENOH_C_ARCHIVE_NAME=zenoh-c-${ZENOH_VERSION}-x86_64-unknown-linux-gnu-standalone.zip
+    ZENOH_C_DOWNLOAD_URL=https://github.com/eclipse-zenoh/zenoh-c/releases/download/${ZENOH_VERSION}/${ZENOH_C_ARCHIVE_NAME}
+    ZENOH_C_DOWNLOAD_DIR=${PWD}/zenoh-c-download
+
+    mkdir -p ${ZENOH_C_DOWNLOAD_DIR}
+    pushd ${ZENOH_C_DOWNLOAD_DIR} >/dev/null
+    wget -q --show-progress ${ZENOH_C_DOWNLOAD_URL}
+    unzip -q -o ${ZENOH_C_ARCHIVE_NAME}
+    popd >/dev/null
+
+    # Archive extracts include/ and lib/ at the top level.
+    mkdir -p ${ZENOH_INCLUDE} ${ZENOH_LIB}
+    cp -p -r ${ZENOH_C_DOWNLOAD_DIR}/include/* ${ZENOH_INCLUDE}/
+    cp -p ${ZENOH_C_DOWNLOAD_DIR}/lib/*.a ${ZENOH_LIB}/
+    rm -Rf ${ZENOH_C_DOWNLOAD_DIR}
+
+    # UE4's dump_syms aborts on Rust's DWARF debug info in libzenohc.a, which
+    # UBT then misreports as a "Link (lld)" failure. Strip the debug sections
+    # to keep linkage but skip symbolication of the prebuilt binary.
+    strip --strip-debug ${ZENOH_LIB}/libzenohc.a
+
+    mkdir -p ${LIBCARLA_INSTALL_SERVER_FOLDER}/lib/
+    cp -p ${ZENOH_LIB}/*.a ${LIBCARLA_INSTALL_SERVER_FOLDER}/lib/
+    cp -p -r ${ZENOH_INCLUDE}/* ${LIBCARLA_INSTALL_SERVER_FOLDER}/include/
+  fi
+
 fi
 
 # ==============================================================================
@@ -1068,9 +1140,15 @@ endif ()
 
 add_definitions(-DLIBCARLA_TEST_CONTENT_FOLDER="${LIBCARLA_TEST_CONTENT_FOLDER}")
 
+set(LIBCARLA_WITH_ROS2 ${USE_ROS2})
+
 set(BOOST_INCLUDE_PATH "${BOOST_INCLUDE}")
 set(FASTDDS_INCLUDE_PATH "${FASTDDS_INCLUDE}")
 set(FASTDDS_LIB_PATH "${FASTDDS_LIB}")
+set(CYCLONEDDS_INCLUDE_PATH "${CYCLONEDDS_INCLUDE}")
+set(CYCLONEDDS_LIB_PATH "${CYCLONEDDS_LIB}")
+set(ZENOH_INCLUDE_PATH "${ZENOH_INCLUDE}")
+set(ZENOH_LIB_PATH "${ZENOH_LIB}")
 
 if (CMAKE_BUILD_TYPE STREQUAL "Server")
   # Here libraries linking libc++.
@@ -1082,6 +1160,7 @@ if (CMAKE_BUILD_TYPE STREQUAL "Server")
   set(GTEST_LIB_PATH "${GTEST_LIBCXX_LIBPATH}")
 elseif (CMAKE_BUILD_TYPE STREQUAL "ros2")
   list(APPEND CMAKE_PREFIX_PATH "${FASTDDS_INSTALL_DIR}")
+  set(RPCLIB_INCLUDE_PATH "${RPCLIB_LIBCXX_INCLUDE}")
 elseif (CMAKE_BUILD_TYPE STREQUAL "Pytorch")
   list(APPEND CMAKE_PREFIX_PATH "${LIBTORCH_PATH}")
   list(APPEND CMAKE_PREFIX_PATH "${LIBTORCHSCATTER_INSTALL_DIR}")

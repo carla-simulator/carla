@@ -19,24 +19,6 @@ Controls:
 """
 
 # ==============================================================================
-# -- find carla module ---------------------------------------------------------
-# ==============================================================================
-
-
-import glob
-import os
-import sys
-
-try:
-    sys.path.append(glob.glob('../carla/dist/carla-*%d.%d-%s.egg' % (
-        sys.version_info.major,
-        sys.version_info.minor,
-        'win-amd64' if os.name == 'nt' else 'linux-x86_64'))[0])
-except IndexError:
-    pass
-
-
-# ==============================================================================
 # -- imports -------------------------------------------------------------------
 # ==============================================================================
 
@@ -197,7 +179,7 @@ class ClientSideBoundingBoxes(object):
         s_r = np.sin(np.radians(rotation.roll))
         c_p = np.cos(np.radians(rotation.pitch))
         s_p = np.sin(np.radians(rotation.pitch))
-        matrix = np.matrix(np.identity(4))
+        matrix = np.array(np.identity(4))
         matrix[0, 3] = location.x
         matrix[1, 3] = location.y
         matrix[2, 3] = location.z

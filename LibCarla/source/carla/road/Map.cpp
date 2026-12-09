@@ -1,4 +1,4 @@
-// Copyright (c) 2020 Computer Vision Center (CVC) at the Universitat Autonoma
+// Copyright (c) 2025 Computer Vision Center (CVC) at the Universitat Autonoma
 // de Barcelona (UAB).
 //
 // This work is licensed under the terms of the MIT license.
@@ -19,6 +19,7 @@
 #include "carla/road/element/RoadInfoMarkRecord.h"
 #include "carla/road/element/RoadInfoSpeed.h"
 #include "carla/road/element/RoadInfoSignal.h"
+#include "carla/road/element/RoadInfoStencil.h"
 
 #include "marchingcube/MeshReconstruction.h"
 
@@ -28,6 +29,8 @@
 #include <chrono>
 #include <thread>
 #include <iomanip>
+#include <queue>
+#include <set>
 #include <cmath>
 
 namespace carla {
@@ -447,6 +450,72 @@ namespace road {
     return result;
   }
 
+  std::vector<const element::RoadInfoStencil*>
+      Map::GetAllStencilReferences() const {
+    std::vector<const element::RoadInfoStencil*> result;
+    for (const auto& road_pair : _data.GetRoads()) {
+      const auto &road = road_pair.second;
+      auto road_infos = road.GetInfos<element::RoadInfoStencil>();
+      for(const auto* road_info : road_infos) {
+        result.push_back(road_info);
+      }
+    }
+    return result;
+  }
+
+  std::vector<Map::StencilSearchData> Map::GetStencilsInDistance(
+      Waypoint waypoint, double distance, bool stop_at_junction) const {
+
+    const auto &lane = GetLane(waypoint);
+    const bool forward = lane.IsPositiveDirection();
+    const double signed_distance = forward ? distance : -distance;
+    const double relative_s = waypoint.s - lane.GetDistance();
+    const double remaining_lane_length = forward ? lane.GetLength() - relative_s : relative_s;
+    DEBUG_ASSERT(remaining_lane_length >= 0.0);
+
+    auto &road = _data.GetRoad(waypoint.road_id);
+    std::vector<StencilSearchData> result;
+
+    // If after subtracting the distance we are still in the same lane, return
+    // same waypoint with the extra distance.
+    if (distance <= remaining_lane_length) {
+      auto stencils = road.GetInfosInRange<element::RoadInfoStencil>(
+          waypoint.s, waypoint.s + signed_distance);
+      for(auto* stencil : stencils){
+        double distance_to_stencil = 0;
+        if (lane.IsPositiveDirection()){
+          distance_to_stencil = stencil->GetS() - waypoint.s;
+        } else {
+          distance_to_stencil = waypoint.s - stencil->GetS();
+        }
+        
+        if (distance_to_stencil >= 0) {
+          StencilSearchData data;
+          data.stencil = stencil;
+          data.waypoint = waypoint;
+          data.waypoint.s = stencil->GetS();
+          data.accumulated_s = distance_to_stencil;
+          result.push_back(data);
+        }
+      }
+      return result;
+    }
+
+    // If we run out of remaining_lane_length we have to go to successors.
+    for (auto &successor : GetSuccessors(waypoint)) {
+      if (stop_at_junction && IsJunction(successor.road_id)) {
+        continue;
+      }
+      auto successor_stencils = GetStencilsInDistance(
+          successor, distance - remaining_lane_length, stop_at_junction);
+      for(auto& stencil : successor_stencils){
+        stencil.accumulated_s += remaining_lane_length;
+      }
+      result = ConcatVectors(result, successor_stencils);
+    }
+    return result;
+  }
+
   std::vector<LaneMarking> Map::CalculateCrossedLanes(
       const geom::Location &origin,
       const geom::Location &destination) const {
@@ -482,11 +551,10 @@ namespace road {
 
           // move perpendicular ('t')
           geom::Transform pivot = base;
-          pivot.rotation.yaw -= geom::Math::ToDegrees<float>(static_cast<float>(crosswalk->GetHeading()));
           pivot.rotation.yaw -= 90;   // move perpendicular to 's' for the lateral offset
           geom::Vector3D v(static_cast<float>(crosswalk->GetT()), 0.0f, 0.0f);
           pivot.TransformPoint(v);
-          // restore pivot position and orientation
+          // restore pivot position and orientation with heading
           pivot = base;
           pivot.location = v;
           pivot.rotation.yaw -= geom::Math::ToDegrees<float>(static_cast<float>(crosswalk->GetHeading()));
@@ -495,22 +563,73 @@ namespace road {
           for (auto corner : crosswalk->GetPoints()) {
             geom::Vector3D v2(
                 static_cast<float>(corner.u),
-                static_cast<float>(corner.v),
+                static_cast<float>(-corner.v), // Unreal Hack
                 static_cast<float>(corner.z));
-            // set the width larger to contact with the sidewalk (in case they have gutter area)
-            if (corner.u < 0) {
-              v2.x -= 1.0f;
-            } else {
-              v2.x += 1.0f;
-            }
             pivot.TransformPoint(v2);
             result.push_back(v2);
           }
         }
       }
     }
+
     return result;
   }
+
+  std::map<const carla::road::element::RoadInfoCrosswalk*,std::vector<geom::Location>> Map::GetAllCrosswalksInfo() const {
+    std::map<const carla::road::element::RoadInfoCrosswalk*,std::vector<geom::Location>> result;
+
+    for (const auto &pair : _data.GetRoads()) {
+      const auto &road = pair.second;
+      std::vector<const RoadInfoCrosswalk *> crosswalks = road.GetInfos<RoadInfoCrosswalk>();
+      if (crosswalks.size() > 0) {
+        for (auto crosswalk : crosswalks) {
+          std::vector<geom::Location> crosswalk_points;
+          // waypoint only at start position
+          std::vector<geom::Location> points;
+          Waypoint waypoint;
+          geom::Transform base;
+          for (const auto &section : road.GetLaneSectionsAt(crosswalk->GetS())) {
+            // get the section with the center lane
+            for (const auto &lane : section.GetLanes()) {
+              // is the center line
+              if (lane.first == 0) {
+                // get the center point
+                waypoint.road_id = pair.first;
+                waypoint.section_id = section.GetId();
+                waypoint.lane_id = 0;
+                waypoint.s = crosswalk->GetS();
+                base = ComputeTransform(waypoint);
+              }
+            }
+          }
+
+          // move perpendicular ('t')
+          geom::Transform pivot = base;
+          pivot.rotation.yaw -= 90;   // move perpendicular to 's' for the lateral offset
+          geom::Vector3D v(static_cast<float>(crosswalk->GetT()), 0.0f, 0.0f);
+          pivot.TransformPoint(v);
+          // restore pivot position and orientation with heading
+          pivot = base;
+          pivot.location = v;
+          pivot.rotation.yaw -= geom::Math::ToDegrees<float>(static_cast<float>(crosswalk->GetHeading()));
+
+          // calculate all the corners
+          for (auto corner : crosswalk->GetPoints()) {
+            geom::Vector3D v2(
+                static_cast<float>(corner.u),
+                static_cast<float>(-corner.v), // Unreal Hack
+                static_cast<float>(corner.z));
+            pivot.TransformPoint(v2);
+            crosswalk_points.push_back(v2);
+          }
+          result.insert(std::make_pair(crosswalk,crosswalk_points));
+        }
+      }
+    }
+
+    return result;
+  }
+
 
   // ===========================================================================
   // -- Map: Waypoint generation -----------------------------------------------
@@ -521,13 +640,25 @@ namespace road {
     std::vector<Waypoint> result;
     result.reserve(next_lanes.size());
     for (auto *next_lane : next_lanes) {
-      RELEASE_ASSERT(next_lane != nullptr);
+      if(next_lane == nullptr)
+      {
+        continue;  // skip null pointers
+      }
       const auto lane_id = next_lane->GetId();
-      RELEASE_ASSERT(lane_id != 0);
+      if(lane_id == 0)
+      {
+        continue;  // skip lane with id 0
+      }
       const auto *section = next_lane->GetLaneSection();
-      RELEASE_ASSERT(section != nullptr);
+      if(section == nullptr)
+      {
+        continue;  // skip null pointers
+      }
       const auto *road = next_lane->GetRoad();
-      RELEASE_ASSERT(road != nullptr);
+      if(road == nullptr)
+      {
+        continue;  // skip null pointers
+      }
       const auto distance = GetDistanceAtStartOfLane(*next_lane);
       result.emplace_back(Waypoint{road->GetId(), section->GetId(), lane_id, distance});
     }
@@ -539,13 +670,24 @@ namespace road {
     std::vector<Waypoint> result;
     result.reserve(prev_lanes.size());
     for (auto *next_lane : prev_lanes) {
-      RELEASE_ASSERT(next_lane != nullptr);
+      if(next_lane == nullptr){
+        continue;  // skip null pointers
+      }
       const auto lane_id = next_lane->GetId();
-      RELEASE_ASSERT(lane_id != 0);
+      if(lane_id == 0)
+      {
+        continue;  // skip lane with id 0
+      }
       const auto *section = next_lane->GetLaneSection();
-      RELEASE_ASSERT(section != nullptr);
+      if(section == nullptr)
+      {
+        continue;  // skip null pointers
+      }
       const auto *road = next_lane->GetRoad();
-      RELEASE_ASSERT(road != nullptr);
+      if(road == nullptr)
+      {
+        continue;
+      }
       const auto distance = GetDistanceAtEndOfLane(*next_lane);
       result.emplace_back(Waypoint{road->GetId(), section->GetId(), lane_id, distance});
     }
@@ -1019,10 +1161,10 @@ namespace road {
 
           next_waypoint = next.front();
           geom::Transform next_transform = ComputeTransform(next_waypoint);
-          double angle = geom::Math::GetVectorAngle(
+          double abs_angle = geom::Math::GetVectorAngleAbs(
               current_transform.GetForwardVector(), next_transform.GetForwardVector());
 
-          if (std::abs(angle) > angle_threshold ||
+          if (abs_angle > angle_threshold ||
               std::abs(current_waypoint.s - next_waypoint.s) > max_segment_length) {
             AddElementToRtree(
                 rtree_elements,
@@ -1207,7 +1349,7 @@ namespace road {
       std::thread neworker(
         [this, &write_mutex, &mesh_factory, &RoadsIDToGenerate, &road_out_mesh_list, i, num_roads_per_thread]() {
         std::map<road::Lane::LaneType, std::vector<std::unique_ptr<geom::Mesh>>> Current =
-          std::move(GenerateRoadsMultithreaded(mesh_factory, RoadsIDToGenerate,i, num_roads_per_thread ));
+          GenerateRoadsMultithreaded(mesh_factory, RoadsIDToGenerate,i, num_roads_per_thread );
         std::lock_guard<std::mutex> guard(write_mutex);
         for ( auto&& pair : Current ) {
           if (road_out_mesh_list.find(pair.first) != road_out_mesh_list.end()) {
@@ -1354,7 +1496,7 @@ namespace road {
       }
     }
 
-    return std::move(LineMarks);
+    return LineMarks;
   }
 
   std::vector<carla::geom::BoundingBox> Map::GetJunctionsBoundingBoxes() const {
@@ -1385,7 +1527,7 @@ namespace road {
     size_t endoffset = (index+1) * number_of_roads_per_thread;
     size_t end = RoadsId.size();
 
-    for (int i = start; i < endoffset && i < end; ++i) {
+    for (size_t i = start; i < endoffset && i < end; ++i) {
       const auto& road = _data.GetRoads().at(RoadsId[i]);
       if (!road.IsJunction()) {
         mesh_factory.GenerateAllOrderedWithMaxLen(road, out);
@@ -1396,7 +1538,7 @@ namespace road {
   }
 
   void Map::GenerateJunctions(const carla::geom::MeshFactory& mesh_factory,
-    const rpc::OpendriveGenerationParameters& params,
+    const rpc::OpendriveGenerationParameters& /*params*/,
     const geom::Vector3D& minpos,
     const geom::Vector3D& maxpos,
     std::map<road::Lane::LaneType,
@@ -1405,7 +1547,6 @@ namespace road {
     std::vector<JuncId> JunctionsToGenerate = FilterJunctionsByPosition(minpos, maxpos);
     size_t num_junctions = JunctionsToGenerate.size();
     std::cout << "Generating " << std::to_string(num_junctions) << " junctions" << std::endl;
-    size_t junctionindex = 0;
     size_t num_junctions_per_thread = 5;
     size_t num_threads = (num_junctions / num_junctions_per_thread) + 1;
     num_threads = num_threads > 1 ? num_threads : 1;
@@ -1497,20 +1638,16 @@ namespace road {
   }
 
   std::unique_ptr<geom::Mesh> Map::SDFToMesh(const road::Junction& jinput,
-    const std::vector<geom::Vector3D>& sdfinput,
-    int grid_cells_per_dim) const {
+    const std::vector<geom::Vector3D>& /*sdfinput*/,
+    int /*grid_cells_per_dim*/) const {
 
-    int junctionid = jinput.GetId();
     float box_extraextension_factor = 1.2f;
     const double CubeSize = 0.5;
     carla::geom::BoundingBox bb = jinput.GetBoundingBox();
     carla::geom::Vector3D MinOffset = bb.location - geom::Location(bb.extent * box_extraextension_factor);
-    carla::geom::Vector3D MaxOffset = bb.location + geom::Location(bb.extent * box_extraextension_factor);
-    carla::geom::Vector3D OffsetPerCell = ( bb.extent * box_extraextension_factor * 2 ) / grid_cells_per_dim;
-
-    auto junctionsdf = [this, OffsetPerCell, CubeSize, MinOffset, junctionid](MeshReconstruction::Vec3 const& pos)
+    auto junctionsdf = [this, CubeSize](MeshReconstruction::Vec3 const& pos)
     {
-      geom::Vector3D worldloc(pos.x, pos.y, pos.z);
+      geom::Vector3D worldloc(static_cast<float>(pos.x), static_cast<float>(pos.y), static_cast<float>(pos.z));
       boost::optional<element::Waypoint> CheckingWaypoint = GetWaypoint(geom::Location(worldloc), 0x1 << 1);
       if (CheckingWaypoint) {
         if ( pos.z < 0.2) {
@@ -1523,7 +1660,7 @@ namespace road {
       geom::Transform InRoadWPTransform = ComputeTransform(*InRoadWaypoint);
 
       geom::Vector3D director = geom::Location(worldloc) - (InRoadWPTransform.location);
-      geom::Vector3D laneborder = InRoadWPTransform.location + geom::Location(director.MakeUnitVector() * GetLaneWidth(*InRoadWaypoint) * 0.5f);
+      geom::Vector3D laneborder = InRoadWPTransform.location + geom::Location(director.MakeUnitVector() * static_cast<float>(GetLaneWidth(*InRoadWaypoint) * 0.5));
 
       geom::Vector3D Distance = laneborder - worldloc;
       if (Distance.Length2D() < CubeSize * 1.1 && pos.z < 0.2) {
@@ -1532,30 +1669,27 @@ namespace road {
       return Distance.Length() * -1.0;
     };
 
-    double gridsizeindouble = grid_cells_per_dim;
     MeshReconstruction::Rect3 domain;
     domain.min = { MinOffset.x, MinOffset.y, MinOffset.z };
     domain.size = { bb.extent.x * box_extraextension_factor * 2, bb.extent.y * box_extraextension_factor * 2, 0.4 };
 
     MeshReconstruction::Vec3 cubeSize{ CubeSize, CubeSize, 0.2 };
     auto mesh = MeshReconstruction::MarchCube(junctionsdf, domain, cubeSize );
-    carla::geom::Rotation inverse = bb.rotation;
-    carla::geom::Vector3D trasltation = bb.location;
     geom::Mesh out_mesh;
 
     for (auto& cv : mesh.vertices) {
       geom::Vector3D newvertex;
-      newvertex.x = cv.x;
-      newvertex.y = cv.y;
-      newvertex.z = cv.z;
+      newvertex.x = static_cast<float>(cv.x);
+      newvertex.y = static_cast<float>(cv.y);
+      newvertex.z = static_cast<float>(cv.z);
       out_mesh.AddVertex(newvertex);
     }
 
     auto finalvertices = out_mesh.GetVertices();
     for (auto ct : mesh.triangles) {
-      out_mesh.AddIndex(ct[1] + 1);
-      out_mesh.AddIndex(ct[0] + 1);
-      out_mesh.AddIndex(ct[2] + 1);
+      out_mesh.AddIndex(static_cast<size_t>(ct[1] + 1));
+      out_mesh.AddIndex(static_cast<size_t>(ct[0] + 1));
+      out_mesh.AddIndex(static_cast<size_t>(ct[2] + 1));
     }
 
     for (auto& cv : out_mesh.GetVertices() ) {
@@ -1566,7 +1700,7 @@ namespace road {
         geom::Transform InRoadWPTransform = ComputeTransform(*InRoadWaypoint);
 
         geom::Vector3D director = geom::Location(cv) - (InRoadWPTransform.location);
-        geom::Vector3D laneborder = InRoadWPTransform.location + geom::Location(director.MakeUnitVector() * GetLaneWidth(*InRoadWaypoint) * 0.5f);
+        geom::Vector3D laneborder = InRoadWPTransform.location + geom::Location(director.MakeUnitVector() * static_cast<float>(GetLaneWidth(*InRoadWaypoint) * 0.5));
         cv = laneborder;
       }
     }
@@ -1595,7 +1729,7 @@ namespace road {
               const auto& lane = lane_pair.second;
               if ( lane.GetType() == road::Lane::LaneType::Sidewalk ) {
                 boost::optional<element::Waypoint> sw =
-                  GetWaypoint(road.GetId(), lane_pair.first, lane.GetDistance() + (lane.GetLength() * 0.5f));
+                  GetWaypoint(road.GetId(), lane_pair.first, static_cast<float>(lane.GetDistance() + (lane.GetLength() * 0.5)));
                 if( GetWaypoint(ComputeTransform(*sw).location).get_ptr () == nullptr ){
                   sidewalk_lane_meshes.push_back(mesh_factory.GenerateSidewalk(lane));
                 }

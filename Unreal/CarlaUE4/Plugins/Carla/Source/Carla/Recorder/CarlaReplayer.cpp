@@ -1,4 +1,4 @@
-// Copyright (c) 2017 Computer Vision Center (CVC) at the Universitat Autonoma
+// Copyright (c) 2025 Computer Vision Center (CVC) at the Universitat Autonoma
 // de Barcelona (UAB).
 //
 // This work is licensed under the terms of the MIT license.
@@ -104,8 +104,15 @@ double CarlaReplayer::GetTotalTime(void)
   return Frame.Elapsed;
 }
 
-std::string CarlaReplayer::ReplayFile(std::string Filename, double TimeStart, double Duration,
-    uint32_t ThisFollowId, const FTransform Offset, bool ReplaySensors)
+std::string CarlaReplayer::ReplayFile(
+  std::string Filename,
+  double TimeStart,
+  double Duration,
+  uint32_t ThisFollowId,
+  const FTransform Offset,
+  bool ReplaySensors,
+  bool ReplayWeather,
+  std::string MapOverride)
 {
   std::stringstream Info;
   std::string s;
@@ -133,6 +140,9 @@ std::string CarlaReplayer::ReplayFile(std::string Filename, double TimeStart, do
   // from start
   Rewind();
 
+  if (!MapOverride.empty())
+    RecInfo.Mapfile = UTF8_TO_TCHAR(MapOverride.c_str());
+  
   // check to load map if different
   if (Episode->GetMapName() != RecInfo.Mapfile)
   {
@@ -144,7 +154,7 @@ std::string CarlaReplayer::ReplayFile(std::string Filename, double TimeStart, do
     }
     Info << "Loading map " << TCHAR_TO_UTF8(*RecInfo.Mapfile) << std::endl;
     Info << "Replayer will start after map is loaded..." << std::endl;
-
+  
     // prepare autoplay after map is loaded
     Autoplay.Enabled = true;
     Autoplay.Filename = Filename2;
@@ -155,6 +165,7 @@ std::string CarlaReplayer::ReplayFile(std::string Filename, double TimeStart, do
     Autoplay.FollowOffset = Offset;
     Autoplay.TimeFactor = TimeFactor;
     Autoplay.ReplaySensors = ReplaySensors;
+    Autoplay.ReplayWeather = ReplayWeather;
   }
 
   // get Total time of recorder
@@ -189,6 +200,7 @@ std::string CarlaReplayer::ReplayFile(std::string Filename, double TimeStart, do
   FollowOffset = Offset;
 
   bReplaySensors = ReplaySensors;
+  bReplayWeather = ReplayWeather;
   // if we don't need to load a new map, then start
   if (!Autoplay.Enabled)
   {
@@ -251,6 +263,7 @@ void CarlaReplayer::CheckPlayAfterMapLoaded(void)
   FollowOffset = Autoplay.FollowOffset;
 
   bReplaySensors = Autoplay.ReplaySensors;
+  bReplayWeather = Autoplay.ReplayWeather;
 
   // apply time factor
   TimeFactor = Autoplay.TimeFactor;
@@ -404,6 +417,11 @@ void CarlaReplayer::ProcessToTime(double Time, bool IsFirstTime)
           ProcessWalkerBones();
         else
           SkipPacket();
+        break;
+
+      // weather
+      case static_cast<char>(CarlaRecorderPacketId::Weather):
+        ProcessWeather();
         break;
 
       // frame end
@@ -685,6 +703,22 @@ void CarlaReplayer::ProcessDoorVehicle(void)
     if (!(IgnoreHero && IsHeroMap[DoorVehicle.DatabaseId]))
     {
       Helper.ProcessReplayerDoorVehicle(DoorVehicle);
+    }
+  }
+}
+
+void CarlaReplayer::ProcessWeather(void)
+{
+  uint16_t Total;
+  CarlaRecorderWeather Weather;
+
+  // read Total weathers
+  ReadValue<uint16_t>(File, Total);
+  for (uint16_t i = 0; i < Total; ++i)
+  {
+    Weather.Read(File);
+    if (bReplayWeather){
+      Helper.ProcessReplayerWeather(Weather);
     }
   }
 }
