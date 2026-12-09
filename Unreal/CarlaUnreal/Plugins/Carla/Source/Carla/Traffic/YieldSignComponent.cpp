@@ -84,6 +84,10 @@ void UYieldSignComponent::InitializeSign(const carla::road::Map &Map)
               LaneDistance + epsilon, LaneDistance + LaneLength - epsilon);
         }
         FTransform BoxTransform = Map.ComputeTransform(box_waypoint);
+        if (HasEffectTriggerVolumeAt(BoxTransform.GetLocation()))
+        {
+          continue;
+        }
         GenerateYieldBox(BoxTransform, FVector(100*BoxLength, 100*BoxWidth, 100*BoxHeight));
 
         auto Predecessors = Map.GetPredecessors(signal_waypoint);
@@ -208,9 +212,15 @@ void UYieldSignComponent::GenerateYieldBox(const FTransform BoxTransform,
 void UYieldSignComponent::GenerateCheckBox(const FTransform BoxTransform,
     float BoxSize)
 {
+  // Junction lanes of one approach share their conflicts, which would get the same boxes again.
+  if (HasCheckTriggerVolumeAt(BoxTransform.GetLocation()))
+  {
+    return;
+  }
   UBoxComponent* BoxComponent = GenerateTriggerBox(BoxTransform, BoxSize);
   BoxComponent->OnComponentBeginOverlap.AddDynamic(this, &UYieldSignComponent::OnOverlapBeginYieldCheckBox);
   BoxComponent->OnComponentEndOverlap.AddDynamic(this, &UYieldSignComponent::OnOverlapEndYieldCheckBox);
+  AddCheckTriggerVolume(BoxComponent);
 }
 
 void UYieldSignComponent::GiveWayIfPossible()

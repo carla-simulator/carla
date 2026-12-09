@@ -123,3 +123,25 @@ const TArray<UBoxComponent*> USignComponent::GetEffectTriggerVolume() const
 {
   return EffectTriggerVolumes;
 }
+
+void USignComponent::AddCheckTriggerVolume(UBoxComponent* TriggerVolume)
+{
+  CheckTriggerVolumes.Add(TriggerVolume);
+}
+
+const TArray<UBoxComponent*> USignComponent::GetCheckTriggerVolume() const
+{
+  return CheckTriggerVolumes;
+}
+
+bool USignComponent::HasCheckTriggerVolumeAt(const FVector &Location) const
+{
+  return CheckTriggerVolumes.ContainsByPredicate([&Location](const UBoxComponent *Box)
+      { return Box != nullptr && FVector::Dist(Box->GetComponentLocation(), Location) < 10.0; });
+}
+
+bool USignComponent::HasEffectTriggerVolumeAt(const FVector &Location) const
+{
+  return EffectTriggerVolumes.ContainsByPredicate([&Location](const UBoxComponent *Box)
+      { return Box != nullptr && FVector::Dist(Box->GetComponentLocation(), Location) < 10.0; });
+}

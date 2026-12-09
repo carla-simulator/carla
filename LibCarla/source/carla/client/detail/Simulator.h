@@ -932,6 +932,14 @@ namespace detail {
       return _client.GetLightBoxes(trafficLight.GetId());
     }
 
+    std::vector<geom::BoundingBox> GetTriggerVolumes(const TrafficSign &trafficSign) const {
+      return _client.GetTriggerVolumes(trafficSign.GetId());
+    }
+
+    std::vector<geom::BoundingBox> GetCheckVolumes(const TrafficSign &trafficSign) const {
+      return _client.GetCheckVolumes(trafficSign.GetId());
+    }
+
     std::vector<ActorId> GetGroupTrafficLights(TrafficLight &trafficLight) {
       return _client.GetGroupTrafficLights(trafficLight.GetId());
     }

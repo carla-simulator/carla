@@ -380,17 +380,16 @@ void UBoundingBoxCalculator::GetISMBoundingBox(
   }
 
   const UStaticMesh *Mesh = ISMComp->GetStaticMesh();
-  const FBoundingBox SMBoundingBox = GetStaticMeshBoundingBox(Mesh);
-
   if(!Mesh)
   {
-  #if WITH_EDITOR
-    UE_LOG(LogCarla, Error, TEXT("Actor Name: %s Actor Labe: %s has no SM assigned to the ISM"), *ISMComp->GetOwner()->GetName(), *ISMComp->GetOwner()->GetActorLabel());
-  #else
-    UE_LOG(LogCarla, Error, TEXT("Actor Name: %s has no SM assigned to the ISM"), *ISMComp->GetOwner()->GetName());
-  #endif
+    // An ISM without a mesh has nothing to bound. Maps ship such components,
+    // so this is not an error.
+    UE_LOG(LogCarla, Verbose, TEXT("Skipping ISM %s of actor %s: no static mesh assigned"),
+        *ISMComp->GetName(), *GetNameSafe(ISMComp->GetOwner()));
     return;
   }
+
+  const FBoundingBox SMBoundingBox = GetStaticMeshBoundingBox(Mesh);
 
   const TArray<FInstancedStaticMeshInstanceData>& PerInstanceSMData = ISMComp->PerInstanceSMData;
 
