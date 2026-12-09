@@ -321,6 +321,7 @@
 * Fixed the package `VERSION` file writing an empty `UnrealEngine git hash` (#10318), and a `Content git hash` that was really CARLA's when the content folder is not a clone of its own. A hash is now only read from the root of a git checkout. Otherwise the field says `unknown (<reason>)` and packaging prints a warning. The file also records the engine version from `Engine/Build/Build.version`, so a package built from an engine that is not a git checkout can still be traced.
 * Fixed `Util/Docker/build.sh` failing to build the development image: the PythonAPI requirements are copied into the build context with their relative layout, so `-r ../carla/requirements.txt` resolves (#10177). The image also installs `libusb-1.0-0`, without which `open3d` cannot be imported.
 * Fixed compiler warnings in LibCarla and the Unreal plugins, and added the missing `PCG` plugin dependency to `Carla.uplugin` (#10467).
+* Fixed `CarlaSetup.sh` to use the CMake 3.28.3 installed by its prerequisite step during the same setup invocation when the parent shell's CMake is too old (#9843).
 
 #### Examples and tests
 
