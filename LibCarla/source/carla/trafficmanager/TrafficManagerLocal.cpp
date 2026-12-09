@@ -75,8 +75,6 @@ TrafficManagerLocal::TrafficManagerLocal(
                                       collision_frame,
                                       tl_frame,
                                       control_frame,
-                                      random_device,
-                                      local_map,
                                       large_vehicles)),
 
     vehicle_light_stage(VehicleLightStage(vehicle_id_list,

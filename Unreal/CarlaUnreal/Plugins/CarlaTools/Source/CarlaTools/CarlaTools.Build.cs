@@ -8,9 +8,6 @@ using System.IO;
 public class CarlaTools :
   ModuleRules
 {
-  [CommandLine("-verbose")]
-  bool Verbose = false;
-
   [CommandLine("-nv-omniverse")]
   bool EnableNVIDIAOmniverse = false;
 

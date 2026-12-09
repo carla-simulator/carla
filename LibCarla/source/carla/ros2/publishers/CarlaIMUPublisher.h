@@ -31,8 +31,6 @@ public:
 
   CarlaIMUPublisher(const CarlaIMUPublisher &) = delete;
   CarlaIMUPublisher &operator=(const CarlaIMUPublisher &) = delete;
-  CarlaIMUPublisher(CarlaIMUPublisher &&) noexcept = default;
-  CarlaIMUPublisher &operator=(CarlaIMUPublisher &&) noexcept = default;
 
   bool Publish() override;
   bool Write(

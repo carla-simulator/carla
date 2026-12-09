@@ -115,7 +115,7 @@ namespace tcp {
           boost::asio::async_write(
               _socket,
               boost::asio::buffer(&stream_id, sizeof(stream_id)),
-              boost::asio::bind_executor(_strand, [=](error_code ec, size_t DEBUG_ONLY(bytes)) {
+              boost::asio::bind_executor(_strand, [=, this](error_code ec, size_t DEBUG_ONLY(bytes)) {
                 // Ensures to stop the execution once the connection has been stopped.
                 if (_done) {
                   return;
