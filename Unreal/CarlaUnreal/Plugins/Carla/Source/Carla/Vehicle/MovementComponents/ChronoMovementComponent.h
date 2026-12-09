@@ -124,6 +124,8 @@ private:
 
   // Hands the vehicle back to Chaos, keeping Chrono's velocity unless bResetVelocity.
   void DisableChronoPhysics(bool bResetVelocity = false);
+  // Whether Component is ground the vehicle drives over (a road bump, a curb), not a collision.
+  bool IsDrivenOver(const UPrimitiveComponent *Component) const;
 
   UFUNCTION()
   void OnVehicleHit(AActor *Actor,

@@ -619,9 +619,57 @@ void UChronoMovementComponent::OnVehicleOverlap(
 {
   if (OtherComp->GetCollisionResponseToChannel(
       ECollisionChannel::ECC_WorldDynamic) ==
-      ECollisionResponse::ECR_Block)
+      ECollisionResponse::ECR_Block &&
+      !IsDrivenOver(OtherComp))
   {
     carla::log_warning("Chrono physics does not support collisions yet, reverting to the default physics.");
     DisableChronoPhysics();
   }
+}
+
+bool UChronoMovementComponent::IsDrivenOver(const UPrimitiveComponent *Component) const
+{
+#ifdef WITH_CHRONO
+  // Ground the vehicle drives over, a road bump or a curb say, overlaps its mesh
+  // as it rolls on, but it is not a collision: the terrain carries the tires.
+  // It is either lower than every wheel's centre, which a wheel can climb, or
+  // under a wheel's contact patch (across the tire, a radius ahead and behind).
+  if (!Vehicle || !Component)
+  {
+    return false;
+  }
+  UWorld *World = CarlaVehicle->GetWorld();
+  const FVector Forward = CarlaVehicle->GetActorForwardVector();
+  const FVector Right = CarlaVehicle->GetActorRightVector();
+  FCollisionQueryParams CollisionQueryParams;
+  CollisionQueryParams.AddIgnoredActor(CarlaVehicle);
+  double LowestWheelCentre = TNumericLimits<double>::Max();
+  bool bUnderAWheel = false;
+  for (const auto &Axle : Vehicle->GetAxles())
+  {
+    for (const auto &Wheel : Axle->GetWheels())
+    {
+      const auto Tire = Wheel->GetTire();
+      const double Radius = (Tire ? Tire->GetRadius() : 0.35) * MTOCM;
+      const double HalfWidth = 0.5 * (Tire ? Tire->GetWidth() : 0.25) * MTOCM;
+      const FVector Centre = ChronoToUE4Location(Wheel->GetPos());
+      LowestWheelCentre = FMath::Min(LowestWheelCentre, Centre.Z);
+      for (double Along : {-Radius, 0.0, Radius})
+      {
+        for (double Across : {-HalfWidth, 0.0, HalfWidth})
+        {
+          const FVector Start = Centre + Along * Forward + Across * Right;
+          FHitResult Hit;
+          bUnderAWheel = bUnderAWheel || (World->LineTraceSingleByChannel(
+                  Hit, Start, Start - FVector(0, 0, 2.0 * Radius),
+                  ECC_GameTraceChannel2, CollisionQueryParams, FCollisionResponseParams()) &&
+              Hit.GetComponent() == Component);
+        }
+      }
+    }
+  }
+  return bUnderAWheel || Component->Bounds.GetBox().Max.Z < LowestWheelCentre;
+#else
+  return false;
+#endif
 }
