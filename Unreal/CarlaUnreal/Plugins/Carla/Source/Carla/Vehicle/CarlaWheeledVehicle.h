@@ -26,14 +26,11 @@
 #endif
 //-------------------------------------------
 
-#include <util/disable-ue4-macros.h>
-#include <carla/rpc/VehicleFailureState.h>
-#include <util/enable-ue4-macros.h>
-
 #include <util/ue-header-guard-begin.h>
 #include "Components/SkeletalMeshComponent.h"
 #include "WheeledVehiclePawn.h"
 #include "PhysicsEngine/PhysicsConstraintComponent.h"
+#include "VehicleAnimationInstance.h"
 #include "FoliageInstancedStaticMeshComponent.h"
 #include "CoreMinimal.h"
 #include "WheeledVehiclePawn.h"
@@ -46,6 +43,7 @@
 
 
 class UBoxComponent;
+class UChaosVehicleWheel;
 
 UENUM()
 enum class EVehicleWheelLocation : uint8 {
@@ -73,6 +71,9 @@ enum class EVehicleDoor : uint8 {
   Trunk = 5,
   All = 6
 };
+
+class FChaosScene;
+class FPhysScene_Chaos;
 
 /// Base class for CARLA wheeled vehicles.
 UCLASS()
@@ -211,8 +212,6 @@ public:
   void SetSimulatePhysics(bool enabled);
 
   void SetVehicleLightState(const FVehicleLightState &LightState);
-
-  void SetFailureState(const carla::rpc::VehicleFailureState &FailureState);
 
   UFUNCTION(BlueprintNativeEvent)
   bool IsTwoWheeledVehicle();
@@ -460,7 +459,7 @@ public:
   void DeactivateAccelerationControl();
 
   /// Apply control from Autoware /control/command/control_cmd (acceleration [m/s^2] + steering)
-  void ApplyVehicleAccelerationControl(float LongitudinalAccelerationMps2, float Steer, float SteerSpeed);
+  void ApplyVehicleAccelerationControl(float LongitudinalAccelerationMps2, float Steer, float SteerSpeed, EVehicleInputPriority Priority);
 
   UFUNCTION(Category = "CARLA Wheeled Vehicle", BlueprintCallable)
   void ShowDebugTelemetry(bool Enabled);
@@ -573,14 +572,12 @@ private:
   FVehicleAckermannControl LastAppliedAckermannControl;
   FVehiclePhysicsControl LastPhysicsControl;
 
+  /// Applies LastPhysicsControl.Wheels to the live Chaos wheels. Call it after
+  /// every RecreatePhysicsState(), which resets them to the class defaults.
+  void ApplyWheelPhysicsControl();
+
   bool bAckermannControlActive = false;
   FAckermannController AckermannController;
-
-  float RolloverBehaviorForce = 0.35;
-  int RolloverBehaviorTracker = 0;
-  float RolloverFlagTime = 5.0f;
-
-  carla::rpc::VehicleFailureState FailureState = carla::rpc::VehicleFailureState::None;
 
   // Light Defaults tool integration: loaded once in
   // ActivateVehicleLightComponents (BeginPlay), then reapplied by
@@ -588,6 +585,7 @@ private:
   // ULightDefaultsJsonUtils::ApplyVehicleLightsRuntimeState.
   bool bHasSavedVehicleLightDefault = false;
   float SavedVehicleLightIntensity = 1.0f;
+  float SavedVehicleSirenIntensity = 1.0f;
   TMap<FString, float> SavedVehicleLightGroupIntensity;
   void ApplyVehicleLightDefaultsForCurrentState();
 
@@ -675,6 +673,51 @@ public:
   UFUNCTION(Category = "CARLA Wheeled Vehicle", BlueprintCallable)
   float GetWheelSteerAngle(EVehicleWheelLocation WheelLocation);
 
+  /// Spin angle of a wheel, in degrees. Purely visual, wheel animation override only.
+  UFUNCTION(Category = "CARLA Wheeled Vehicle", BlueprintCallable)
+  void SetWheelPitchAngle(EVehicleWheelLocation WheelLocation, float AngleInDeg);
+
+  UFUNCTION(Category = "CARLA Wheeled Vehicle", BlueprintCallable)
+  float GetWheelPitchAngle(EVehicleWheelLocation WheelLocation);
+
+  /// Suspension compression of a wheel, in cm. Purely visual, wheel animation
+  /// override only.
+  UFUNCTION(Category = "CARLA Wheeled Vehicle", BlueprintCallable)
+  void SetWheelSuspensionOffset(EVehicleWheelLocation WheelLocation, float OffsetInCm);
+
+  UFUNCTION(Category = "CARLA Wheeled Vehicle", BlueprintCallable)
+  float GetWheelSuspensionOffset(EVehicleWheelLocation WheelLocation);
+
+  /// While the wheel animation is overridden the wheels show only the values
+  /// set through the wheel setters, whether or not Chaos simulates the vehicle.
+  UFUNCTION(Category = "CARLA Wheeled Vehicle", BlueprintCallable)
+  void SetWheelAnimationOverride(bool bEnabled);
+
+  bool IsWheelAnimationOverridden() const { return bWheelAnimationOverridden; }
+
+  /// Indexed like the movement component's WheelSetups. Empty while the wheel
+  /// animation is not overridden.
+  const TArray<FWheelAnimationData> &GetOverriddenWheelPoses() const { return OverriddenWheelPoses; }
+
+  /// Whether the Chaos vehicle simulation is moving this vehicle.
+  bool IsSimulatedByChaos() const;
+
+  bool HasWheel(int32 WheelIndex) const;
+
+  /// Whether the animation blueprint derives from UCarlaVehicleAnimationInstance,
+  /// which is what draws the overridden wheel poses.
+  bool HasCarlaVehicleAnimation() const;
+
+  /// Radius of the wheel at WheelIndex, in cm, as last applied through the
+  /// physics control. Does not need the Chaos wheel instances to exist.
+  float GetWheelRadius(int32 WheelIndex) const;
+
+  /// Unit vector, component space, along which the wheel's suspension drops.
+  FVector GetWheelSuspensionAxis(int32 WheelIndex) const;
+
+  /// Wheel pose the animation instance drew this frame (else GetWheelPose); what secondaries must draw.
+  FWheelAnimationData GetDrawnWheelPose(int32 WheelIndex) const;
+
   UFUNCTION(Category = "CARLA Wheeled Vehicle", BlueprintCallable)
   void OpenDoor(const EVehicleDoor DoorIdx);
 
@@ -690,7 +733,62 @@ public:
   UFUNCTION(Category = "CARLA Wheeled Vehicle", BlueprintCallable)
   void RecordDoorChange(const EVehicleDoor DoorIdx, const bool bIsOpen); 
 
+  /// Number of doors this vehicle can open (its configured door constraints).
+  int32 GetDoorCount() const
+  {
+    return ConstraintsComponents.Num();
+  }
+
+  /// Bit i set when door i (an EVehicleDoor below All) is open: OpenDoorPhys
+  /// opened it and CloseDoorPhys has not closed it since.
+  uint8 GetOpenDoorMask() const
+  {
+    return OpenDoorMask;
+  }
+
+  /// Every door open now (a physics body of its own while open), by door
+  /// index, with its pose relative to the vehicle.
+  TArray<TPair<int32, FTransform>> GetOpenDoorPoses() const;
+
+  /// Multi-GPU secondary: shows these doors open, at these poses relative to
+  /// the vehicle, and every other door closed. A mirror's doors are posed,
+  /// never simulated.
+  void SetMirroredDoorPoses(const TArray<TPair<int32, FTransform>> &OpenDoors);
+
   virtual FVector GetVelocity() const override;
+
+  /// Multi-GPU secondary: the primary's motion of the vehicle this one mirrors
+  /// (world frame, cm/s), which GetVelocity and GetVehicleForwardSpeed report
+  /// instead of this body's: a mirror never moves on its own.
+  void SetMirroredMotion(const FVector &Velocity, float ForwardSpeed);
+
+  void ClearMirroredMotion();
+
+  bool HasMirroredMotion() const
+  {
+    return bHasMirroredMotion;
+  }
+
+  /// Multi-GPU secondary: the primary's gear, which GetVehicleCurrentGear
+  /// reports instead of the idle drivetrain's, its manual gear shift, and
+  /// whether the primary's body simulates physics.
+  void SetMirroredDrivetrain(int32 Gear, bool bManualGearShift, bool bSimulatingPhysics)
+  {
+    bHasMirroredGear = true;
+    MirroredGear = Gear;
+    bMirroredManualGearShift = bManualGearShift;
+    bMirroredSimulatingPhysics = bSimulatingPhysics;
+  }
+
+  bool GetMirroredManualGearShift() const
+  {
+    return bMirroredManualGearShift;
+  }
+
+  bool IsMirroredSimulatingPhysics() const
+  {
+    return bMirroredSimulatingPhysics;
+  }
 
   UFUNCTION()
   FPoseSnapshot GetWorldTransformedPose();
@@ -703,10 +801,6 @@ public:
   UPROPERTY(Category="CARLA Wheeled Vehicle", VisibleAnywhere)
   bool bIsNWVehicle = false;
 
-  void SetRolloverFlag();
-
-  carla::rpc::VehicleFailureState GetFailureState() const;
-
   UFUNCTION(Category = "CARLA Wheeled Vehicle", BlueprintCallable)
   static FRotator GetPhysicsConstraintAngle(UPhysicsConstraintComponent* Component);
   UFUNCTION(Category = "CARLA Wheeled Vehicle", BlueprintCallable)
@@ -714,6 +808,26 @@ public:
       UPhysicsConstraintComponent*Component, const FRotator &NewAngle);
  
 private:
+
+  bool bHasMirroredMotion = false;
+
+  /// Set while ResetConstraints cycles the doors, which is not a door change.
+  bool bResettingDoorConstraints = false;
+
+  /// What GetOpenDoorMask returns.
+  uint8 OpenDoorMask = 0u;
+
+  FVector MirroredVelocity = FVector::ZeroVector;
+
+  float MirroredForwardSpeed = 0.0f;
+
+  bool bHasMirroredGear = false;
+
+  int32 MirroredGear = 0;
+
+  bool bMirroredManualGearShift = false;
+
+  bool bMirroredSimulatingPhysics = false;
 
   UPROPERTY(Category="CARLA Wheeled Vehicle", VisibleAnywhere)
   bool bPhysicsEnabled = true;
@@ -725,6 +839,55 @@ private:
   UPROPERTY(Category="CARLA Wheeled Vehicle", VisibleAnywhere, BlueprintReadOnly, meta = (AllowPrivateAccess = "true"))
   TArray<UPhysicsConstraintComponent*> ConstraintsComponents;
 
+  bool bWheelAnimationOverridden = false;
+
+  TArray<FWheelAnimationData> OverriddenWheelPoses;
+
+  /// The overridden pose for a setter to write, or nullptr, with a warning, if
+  /// it cannot be set.
+  FWheelAnimationData *GetOverriddenWheelPoseOrWarn(EVehicleWheelLocation WheelLocation, const TCHAR *Caller);
+
+  bool HasWheelOrWarn(int32 WheelIndex, const TCHAR *Caller) const;
+
+  /// The Chaos wheel, while Chaos simulates the vehicle and has output for it.
+  const UChaosVehicleWheel *GetSimulatedWheel(int32 WheelIndex) const;
+
+  /// The pose shown for a wheel: the overridden one, otherwise Chaos's,
+  /// otherwise the one last drawn.
+  FWheelAnimationData GetWheelPose(int32 WheelIndex) const;
+
+  /// GetWheelPose for every wheel.
+  TArray<FWheelAnimationData> GetWheelPoses() const;
+
+  /// World location, in cm, of the centre of the wheel at WheelIndex as shown:
+  /// its resting position plus the suspension travel of GetWheelPose.
+  FVector GetWheelWorldLocation(int32 WheelIndex) const;
+
+  /// Sets the Chaos wheels to these poses, so that they do not jump when Chaos
+  /// takes over the wheels again.
+  void SeedChaosWheels(const TArray<FWheelAnimationData> &Poses);
+
+  /// The next physics pre-tick copies in the output of the step before the
+  /// seed, so the seeded spins are written again when that frame's physics ends.
+  void ArmSeedRewrite(TArray<float> Spins);
+
+  void DisarmSeedRewrite();
+
+  void OnSeedPreTick(FPhysScene_Chaos *Scene, float DeltaSeconds);
+
+  void OnSeedPostTick(FChaosScene *Scene);
+
+  /// Degrees, as drawn.
+  TArray<float> PendingSeedSpins;
+
+  bool bSeedStepStarted = false;
+
+  FDelegateHandle SeedPreTickHandle;
+
+  FDelegateHandle SeedPostTickHandle;
+
+  const UChaosVehicleWheel *GetWheelDefaults(int32 WheelIndex) const;
+
   UPROPERTY(Category="CARLA Wheeled Vehicle", VisibleAnywhere, BlueprintReadOnly, meta = (AllowPrivateAccess = "true"))
   TMap<UPhysicsConstraintComponent*, UPrimitiveComponent*> ConstraintDoor;
 
@@ -734,13 +897,6 @@ private:
 
   UPROPERTY(Category="CARLA Wheeled Vehicle", VisibleAnywhere, BlueprintReadOnly, meta = (AllowPrivateAccess = "true"))
   TMap<UPrimitiveComponent*, UPhysicsConstraintComponent*> CollisionDisableConstraints;
-
-  /// Rollovers tend to have too much angular velocity, resulting in the vehicle doing a full 360º flip.
-  /// This function progressively reduces the vehicle's angular velocity so that it ends up upside down instead.
-  UFUNCTION(Category = "CARLA Wheeled Vehicle", BlueprintCallable)
-  void ApplyRolloverBehavior();
-
-  void CheckRollover(const float roll, const std::pair<float, float> threshold_roll);
 
   void AddReferenceToManager();
   void RemoveReferenceToManager();
@@ -753,8 +909,6 @@ private:
   /// Applies both fixes directly to this actor's light components.
   void ActivateVehicleLightComponents();
 
-
-  FTimerHandle TimerHandler;
 public:
   float SpeedAnim { 0.0f };
   float RotationAnim { 0.0f };

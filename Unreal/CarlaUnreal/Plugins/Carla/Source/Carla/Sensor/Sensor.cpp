@@ -13,6 +13,12 @@
 #include <Carla/Sensor/ImageUtil.h>
 #include <Carla/Sensor/ShaderBasedSensor.h>
 
+#if defined(WITH_ROS2)
+#include <util/disable-ue4-macros.h>
+#include "carla/ros2/ROS2.h"
+#include <util/enable-ue4-macros.h>
+#endif
+
 #include <util/ue-header-guard-begin.h>
 #include <Engine/CollisionProfile.h>
 #include <util/ue-header-guard-end.h>
@@ -29,8 +35,15 @@ ASensor::ASensor(const FObjectInitializer &ObjectInitializer)
 
 void ASensor::BeginPlay()
 {
-  Super::BeginPlay();
   UCarlaEpisode* CurrentEpisode = UCarlaStatics::GetCurrentEpisode(GetWorld());
+  if (CurrentEpisode && !CurrentEpisode->bIsPrimaryServer)
+  {
+    // A mirror ticks every engine frame, and acts only on the frames the
+    // primary's sensor ticked (SetPrimaryTick); before the tick registers.
+    bPrimaryDrivenTick = true;
+    SetActorTickInterval(0.0f);
+  }
+  Super::BeginPlay();
   FSensorManager& SensorManager = CurrentEpisode->GetSensorManager();
   SensorManager.RegisterSensor(this);
 }
@@ -62,10 +75,20 @@ std::optional<FActorAttribute> ASensor::GetAttribute(const FString Name)
 void ASensor::Tick(const float DeltaTime)
 {
   TRACE_CPUPROFILER_EVENT_SCOPE(ASensor::Tick);
-  Super::Tick(DeltaTime);
+  float SensorDeltaTime = DeltaTime;
+  if (bPrimaryDrivenTick)
+  {
+    if (PrimaryTickFrame != GFrameCounter)
+    {
+      return;
+    }
+    SensorDeltaTime = PrimaryTickDeltaSeconds;
+  }
+  Super::Tick(SensorDeltaTime);
+  UpdateSensorStreamOwnership();
   if (bClientsListening)
   {
-    if(!Stream.AreClientsListening())
+    if(!AreClientsListening())
     {
       OnLastClientDisconnected();
       bClientsListening = false;
@@ -73,7 +96,7 @@ void ASensor::Tick(const float DeltaTime)
   }
   else
   {
-    if(Stream.AreClientsListening())
+    if(AreClientsListening())
     {
       OnFirstClientConnected();
       bClientsListening = true;
@@ -81,8 +104,51 @@ void ASensor::Tick(const float DeltaTime)
   }
   
   ReadyToTick = true;
-  ReadyToTickDeltaSeconds = DeltaTime;
-  PrePhysTick(DeltaTime);
+  ReadyToTickDeltaSeconds = SensorDeltaTime;
+  PrePhysTick(SensorDeltaTime);
+}
+
+bool ASensor::CanSkipRayCastSimulation()
+{
+  return !(bSavingDataToDisk || bHasInProcessConsumer || AreClientsListening());
+}
+
+void ASensor::SeedRandomEngineForFrame()
+{
+  if (RandomEngine == nullptr)
+  {
+    return;
+  }
+  RandomEngine->Seed(static_cast<int32>(
+      HashCombine(GetTypeHash(Seed), GetTypeHash(FCarlaEngine::GetFrameCounter()))));
+}
+
+void ASensor::UpdateSensorStreamOwnership()
+{
+  if (!Stream.IsStreamReady())
+  {
+    return;
+  }
+  UCarlaGameInstance *GameInstance = UCarlaStatics::GetGameInstance(this);
+  const FCarlaEngine *CarlaEngine = (GameInstance != nullptr) ? GameInstance->GetCarlaEngine() : nullptr;
+  if (CarlaEngine == nullptr)
+  {
+    return;
+  }
+  const auto StreamId = carla::streaming::detail::token_type(Stream.GetToken()).get_stream_id();
+  const bool bOwns = CarlaEngine->OwnsSensorStream(StreamId, false);
+  bOwnsSensorStream = bOwns;
+#if defined(WITH_ROS2)
+  // Every tick: a readback started before the ownership moved may have created a publisher.
+  if (!bOwns)
+  {
+    auto ROS2 = carla::ros2::ROS2::GetInstance();
+    if (ROS2->IsEnabled())
+    {
+      ROS2->ReleasePublication(this);
+    }
+  }
+#endif
 }
 
 void ASensor::SetSeed(const int32 InSeed)

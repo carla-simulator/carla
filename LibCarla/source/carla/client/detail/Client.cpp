@@ -376,6 +376,11 @@ namespace detail {
     return _pimpl->CallAndWait<return_t>("get_actors_by_id", ids);
   }
 
+  std::vector<rpc::StaticActor> Client::GetStaticActors() {
+    using return_t = std::vector<rpc::StaticActor>;
+    return _pimpl->CallAndWait<return_t>("get_static_actors");
+  }
+
   rpc::VehiclePhysicsControl Client::GetVehiclePhysicsControl(
       rpc::ActorId vehicle) const {
     return _pimpl->CallAndWait<carla::rpc::VehiclePhysicsControl>("get_physics_control", vehicle);
@@ -419,13 +424,43 @@ namespace detail {
         rpc::ActorId vehicle,
         rpc::VehicleWheelLocation vehicle_wheel,
         float angle_in_deg) {
-    return _pimpl->AsyncCall("set_wheel_steer_direction", vehicle, vehicle_wheel, angle_in_deg);
+    _pimpl->CallAndWait<void>("set_wheel_steer_direction", vehicle, vehicle_wheel, angle_in_deg);
   }
 
   float Client::GetWheelSteerAngle(
         rpc::ActorId vehicle,
         rpc::VehicleWheelLocation wheel_location){
     return _pimpl->CallAndWait<float>("get_wheel_steer_angle", vehicle, wheel_location);
+  }
+
+  void Client::SetWheelPitchAngle(
+        rpc::ActorId vehicle,
+        rpc::VehicleWheelLocation wheel_location,
+        float angle_in_deg) {
+    _pimpl->CallAndWait<void>("set_wheel_pitch_angle", vehicle, wheel_location, angle_in_deg);
+  }
+
+  float Client::GetWheelPitchAngle(
+        rpc::ActorId vehicle,
+        rpc::VehicleWheelLocation wheel_location) {
+    return _pimpl->CallAndWait<float>("get_wheel_pitch_angle", vehicle, wheel_location);
+  }
+
+  void Client::SetWheelSuspensionOffset(
+        rpc::ActorId vehicle,
+        rpc::VehicleWheelLocation wheel_location,
+        float offset) {
+    _pimpl->CallAndWait<void>("set_wheel_suspension_offset", vehicle, wheel_location, offset);
+  }
+
+  float Client::GetWheelSuspensionOffset(
+        rpc::ActorId vehicle,
+        rpc::VehicleWheelLocation wheel_location) {
+    return _pimpl->CallAndWait<float>("get_wheel_suspension_offset", vehicle, wheel_location);
+  }
+
+  void Client::SetWheelAnimationOverride(rpc::ActorId vehicle, bool enabled) {
+    _pimpl->CallAndWait<void>("set_wheel_animation_override", vehicle, enabled);
   }
 
   rpc::Actor Client::SpawnActor(
@@ -661,30 +696,34 @@ namespace detail {
     _pimpl->AsyncCall("get_pose_from_animation", walker);
   }
 
+  // The traffic light setters wait for the server. A fire-and-forget call can
+  // reach the game thread after a tick_cue sent right behind it (the RPC
+  // threads dispatch a connection's messages concurrently), so the frame that
+  // tick returns would not carry the change yet.
   void Client::SetTrafficLightState(
       rpc::ActorId traffic_light,
       const rpc::TrafficLightState traffic_light_state) {
-    _pimpl->AsyncCall("set_traffic_light_state", traffic_light, traffic_light_state);
+    _pimpl->CallAndWait<void>("set_traffic_light_state", traffic_light, traffic_light_state);
   }
 
   void Client::SetTrafficLightGreenTime(rpc::ActorId traffic_light, float green_time) {
-    _pimpl->AsyncCall("set_traffic_light_green_time", traffic_light, green_time);
+    _pimpl->CallAndWait<void>("set_traffic_light_green_time", traffic_light, green_time);
   }
 
   void Client::SetTrafficLightYellowTime(rpc::ActorId traffic_light, float yellow_time) {
-    _pimpl->AsyncCall("set_traffic_light_yellow_time", traffic_light, yellow_time);
+    _pimpl->CallAndWait<void>("set_traffic_light_yellow_time", traffic_light, yellow_time);
   }
 
   void Client::SetTrafficLightRedTime(rpc::ActorId traffic_light, float red_time) {
-    _pimpl->AsyncCall("set_traffic_light_red_time", traffic_light, red_time);
+    _pimpl->CallAndWait<void>("set_traffic_light_red_time", traffic_light, red_time);
   }
 
   void Client::FreezeTrafficLight(rpc::ActorId traffic_light, bool freeze) {
-    _pimpl->AsyncCall("freeze_traffic_light", traffic_light, freeze);
+    _pimpl->CallAndWait<void>("freeze_traffic_light", traffic_light, freeze);
   }
 
   void Client::ResetTrafficLightGroup(rpc::ActorId traffic_light) {
-    _pimpl->AsyncCall("reset_traffic_light_group", traffic_light);
+    _pimpl->CallAndWait<void>("reset_traffic_light_group", traffic_light);
   }
 
   void Client::ResetAllTrafficLights() {
@@ -692,12 +731,22 @@ namespace detail {
   }
 
   void Client::FreezeAllTrafficLights(bool frozen) {
-    _pimpl->AsyncCall("freeze_all_traffic_lights", frozen);
+    _pimpl->CallAndWait<void>("freeze_all_traffic_lights", frozen);
   }
 
   std::vector<geom::BoundingBox> Client::GetLightBoxes(rpc::ActorId traffic_light) const {
     using return_t = std::vector<geom::BoundingBox>;
     return _pimpl->CallAndWait<return_t>("get_light_boxes", traffic_light);
+  }
+
+  std::vector<geom::BoundingBox> Client::GetTriggerVolumes(rpc::ActorId traffic_sign) const {
+    using return_t = std::vector<geom::BoundingBox>;
+    return _pimpl->CallAndWait<return_t>("get_trigger_volumes", traffic_sign);
+  }
+
+  std::vector<geom::BoundingBox> Client::GetCheckVolumes(rpc::ActorId traffic_sign) const {
+    using return_t = std::vector<geom::BoundingBox>;
+    return _pimpl->CallAndWait<return_t>("get_check_volumes", traffic_sign);
   }
 
   rpc::VehicleLightStateList Client::GetVehiclesLightStates() {
@@ -768,6 +817,10 @@ namespace detail {
 
   void Client::UnSubscribeFromStream(const streaming::Token &token) {
     _pimpl->streaming_client.UnSubscribe(token);
+  }
+
+  void Client::StopStreaming() {
+    _pimpl->streaming_client.Stop();
   }
 
   void Client::EnableForROS(const streaming::Token &token) {

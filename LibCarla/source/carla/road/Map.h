@@ -80,6 +80,13 @@ namespace road {
 
     double GetLaneWidth(Waypoint waypoint) const;
 
+    /// The OpenDRIVE max speed at @a waypoint, in km/h: the lane's <speed>
+    /// record if it has one, otherwise the road's <type><speed>, capped by
+    /// the last maximum speed sign (274) passed on this road for this lane.
+    /// Empty when none of them is given (a <type> without <speed>, or
+    /// max="no limit", parses as 0 and counts as not given).
+    std::optional<double> GetSpeedLimit(Waypoint waypoint) const;
+
     JuncId GetJunctionId(RoadId road_id) const;
 
     bool IsJunction(RoadId road_id) const;
@@ -224,6 +231,13 @@ namespace road {
         GetAllStencilReferences() const;
 
     std::vector<carla::geom::BoundingBox> GetJunctionsBoundingBoxes() const;
+
+    /// Read-only access to the parsed OpenDRIVE data: roads, junctions,
+    /// signals and controllers. The client-side carla::client::Road,
+    /// LaneSection and Lane wrappers resolve their ids through this.
+    const MapData &GetData() const {
+      return _data;
+    }
 
 #ifdef LIBCARLA_WITH_GTEST
     MapData &GetMap() {

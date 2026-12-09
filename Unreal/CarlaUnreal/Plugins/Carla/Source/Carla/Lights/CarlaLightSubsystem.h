@@ -70,6 +70,18 @@ public:
 
   void SetDayNightCycle(const bool active);
 
+  bool GetDayNightCycle() const
+  {
+    return bDayNightCycle;
+  }
+
+  /// The day/night state last broadcast, if any.
+  bool GetDayTimeState(bool &bOutIsDay) const
+  {
+    bOutIsDay = bLastIsDay;
+    return bHasDayTimeState;
+  }
+
   UPROPERTY(BlueprintCallable, BlueprintAssignable, Category = "DayTimeChangeEvent")
   FDayTimeChanged DayTimeChangeEvent;
 
@@ -93,6 +105,14 @@ private:
   // World Partition streams out a lamp before its EndPlay unregisters it.
   UPROPERTY()
   TMap<int, UCarlaLight* > Lights;
+
+  // Last state NotifyDayTimeChange broadcast, applied (next tick) to lights registering later.
+  void ScheduleDayTimeState(UCarlaLight* CarlaLight);
+  bool bHasDayTimeState = false;
+  bool bLastIsDay = true;
+  // set_day_night_cycle from the client; off, day/night changes are ignored.
+  bool bDayNightCycle = true;
+  TSet<TWeakObjectPtr<UCarlaLight>> PendingDayTimeLights;
 
   // Flag for each client to tell if an update needs to be done
   TMap<FString, bool> ClientStates;

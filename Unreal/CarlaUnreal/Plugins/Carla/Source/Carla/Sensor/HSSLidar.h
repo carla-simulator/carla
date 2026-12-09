@@ -44,15 +44,21 @@ public:
 
   virtual void SimulateLidar(const float DeltaTime, bool bLockPhysics = true) override;
 
+  virtual void SkipSimulation(const float DeltaTime) override;
+
 private:
-  FDetection ComputeDetection(const FHitResult& HitInfo, const FTransform& SensorTransf) const;
+  FDetection ComputeDetection(const FHitResult& HitInfo, const FTransform& InverseSensorTransform) const;
 
   void PreprocessRays(uint32_t Channels, uint32_t MaxPointsPerChannel) override;
   bool PostprocessDetection(FDetection& Detection) const;
 
+  void WriteDetectionAsync(uint32_t Channel, const FHitResult& HitInfo, const FTransform& InverseSensorTransform, const FVector& SensorLocation) override;
+  void ResetDetections(uint32_t Channels, uint32_t MaxPointsPerChannel) override;
   void ComputeAndSaveDetections(const FTransform& SensorTransform) override;
 
   FLidarData LidarData;
+
+  std::vector<std::vector<FDetection>> Detections;
 
   /// Enable/Disable general dropoff of lidar points.
   bool DropOffGenActive;
@@ -65,7 +71,4 @@ private:
 
   /// WITH_EDITOR-only mirror of the point cloud, used by the debug save path.
   TArray<float> PointCloudLidarData;
-
-  void PointCloudResetMemory();
-  void PointCloudWritePointSync(const FDetection& Detection);
 };

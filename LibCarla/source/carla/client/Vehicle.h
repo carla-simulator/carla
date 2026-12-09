@@ -74,6 +74,14 @@ namespace client {
     /// Close a door in this vehicle
     void CloseDoor(const VehicleDoor door_idx);
 
+    /// Return whether @a door_idx of this vehicle is open; for
+    /// VehicleDoor::All, whether every door it has is open. A door the vehicle
+    /// does not have is never open.
+    ///
+    /// @note This function does not call the simulator, it returns the data
+    /// received in the last tick.
+    bool IsDoorOpen(const VehicleDoor door_idx) const;
+
     /// Sets a @a LightState to this vehicle.
     void SetLightState(const LightState &light_state);
 
@@ -84,6 +92,23 @@ namespace client {
     ///
     /// @note The function returns the rotation of the vehicle based on the it's physics
     float GetWheelSteerAngle(WheelLocation wheel_location);
+
+    /// Sets the spin angle of a wheel, in degrees (affects the bone of the car skeleton, not the physics)
+    void SetWheelPitchAngle(WheelLocation wheel_location, float angle_in_deg);
+
+    /// Return the spin angle of a wheel, in degrees
+    float GetWheelPitchAngle(WheelLocation wheel_location);
+
+    /// Sets the suspension compression of a wheel, in meters (affects the bone of the car skeleton, not the physics)
+    void SetWheelSuspensionOffset(WheelLocation wheel_location, float offset);
+
+    /// Return the suspension compression of a wheel, in meters
+    float GetWheelSuspensionOffset(WheelLocation wheel_location);
+
+    /// Enables or disables the wheel animation override, in which the wheels
+    /// show only the values set through the wheel setters (affects the bones
+    /// of the car skeleton, not the physics)
+    void SetWheelAnimationOverride(bool enabled);
 
     /// Return the control last applied to this vehicle.
     ///
@@ -148,9 +173,6 @@ namespace client {
         std::string PowertrainJSON = "",
         std::string TireJSON = "",
         std::string BaseJSONPath = "");
-
-    /// Returns the failure state of the vehicle
-    rpc::VehicleFailureState GetFailureState() const;
 
   private:
 

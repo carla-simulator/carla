@@ -329,7 +329,7 @@ namespace
     // resolved per physical instance by the renderer itself, so this is what
     // actually achieves individual-window variation; PercentLit here just
     // becomes the threshold we hand it (as a 0..1 fraction).
-    void ApplyToActorSlots(AActor* /*Actor*/, const TArray<FBuildingSlotRef>& Slots, float EmissiveIntensity, float PercentLit)
+    void ApplyToActorSlots(AActor* /*Actor*/, const TArray<FBuildingSlotRef>& Slots, float EmissiveIntensity, float PercentLit, const FLinearColor& Color)
     {
         const float Threshold = FMath::Clamp(PercentLit / 100.0f, 0.0f, 1.0f);
         for (const FBuildingSlotRef& Slot : Slots)
@@ -343,6 +343,7 @@ namespace
                 continue;
 
             MID->SetScalarParameterValue(TEXT("EmissiveIntensity"), EmissiveIntensity);
+            MID->SetVectorParameterValue(TEXT("Emissive Color"), Color);
             MID->SetScalarParameterValue(TEXT("On/Off"), 1.0f);
             MID->SetScalarParameterValue(TEXT("PercentLitThreshold"), Threshold);
         }
@@ -372,7 +373,7 @@ namespace
     // whole building is deterministically on or off, no PercentLitThreshold
     // gating needed (pinned to 1.0, i.e. always-pass, since it's irrelevant
     // here).
-    void ApplyToLegacyActorSlots(AActor* Actor, const TArray<FBuildingSlotRef>& Slots, float EmissiveIntensity, float PercentLit)
+    void ApplyToLegacyActorSlots(AActor* Actor, const TArray<FBuildingSlotRef>& Slots, float EmissiveIntensity, float PercentLit, const FLinearColor& Color)
     {
         const float Threshold = FMath::Clamp(PercentLit / 100.0f, 0.0f, 1.0f);
         const bool bLit = StableActorRandom01(Actor) < Threshold;
@@ -387,6 +388,7 @@ namespace
                 continue;
 
             MID->SetScalarParameterValue(TEXT("EmissiveIntensity"), bLit ? EmissiveIntensity : 0.0f);
+            MID->SetVectorParameterValue(TEXT("Emissive Color"), Color);
             MID->SetScalarParameterValue(TEXT("On/Off"), bLit ? 1.0f : 0.0f);
             MID->SetScalarParameterValue(TEXT("PercentLitThreshold"), 1.0f);
         }
@@ -920,15 +922,15 @@ TArray<FLightAssetSummary> ULightDefaultsJsonUtils::ScanProceduralBuildingsInLev
     return Result;
 }
 
-void ULightDefaultsJsonUtils::ApplyProceduralBuildingsEmissiveLive(const UObject* WorldContextObject, float EmissiveIntensity, float PercentLit)
+void ULightDefaultsJsonUtils::ApplyProceduralBuildingsEmissiveLive(const UObject* WorldContextObject, float EmissiveIntensity, float PercentLit, const FLinearColor& Color)
 {
     UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
     if (World == nullptr)
         return;
 
-    CollectBuildingActorsByMechanism(World, /*bInstancedOnly=*/true, [EmissiveIntensity, PercentLit](AActor* Actor, const TArray<FBuildingSlotRef>& Slots)
+    CollectBuildingActorsByMechanism(World, /*bInstancedOnly=*/true, [EmissiveIntensity, PercentLit, Color](AActor* Actor, const TArray<FBuildingSlotRef>& Slots)
     {
-        ApplyToActorSlots(Actor, Slots, EmissiveIntensity, PercentLit);
+        ApplyToActorSlots(Actor, Slots, EmissiveIntensity, PercentLit, Color);
     });
 }
 
@@ -937,7 +939,7 @@ void ULightDefaultsJsonUtils::ReapplyProceduralBuildingsToLevel(const UObject* W
     FLightAssetDefault Default;
     if (!LoadClassDefault(ProceduralBuildingsKey, Default))
         return;
-    ApplyProceduralBuildingsEmissiveLive(WorldContextObject, Default.EmissiveIntensity, Default.Intensity);
+    ApplyProceduralBuildingsEmissiveLive(WorldContextObject, Default.EmissiveIntensity, Default.Intensity, Default.Color);
 }
 
 void ULightDefaultsJsonUtils::SetProceduralBuildingsSelected(const UObject* WorldContextObject, bool bSelected)
@@ -1010,15 +1012,15 @@ TArray<FLightAssetSummary> ULightDefaultsJsonUtils::ScanLegacyBuildingsInLevel(c
     return Result;
 }
 
-void ULightDefaultsJsonUtils::ApplyLegacyBuildingsEmissiveLive(const UObject* WorldContextObject, float EmissiveIntensity, float PercentLit)
+void ULightDefaultsJsonUtils::ApplyLegacyBuildingsEmissiveLive(const UObject* WorldContextObject, float EmissiveIntensity, float PercentLit, const FLinearColor& Color)
 {
     UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
     if (World == nullptr)
         return;
 
-    CollectBuildingActorsByMechanism(World, /*bInstancedOnly=*/false, [EmissiveIntensity, PercentLit](AActor* Actor, const TArray<FBuildingSlotRef>& Slots)
+    CollectBuildingActorsByMechanism(World, /*bInstancedOnly=*/false, [EmissiveIntensity, PercentLit, Color](AActor* Actor, const TArray<FBuildingSlotRef>& Slots)
     {
-        ApplyToLegacyActorSlots(Actor, Slots, EmissiveIntensity, PercentLit);
+        ApplyToLegacyActorSlots(Actor, Slots, EmissiveIntensity, PercentLit, Color);
     });
 }
 
@@ -1027,7 +1029,7 @@ void ULightDefaultsJsonUtils::ReapplyLegacyBuildingsToLevel(const UObject* World
     FLightAssetDefault Default;
     if (!LoadClassDefault(LegacyBuildingsKey, Default))
         return;
-    ApplyLegacyBuildingsEmissiveLive(WorldContextObject, Default.EmissiveIntensity, Default.Intensity);
+    ApplyLegacyBuildingsEmissiveLive(WorldContextObject, Default.EmissiveIntensity, Default.Intensity, Default.Color);
 }
 
 void ULightDefaultsJsonUtils::ReapplyBuildingDefaultsToLevel(ULevel* Level)
@@ -1050,7 +1052,7 @@ void ULightDefaultsJsonUtils::ReapplyBuildingDefaultsToLevel(ULevel* Level)
         {
             CollectBuildingSlotsOnActor(Actor, /*bInstancedOnly=*/true, [&](AActor* Owner, const TArray<FBuildingSlotRef>& Slots)
             {
-                ApplyToActorSlots(Owner, Slots, Procedural.EmissiveIntensity, Procedural.Intensity);
+                ApplyToActorSlots(Owner, Slots, Procedural.EmissiveIntensity, Procedural.Intensity, Procedural.Color);
                 ++NumProcedural;
             });
         }
@@ -1058,7 +1060,7 @@ void ULightDefaultsJsonUtils::ReapplyBuildingDefaultsToLevel(ULevel* Level)
         {
             CollectBuildingSlotsOnActor(Actor, /*bInstancedOnly=*/false, [&](AActor* Owner, const TArray<FBuildingSlotRef>& Slots)
             {
-                ApplyToLegacyActorSlots(Owner, Slots, Legacy.EmissiveIntensity, Legacy.Intensity);
+                ApplyToLegacyActorSlots(Owner, Slots, Legacy.EmissiveIntensity, Legacy.Intensity, Legacy.Color);
                 ++NumLegacy;
             });
         }
@@ -1238,11 +1240,14 @@ TArray<FVehicleLightSummary> ULightDefaultsJsonUtils::ScanVehicleCatalog(const U
             }
         }
 
+        Summary.SirenIntensity = Summary.Intensity;
         float SavedIntensity = Summary.Intensity;
+        float SavedSirenIntensity = Summary.SirenIntensity;
         TMap<FString, float> SavedGroups;
-        if (LoadVehicleLightDefault(Summary.ClassName, SavedIntensity, SavedGroups))
+        if (LoadVehicleLightDefault(Summary.ClassName, SavedIntensity, SavedSirenIntensity, SavedGroups))
         {
             Summary.Intensity = SavedIntensity;
+            Summary.SirenIntensity = SavedSirenIntensity;
             for (const TPair<FString, float>& Pair : SavedGroups)
                 if (Summary.GroupPresent.Contains(Pair.Key))
                     Summary.GroupIntensity.Add(Pair.Key, Pair.Value);
@@ -1270,7 +1275,7 @@ namespace
     // vehicles of one class, e.g. a generate_traffic.py run), pointless
     // since each of those already applied this exact same thing to itself
     // when IT spawned.
-    void ApplyVehicleLightsToActor(AActor* Actor, float Intensity, const TMap<FString, float>& GroupIntensity)
+    void ApplyVehicleLightsToActor(AActor* Actor, float Intensity, float SirenIntensity, const TMap<FString, float>& GroupIntensity)
     {
         if (Actor == nullptr)
             return;
@@ -1289,8 +1294,9 @@ namespace
             if (MID == nullptr)
                 continue;
 
+            // Special1 drives the sirens/lightbar and has its own value.
             for (const FString& GroupName : VehicleLightGroupNames)
-                MID->SetScalarParameterValue(*GroupName, Intensity);
+                MID->SetScalarParameterValue(*GroupName, GroupName == TEXT("Special1") ? SirenIntensity : Intensity);
         }
 
         // Per-group columns -> the real Spot/Rect/Point light components'
@@ -1306,7 +1312,7 @@ namespace
     }
 }
 
-void ULightDefaultsJsonUtils::ApplyVehicleLightsLive(const UObject* WorldContextObject, const FString& ClassName, float Intensity, const TMap<FString, float>& GroupIntensity)
+void ULightDefaultsJsonUtils::ApplyVehicleLightsLive(const UObject* WorldContextObject, const FString& ClassName, float Intensity, float SirenIntensity, const TMap<FString, float>& GroupIntensity)
 {
     UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr;
     if (World == nullptr)
@@ -1317,13 +1323,13 @@ void ULightDefaultsJsonUtils::ApplyVehicleLightsLive(const UObject* WorldContext
         AActor* Actor = *It;
         if (Actor == nullptr || Actor->GetClass()->GetName() != ClassName)
             continue;
-        ApplyVehicleLightsToActor(Actor, Intensity, GroupIntensity);
+        ApplyVehicleLightsToActor(Actor, Intensity, SirenIntensity, GroupIntensity);
     }
 }
 
-void ULightDefaultsJsonUtils::ApplyVehicleLightsToSingleActor(AActor* Actor, float Intensity, const TMap<FString, float>& GroupIntensity)
+void ULightDefaultsJsonUtils::ApplyVehicleLightsToSingleActor(AActor* Actor, float Intensity, float SirenIntensity, const TMap<FString, float>& GroupIntensity)
 {
-    ApplyVehicleLightsToActor(Actor, Intensity, GroupIntensity);
+    ApplyVehicleLightsToActor(Actor, Intensity, SirenIntensity, GroupIntensity);
 }
 
 void ULightDefaultsJsonUtils::ApplyVehicleLightsRuntimeState(AActor* Actor, const TMap<FString, float>& MaterialGroupValue, const TMap<FString, float>& RealLightGroupIntensity)
@@ -1357,13 +1363,14 @@ void ULightDefaultsJsonUtils::ApplyVehicleLightsRuntimeState(AActor* Actor, cons
     }
 }
 
-bool ULightDefaultsJsonUtils::SaveVehicleLightDefault(const FString& ClassName, float Intensity, const TMap<FString, float>& GroupIntensity)
+bool ULightDefaultsJsonUtils::SaveVehicleLightDefault(const FString& ClassName, float Intensity, float SirenIntensity, const TMap<FString, float>& GroupIntensity)
 {
     TSharedRef<FJsonObject> Root = LoadLightJsonRoot(GetLightDefaultsPath());
     TSharedRef<FJsonObject> Catalog = GetOrCreateLightCatalog(Root, TEXT("perVehicleClass"));
 
     TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
     Entry->SetNumberField(TEXT("Intensity"), Intensity);
+    Entry->SetNumberField(TEXT("SirenIntensity"), SirenIntensity);
     TSharedRef<FJsonObject> GroupsObj = MakeShared<FJsonObject>();
     for (const TPair<FString, float>& Pair : GroupIntensity)
         GroupsObj->SetNumberField(Pair.Key, Pair.Value);
@@ -1373,7 +1380,7 @@ bool ULightDefaultsJsonUtils::SaveVehicleLightDefault(const FString& ClassName, 
     return SaveLightJsonRoot(Root, GetLightDefaultsPath());
 }
 
-bool ULightDefaultsJsonUtils::LoadVehicleLightDefault(const FString& ClassName, float& OutIntensity, TMap<FString, float>& OutGroupIntensity)
+bool ULightDefaultsJsonUtils::LoadVehicleLightDefault(const FString& ClassName, float& OutIntensity, float& OutSirenIntensity, TMap<FString, float>& OutGroupIntensity)
 {
     TSharedRef<FJsonObject> Root = LoadLightJsonRoot(GetLightDefaultsPath());
     const TSharedPtr<FJsonObject>* Catalog = nullptr;
@@ -1387,6 +1394,10 @@ bool ULightDefaultsJsonUtils::LoadVehicleLightDefault(const FString& ClassName, 
     double IntensityValue = OutIntensity;
     (*Entry)->TryGetNumberField(TEXT("Intensity"), IntensityValue);
     OutIntensity = static_cast<float>(IntensityValue);
+
+    double SirenValue = IntensityValue;
+    (*Entry)->TryGetNumberField(TEXT("SirenIntensity"), SirenValue);
+    OutSirenIntensity = static_cast<float>(SirenValue);
 
     const TSharedPtr<FJsonObject>* GroupsObj = nullptr;
     if ((*Entry)->TryGetObjectField(TEXT("GroupIntensity"), GroupsObj) && GroupsObj->IsValid())
@@ -1412,9 +1423,10 @@ void ULightDefaultsJsonUtils::ReapplyVehicleLightsToLevel(const UObject* WorldCo
     {
         const FString ClassName(*Pair.Key);
         float Intensity = 1.0f;
+        float SirenIntensity = 1.0f;
         TMap<FString, float> GroupIntensity;
-        if (LoadVehicleLightDefault(ClassName, Intensity, GroupIntensity))
-            ApplyVehicleLightsLive(WorldContextObject, ClassName, Intensity, GroupIntensity);
+        if (LoadVehicleLightDefault(ClassName, Intensity, SirenIntensity, GroupIntensity))
+            ApplyVehicleLightsLive(WorldContextObject, ClassName, Intensity, SirenIntensity, GroupIntensity);
     }
 }
 
@@ -1443,17 +1455,18 @@ AActor* ULightDefaultsJsonUtils::SpawnVehiclePreview(const UObject* WorldContext
     if (ViewportClient == nullptr)
         return nullptr;
 
-    // Straight down from wherever the artist last navigated the viewport --
-    // no fixed world coordinate needed, and it stays put across repeated
-    // Preview clicks as long as the viewport doesn't move in between.
+    // Spawn on the ground point the viewport is looking at; the camera is
+    // never moved. Falls back to the ground straight below the camera.
     const FVector CameraLocation = ViewportClient->GetViewLocation();
-    const FVector TraceStart(CameraLocation.X, CameraLocation.Y, CameraLocation.Z + 2000.0f);
-    const FVector TraceEnd(CameraLocation.X, CameraLocation.Y, CameraLocation.Z - 100000.0f);
+    const FVector ViewDirection = ViewportClient->GetViewRotation().Vector();
 
     FHitResult Hit;
     FCollisionQueryParams QueryParams;
     QueryParams.bTraceComplex = true;
-    if (!World->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_WorldStatic, QueryParams))
+    const bool bHitAhead = World->LineTraceSingleByChannel(
+        Hit, CameraLocation, CameraLocation + ViewDirection * 20000.0f, ECC_WorldStatic, QueryParams);
+    if (!bHitAhead && !World->LineTraceSingleByChannel(
+            Hit, CameraLocation, CameraLocation - FVector(0.0f, 0.0f, 100000.0f), ECC_WorldStatic, QueryParams))
         return nullptr;
 
     const FVector SpawnLocation = Hit.Location + FVector(0.0f, 0.0f, 50.0f);
@@ -1464,15 +1477,6 @@ AActor* ULightDefaultsJsonUtils::SpawnVehiclePreview(const UObject* WorldContext
         return nullptr;
 
     CurrentVehiclePreviewActor = Spawned;
-
-    // Fixed offset behind/above/to the side, framing the whole car -- same
-    // idea as the lw_suite.py test script's cam_pose, just via the editor
-    // viewport instead of a spawned camera actor.
-    const FVector CamOffset(-700.0f, -500.0f, 350.0f);
-    const FVector CamLocation = SpawnLocation + CamOffset;
-    ViewportClient->SetViewLocation(CamLocation);
-    ViewportClient->SetViewRotation((SpawnLocation - CamLocation).Rotation());
-    ViewportClient->Invalidate();
 
     return Spawned;
 #else

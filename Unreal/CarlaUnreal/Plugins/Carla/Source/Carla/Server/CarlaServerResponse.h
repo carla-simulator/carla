@@ -21,8 +21,12 @@ enum class ECarlaServerResponse
   AutoPilotNotSupported,
   CarSimPluginNotEnabled,
   NotATrafficLight,
+  NotATrafficSign,
   FunctionNotAvailableWhenDormant,
-  ComponentNotFound
+  ComponentNotFound,
+  WheelNotFound,
+  WheelAnimationOverrideDisabled,
+  WheelAnimationNotSupported
 };
 
 FString CarlaGetStringError(ECarlaServerResponse Response);

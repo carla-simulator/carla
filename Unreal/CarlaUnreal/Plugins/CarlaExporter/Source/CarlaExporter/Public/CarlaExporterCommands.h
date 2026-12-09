@@ -8,7 +8,7 @@
 
 #include "CoreMinimal.h"
 #include "Framework/Commands/Commands.h"
-#include "EditorStyleSet.h"
+#include "Styling/AppStyle.h"
 
 class FCarlaExporterCommands : public TCommands<FCarlaExporterCommands>
 {
@@ -19,7 +19,7 @@ public:
       TEXT("CarlaExporter"),
       NSLOCTEXT("Contexts", "CarlaExporter", "CarlaExporter Plugin"),
       NAME_None,
-      FEditorStyle::GetStyleSetName())
+      FAppStyle::GetAppStyleSetName())
   {
   }
 

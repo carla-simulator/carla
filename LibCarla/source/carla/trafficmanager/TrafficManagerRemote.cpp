@@ -6,6 +6,7 @@
 
 #include <thread>
 
+#include "carla/client/Map.h"
 #include "carla/client/detail/Simulator.h"
 
 #include "carla/trafficmanager/TrafficManagerRemote.h"
@@ -80,7 +81,11 @@ void TrafficManagerRemote::Release() {
   Stop();
 }
 
-void TrafficManagerRemote::Reset() {
+void TrafficManagerRemote::Reset(uint64_t episode_id) {
+  // Every client alive in the process reports the change; reset once.
+  if (episodeProxyTM.GetId() == episode_id) {
+    return;
+  }
   Stop();
 
   carla::client::detail::EpisodeProxy episode_proxy = episodeProxyTM.Lock()->GetCurrentEpisode();
@@ -259,18 +264,6 @@ void TrafficManagerRemote::UpdateImportedRoute(const ActorId &actor_id, const Ro
   client.UpdateImportedRoute(actor_id, route);
 }
 
-void TrafficManagerRemote::SetRespawnDormantVehicles(const bool mode_switch) {
-  client.SetRespawnDormantVehicles(mode_switch);
-}
-
-void TrafficManagerRemote::SetBoundariesRespawnDormantVehicles(const float lower_bound, const float upper_bound) {
-  client.SetBoundariesRespawnDormantVehicles(lower_bound, upper_bound);
-}
-
-void TrafficManagerRemote::SetMaxBoundaries(const float lower, const float upper) {
-  client.SetMaxBoundaries(lower, upper);
-}
-
 void TrafficManagerRemote::ShutDown() {
   client.ShutDown();
 }
@@ -283,12 +276,29 @@ void TrafficManagerRemote::SetSynchronousModeTimeOutInMiliSecond(double time) {
   client.SetSynchronousModeTimeOutInMiliSecond(time);
 }
 
+// Rebuilds the waypoints on this client's own map, from the same OpenDRIVE as the TM server's.
+static ActionBuffer ToActions(carla::client::detail::EpisodeProxy &episode, const ActionInfoBuffer &infos) {
+  ActionBuffer actions;
+  if (infos.empty()) {
+    return actions;
+  }
+  const auto map = episode.Lock()->GetCurrentMap();
+  for (const auto &info : infos) {
+    auto waypoint = map->GetWaypointXODR(std::get<1>(info), std::get<2>(info), static_cast<float>(std::get<3>(info)));
+    if (waypoint != nullptr) {
+      actions.emplace_back(static_cast<RoadOption>(std::get<0>(info)), waypoint);
+    }
+  }
+  return actions;
+}
+
 Action TrafficManagerRemote::GetNextAction(const ActorId &actor_id) {
-  return client.GetNextAction(actor_id);
+  ActionBuffer actions = ToActions(episodeProxyTM, client.GetNextAction(actor_id));
+  return actions.empty() ? Action() : actions.front();
 }
 
 ActionBuffer TrafficManagerRemote::GetActionBuffer(const ActorId &actor_id) {
-  return client.GetActionBuffer(actor_id);
+  return ToActions(episodeProxyTM, client.GetActionBuffer(actor_id));
 }
 
 bool TrafficManagerRemote::SynchronousTick() {

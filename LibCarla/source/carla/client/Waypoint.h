@@ -23,6 +23,8 @@ namespace client {
   class Map;
   class Junction;
   class Landmark;
+  class Road;
+  class Lane;
 
   class Waypoint
     : public EnableSharedFromThis<Waypoint>,
@@ -65,7 +67,17 @@ namespace client {
 
     SharedPtr<Junction> GetJunction() const;
 
+    /// The lane this waypoint samples.
+    SharedPtr<Lane> GetLane() const;
+
+    /// The road this waypoint samples.
+    SharedPtr<Road> GetRoad() const;
+
     double GetLaneWidth() const;
+
+    /// OpenDRIVE max speed here in km/h, or empty when the map gives none.
+    /// See road::Map::GetSpeedLimit.
+    std::optional<double> GetSpeedLimit() const;
 
     road::Lane::LaneType GetType() const;
 

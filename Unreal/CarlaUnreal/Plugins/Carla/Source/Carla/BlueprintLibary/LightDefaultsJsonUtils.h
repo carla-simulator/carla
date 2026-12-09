@@ -110,6 +110,11 @@ struct FVehicleLightSummary
     UPROPERTY(BlueprintReadWrite)
     float Intensity = 1.0f;
 
+    // Emissive value written into the Special1 parameter (sirens/lightbar),
+    // set apart from Intensity.
+    UPROPERTY(BlueprintReadWrite)
+    float SirenIntensity = 1.0f;
+
     // Canonical group name (VehicleLightGroupNames) -> that group's real
     // light components' physical Intensity, current/edited value -- scaled
     // down by VehicleLightIntensityDisplayScale (10000) from the raw UE5
@@ -276,11 +281,13 @@ public:
     // "PercentLitThreshold" parameter -- PercentLit (0..100) is just handed
     // down as that threshold (divided by 100), and the renderer resolves the
     // per-instance randomness deterministically per physical window.
+    // Color goes to M_FakeInterior's "Emissive Color" (the material ships
+    // white, which reads as cold fluorescent blocks at night).
     UFUNCTION(BlueprintCallable, Category = "Lights|JSON", meta = (WorldContext = "WorldContextObject"))
     static TArray<FLightAssetSummary> ScanProceduralBuildingsInLevel(const UObject* WorldContextObject);
 
     UFUNCTION(BlueprintCallable, Category = "Lights|JSON", meta = (WorldContext = "WorldContextObject"))
-    static void ApplyProceduralBuildingsEmissiveLive(const UObject* WorldContextObject, float EmissiveIntensity, float PercentLit);
+    static void ApplyProceduralBuildingsEmissiveLive(const UObject* WorldContextObject, float EmissiveIntensity, float PercentLit, const FLinearColor& Color);
 
     UFUNCTION(BlueprintCallable, Category = "Lights|JSON", meta = (WorldContext = "WorldContextObject"))
     static void ReapplyProceduralBuildingsToLevel(const UObject* WorldContextObject);
@@ -304,7 +311,7 @@ public:
     static TArray<FLightAssetSummary> ScanLegacyBuildingsInLevel(const UObject* WorldContextObject);
 
     UFUNCTION(BlueprintCallable, Category = "Lights|JSON", meta = (WorldContext = "WorldContextObject"))
-    static void ApplyLegacyBuildingsEmissiveLive(const UObject* WorldContextObject, float EmissiveIntensity, float PercentLit);
+    static void ApplyLegacyBuildingsEmissiveLive(const UObject* WorldContextObject, float EmissiveIntensity, float PercentLit, const FLinearColor& Color);
 
     UFUNCTION(BlueprintCallable, Category = "Lights|JSON", meta = (WorldContext = "WorldContextObject"))
     static void ReapplyLegacyBuildingsToLevel(const UObject* WorldContextObject);
@@ -342,7 +349,7 @@ public:
     // both are just actors of that class once they exist. WITHOUT touching
     // Config/Lights/Defaults.json.
     UFUNCTION(BlueprintCallable, Category = "Lights|JSON", meta = (WorldContext = "WorldContextObject"))
-    static void ApplyVehicleLightsLive(const UObject* WorldContextObject, const FString& ClassName, float Intensity, const TMap<FString, float>& GroupIntensity);
+    static void ApplyVehicleLightsLive(const UObject* WorldContextObject, const FString& ClassName, float Intensity, float SirenIntensity, const TMap<FString, float>& GroupIntensity);
 
     // Same apply as ApplyVehicleLightsLive, but on exactly Actor -- no
     // ClassName match, no world sweep. ACarlaWheeledVehicle::BeginPlay uses
@@ -350,7 +357,7 @@ public:
     // vehicles of one class don't each get rescanned/rewritten every time
     // another vehicle of that same class spawns.
     UFUNCTION(BlueprintCallable, Category = "Lights|JSON")
-    static void ApplyVehicleLightsToSingleActor(AActor* Actor, float Intensity, const TMap<FString, float>& GroupIntensity);
+    static void ApplyVehicleLightsToSingleActor(AActor* Actor, float Intensity, float SirenIntensity, const TMap<FString, float>& GroupIntensity);
 
     // Gameplay integration, distinct from the two functions above: those
     // apply Intensity uniformly to every exposed emissive group at once
@@ -370,10 +377,11 @@ public:
     static void ApplyVehicleLightsRuntimeState(AActor* Actor, const TMap<FString, float>& MaterialGroupValue, const TMap<FString, float>& RealLightGroupIntensity);
 
     UFUNCTION(BlueprintCallable, Category = "Lights|JSON")
-    static bool SaveVehicleLightDefault(const FString& ClassName, float Intensity, const TMap<FString, float>& GroupIntensity);
+    static bool SaveVehicleLightDefault(const FString& ClassName, float Intensity, float SirenIntensity, const TMap<FString, float>& GroupIntensity);
 
+    // An entry without "SirenIntensity" reads it as its Intensity.
     UFUNCTION(BlueprintCallable, Category = "Lights|JSON")
-    static bool LoadVehicleLightDefault(const FString& ClassName, UPARAM(ref) float& OutIntensity, UPARAM(ref) TMap<FString, float>& OutGroupIntensity);
+    static bool LoadVehicleLightDefault(const FString& ClassName, UPARAM(ref) float& OutIntensity, UPARAM(ref) float& OutSirenIntensity, UPARAM(ref) TMap<FString, float>& OutGroupIntensity);
 
     // Applies every saved "perVehicleClass" entry to matching actors
     // currently in the world (placed instances and/or a live Preview spawn) --
@@ -382,12 +390,9 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Lights|JSON", meta = (WorldContext = "WorldContextObject"))
     static void ReapplyVehicleLightsToLevel(const UObject* WorldContextObject);
 
-    // Spawns one instance of ClassName for visual preview: raycasts straight
-    // down from the active editor viewport camera's current XY to find the
-    // road/ground under it (whatever the artist last navigated to -- no
-    // fixed world coordinate needed, and it stays put across Preview clicks
-    // as long as the viewport doesn't move), spawns there, then reframes the
-    // viewport camera on it. Destroys any previously spawned preview first --
+    // Spawns one instance of ClassName for visual preview on the ground point
+    // the active viewport is looking at, without moving the camera.
+    // Destroys any previously spawned preview first --
     // at most one at a time. Returns the spawned actor (or null if the
     // raycast found no ground/road within range). Editor-only; a no-op in
     // packaged builds.

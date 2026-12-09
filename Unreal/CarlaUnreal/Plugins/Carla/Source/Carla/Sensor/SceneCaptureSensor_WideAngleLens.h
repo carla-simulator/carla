@@ -15,6 +15,7 @@
 #include "Carla/Util/CameraModelUtil.h"
 
 #include <util/ue-header-guard-begin.h>
+#include "Misc/App.h"
 #if __has_include("GBufferView.h")
 #define CARLA_HAS_GBUFFER_API
 #include "GBufferView.h"
@@ -252,8 +253,12 @@ public:
   template <typename TSensor>
   static void CaptureAndSendToClient(TSensor& Sensor)
   {
-    if (!Sensor.AreClientsListening())
+    // This path does not go through ASceneCaptureSensor::ShouldCaptureThisFrame(),
+    // so it needs its own check for a process without an RHI (-nullrhi).
+    if (!Sensor.AreClientsListening() || !FApp::CanEverRender())
+    {
       return;
+    }
     Sensor.EnqueueRenderSceneImmediate();
     const auto CaptureContext = ASensor::MakeCaptureContext(Sensor);
     ImageUtil::ReadImageDataAsyncFColor(
@@ -297,6 +302,12 @@ protected:
   virtual void PostPhysTick(UWorld *World, ELevelTick TickType, float DeltaTime) override;
 
   virtual void SetUpSceneCaptureComponents(TArrayView<USceneCaptureComponent2D_CARLA*> SceneCaptures) {}
+
+  /// False for sensors whose output never reads scene colour; their faces skip volumetric clouds while SkyLighting is off.
+  virtual bool ReadsSceneColor() const
+  {
+    return true;
+  }
 
   /// Colour written to pixels the lens maps no ray to (LUT1D beyond its last
   /// sample). Black for colour and label sensors; the depth sensor overrides
@@ -353,6 +364,9 @@ protected:
   // Cube-face render target side, 0 = max(ImageWidth, ImageHeight).
   UPROPERTY(EditAnywhere)
   int32 FaceSize = 0;
+
+  /// Captures rendered as camera cuts since BeginPlay (carla.Camera.SpawnCameraCuts).
+  int32 NumCaptures = 0;
 
   UPROPERTY(EditAnywhere)
   float YFocalLength;

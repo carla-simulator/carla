@@ -26,6 +26,7 @@
 #include "carla/rpc/MapInfo.h"
 #include "carla/rpc/MapLayer.h"
 #include "carla/rpc/OpendriveGenerationParameters.h"
+#include "carla/rpc/StaticActor.h"
 #include "carla/rpc/TrafficLightState.h"
 #include "carla/rpc/VehicleDoor.h"
 #include "carla/rpc/VehicleLightStateList.h"
@@ -213,6 +214,10 @@ namespace detail {
 
     std::vector<rpc::Actor> GetActorsById(const std::vector<ActorId> &ids);
 
+    /// The actors the server leaves out of the episode state because they
+    /// cannot move.
+    std::vector<rpc::StaticActor> GetStaticActors();
+
     rpc::VehiclePhysicsControl GetVehiclePhysicsControl(rpc::ActorId vehicle) const;
 
     rpc::VehicleTelemetryData GetVehicleTelemetryData(rpc::ActorId vehicle) const;
@@ -390,6 +395,26 @@ namespace detail {
         rpc::VehicleWheelLocation wheel_location
     );
 
+    void SetWheelPitchAngle(
+        rpc::ActorId vehicle,
+        rpc::VehicleWheelLocation wheel_location,
+        float angle_in_deg);
+
+    float GetWheelPitchAngle(
+        rpc::ActorId vehicle,
+        rpc::VehicleWheelLocation wheel_location);
+
+    void SetWheelSuspensionOffset(
+        rpc::ActorId vehicle,
+        rpc::VehicleWheelLocation wheel_location,
+        float offset);
+
+    float GetWheelSuspensionOffset(
+        rpc::ActorId vehicle,
+        rpc::VehicleWheelLocation wheel_location);
+
+    void SetWheelAnimationOverride(rpc::ActorId vehicle, bool enabled);
+
     void EnableChronoPhysics(
         rpc::ActorId vehicle,
         uint64_t MaxSubsteps,
@@ -447,6 +472,12 @@ namespace detail {
     std::vector<geom::BoundingBox> GetLightBoxes(
         rpc::ActorId traffic_light) const;
 
+    std::vector<geom::BoundingBox> GetTriggerVolumes(
+        rpc::ActorId traffic_sign) const;
+
+    std::vector<geom::BoundingBox> GetCheckVolumes(
+        rpc::ActorId traffic_sign) const;
+
     /// Returns a list of pairs where the firts element is the vehicle ID
     /// and the second one is the light state
     rpc::VehicleLightStateList GetVehiclesLightStates();
@@ -487,6 +518,9 @@ namespace detail {
         std::function<void(Buffer)> callback);
 
     void UnSubscribeFromStream(const streaming::Token &token);
+
+    /// Join the streaming threads; no stream callback runs afterwards.
+    void StopStreaming();
 
     void EnableForROS(const streaming::Token &token);
 

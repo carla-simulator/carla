@@ -244,24 +244,14 @@ public:
         tm->UpdateImportedRoute(actor_id, route);
       });
 
-      /// Method to set respawn dormant vehicles mode.
-      server->bind("set_respawn_dormant_vehicles", [=](const bool mode_switch) {
-        tm->SetRespawnDormantVehicles(mode_switch);
-      });
-
-      /// Method to set respawn dormant vehicles mode.
-      server->bind("set_boundaries_respawn_dormant_vehicles", [=](const float lower_bound, const float upper_bound) {
-        tm->SetBoundariesRespawnDormantVehicles(lower_bound, upper_bound);
-      });
-
       /// Method to get the vehicle's next action.
       server->bind("get_next_action", [=](const ActorId actor_id) {
-        tm->GetNextAction(actor_id);
+        return ToActionInfo(ActionBuffer{tm->GetNextAction(actor_id)});
       });
 
       /// Method to get the vehicle's action buffer.
       server->bind("get_all_actions", [=](const ActorId actor_id) {
-        tm->GetActionBuffer(actor_id);
+        return ToActionInfo(tm->GetActionBuffer(actor_id));
       });
 
       server->bind("shut_down", [=]() {

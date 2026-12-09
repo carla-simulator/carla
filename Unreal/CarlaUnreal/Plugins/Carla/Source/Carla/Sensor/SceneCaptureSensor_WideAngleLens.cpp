@@ -8,6 +8,7 @@
 #include "Carla/Game/CarlaStatics.h"
 #include "Carla/Actor/ActorBlueprintFunctionLibrary.h"
 #include "Carla/Sensor/PostProcessConfig.h"
+#include "Carla/Sensor/SceneCaptureSensor.h"
 
 #include <util/ue-header-guard-begin.h>
 #include "Engine/Engine.h"
@@ -116,10 +117,7 @@ ASceneCaptureSensor_WideAngleLens::ASceneCaptureSensor_WideAngleLens(const FObje
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.TickGroup = TG_PrePhysics;
 
-    using ProjectionMatrixType = std::conditional_t<
-        (bool)ERHIZBuffer::IsInverted,
-        FReversedZPerspectiveMatrix,
-        FPerspectiveMatrix>;
+    using ProjectionMatrixType = FReversedZPerspectiveMatrix;
 
     constexpr auto Deg2Rad = (PI / 180.0F);
     constexpr auto FOV = 90.0F * Deg2Rad;
@@ -192,7 +190,7 @@ ASceneCaptureSensor_WideAngleLens::ASceneCaptureSensor_WideAngleLens(const FObje
         FaceCapture->bUseCustomProjectionMatrix = true;
         FaceCapture->CustomProjectionMatrix = ProjectionMatrix;
         // Propagate ray-tracing flag to this face capture.
-        FaceCapture->bUseRayTracingIfEnabled = bUseRayTracing;
+        FaceCapture->bUseRayTracingIfEnabled = ASceneCaptureSensor::ResolveCameraRayTracing(bUseRayTracing, false);
         SceneCaptureSensorWideAngleLens_local_ns::SetCameraDefaultOverrides(*FaceCapture);
     }
 }
@@ -419,7 +417,7 @@ void ASceneCaptureSensor_WideAngleLens::SetUseRayTracing(bool Enable)
     for (auto FaceCapture : FaceCaptures)
     {
         if (FaceCapture != nullptr)
-            FaceCapture->bUseRayTracingIfEnabled = Enable;
+            FaceCapture->bUseRayTracingIfEnabled = ASceneCaptureSensor::ResolveCameraRayTracing(Enable, false);
     }
 }
 
@@ -547,9 +545,22 @@ void ASceneCaptureSensor_WideAngleLens::CaptureSceneExtended()
                 ShowOnlyFilter.ApplyTo(*FaceCapture);
     }
 
+    // Same camera-cut warm-up as ASceneCaptureSensor::EnqueueRenderSceneImmediate, on every face,
+    // so a new fisheye does not start from a default exposure and adapt for seconds.
+    static IConsoleVariable* SpawnCameraCutsVar =
+        IConsoleManager::Get().FindConsoleVariable(TEXT("carla.Camera.SpawnCameraCuts"));
+    const bool bCameraCut = SpawnCameraCutsVar != nullptr && NumCaptures < SpawnCameraCutsVar->GetInt();
+    if (bCameraCut)
+        ++NumCaptures;
+
     for (uint8 i = 0; i < 6; ++i)
         if (CubemapRenderMask & (1U << i))
+        {
+            // Reset by the renderer after the capture.
+            if (bCameraCut)
+                FaceCaptures[i]->bCameraCutThisFrame = true;
             FaceCaptures[i]->CaptureScene();
+        }
 
     // Snapshot the data the render-thread pass needs so the lambda does not
     // dereference `this` after the actor may have been destroyed. The render
@@ -728,6 +739,14 @@ void ASceneCaptureSensor_WideAngleLens::BeginPlay()
         PostProcessConfig.EnablePostProcessingEffects(bEnablePostProcessingEffects);
         FaceCapture->ShowFlags = PostProcessConfig.EngineShowFlags;
         FaceCapture->PostProcessSettings = PostProcessConfig.PostProcessSettings;
+        // Clouds only reach scene colour; with SkyLighting on, this face would capture a cloud-less sky light for every camera.
+        if (!ReadsSceneColor() && !FaceCapture->ShowFlags.SkyLighting)
+            FaceCapture->ShowFlags.SetCloud(false);
+
+        // The assignment above replaces the settings the constructor put on
+        // this face, auto exposure included: each face would then adapt to its
+        // own view and the cube's faces meet at visible brightness seams.
+        SceneCaptureSensorWideAngleLens_local_ns::SetCameraDefaultOverrides(*FaceCapture);
 
         FaceCapture->CaptureSource = ESceneCaptureSource::SCS_FinalColorLDR;
         FaceCapture->UpdateContent();
@@ -841,8 +860,16 @@ namespace SceneCaptureSensorWideAngleLens_local_ns {
         PostProcessSettings.VignetteIntensity = 0;
         PostProcessSettings.bOverride_DepthOfFieldVignetteSize = true;
         PostProcessSettings.DepthOfFieldVignetteSize = 0;
+        // Every face must expose identically, or the faces meet at a visible
+        // brightness seam in the resampled lens image.
         PostProcessSettings.bOverride_AutoExposureMethod = true;
         PostProcessSettings.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
+        PostProcessSettings.bOverride_AutoExposureBias = true;
+        PostProcessSettings.AutoExposureBias = 0.0f;
+        PostProcessSettings.bOverride_AutoExposureMinBrightness = true;
+        PostProcessSettings.AutoExposureMinBrightness = 1.0f;
+        PostProcessSettings.bOverride_AutoExposureMaxBrightness = true;
+        PostProcessSettings.AutoExposureMaxBrightness = 1.0f;
     }
 
 

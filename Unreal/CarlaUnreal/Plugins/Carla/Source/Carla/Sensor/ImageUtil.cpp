@@ -14,6 +14,7 @@
 #include <HighResScreenshot.h>
 #include <RHIGPUReadback.h>
 #include <Async/ParallelFor.h>
+#include <Misc/App.h>
 #include <util/ue-header-guard-end.h>
 
 #include <chrono>
@@ -140,6 +141,10 @@ namespace ImageUtil
   {
     check(IsInGameThread());
     auto Resource = RenderTarget.GameThread_GetRenderTargetResource();
+    if (Resource == nullptr)
+    {
+      return false;
+    }
     FReadSurfaceDataFlags ReadFlags(RCM_UNorm);
     ReadFlags.SetLinearToGamma(true);
     return Resource->ReadPixels(Out, ReadFlags);
@@ -152,6 +157,10 @@ namespace ImageUtil
     TArray64<FColor>& Out)
   {
     auto Resource = RenderTarget.GameThread_GetRenderTargetResource();
+    if (Resource == nullptr)
+    {
+      return false;
+    }
     FReadSurfaceDataFlags ReadFlags(RCM_UNorm);
     ReadFlags.SetLinearToGamma(true);
     Out.SetNum(RenderTarget.GetSurfaceWidth() * RenderTarget.GetSurfaceHeight());
@@ -221,9 +230,17 @@ namespace ImageUtil
     auto& CmdList = FRHICommandListImmediate::Get();
     auto Resource = static_cast<FTextureRenderTarget2DResource*>(
       RenderTarget.GetResource());
+    // No resource: the RHI never created it (-nullrhi) or it was released.
+    // Leaving Self.Readback null makes the caller drop this frame.
+    if (Resource == nullptr)
+    {
+      return;
+    }
     auto Texture = Resource->GetRenderTargetTexture();
     if (Texture == nullptr)
+    {
       return;
+    }
     Self.Callback = std::move(Callback);
     Self.Pool = std::move(Pool);
     if (Self.Pool)
@@ -405,6 +422,10 @@ namespace ImageUtil
     ReadImageDataAsyncCallback&& Callback,
     bool bNonBlocking)
   {
+    if (!FApp::CanEverRender())
+    {
+      return false;
+    }
     if (IsInRenderingThread())
     {
       ReadImageDataContext Context = { };
@@ -477,6 +498,9 @@ namespace ImageUtil
       EPixelFormat Format,
       FIntPoint Size) -> bool
     {
+      // BGRA8 rows without padding are already FColor memory: pass the mapping on instead of copying it.
+      if (Format == PF_B8G8R8A8 && RowPitch == (size_t)Size.X && BufferHeight >= (size_t)Size.Y)
+        return Callback(TArrayView<const FColor>(static_cast<const FColor*>(Mapping), Size.X * Size.Y), Size);
       FReadSurfaceDataFlags Flags;
       TArray<FColor> Pixels;
       Pixels.SetNum(Size.X * Size.Y);

@@ -28,8 +28,6 @@ public:
 
   CarlaGNSSPublisher(const CarlaGNSSPublisher &) = delete;
   CarlaGNSSPublisher &operator=(const CarlaGNSSPublisher &) = delete;
-  CarlaGNSSPublisher(CarlaGNSSPublisher &&) noexcept = default;
-  CarlaGNSSPublisher &operator=(CarlaGNSSPublisher &&) noexcept = default;
 
   bool Publish() override;
   bool Write(

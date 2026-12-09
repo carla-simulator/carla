@@ -337,7 +337,7 @@ def import_assets(package_name, json_dirname, props, maps, do_tiles, tile_size, 
     """Same commandlet is used for importing assets and also maps."""
     commandlet_name = "ImportAssets"
 
-    if do_tiles:
+    if batch_size > 0 and len(maps) > 0 and "tiles" in maps[0]:
         for umap in maps:
             # import groups of tiles to prevent unreal from using too much memory
             map_template = {}
@@ -441,7 +441,7 @@ def import_assets_from_json_list(json_list, batch_size):
             thr.start()
 
             if (len(maps) > 0 and "tiles" in maps[0]):
-                import_assets(package_name, dirname, props, maps, 1, tile_size, batch_size)
+                import_assets(package_name, dirname, props, maps, 0, 0, batch_size)
             else:
                 import_assets(package_name, dirname, props, maps, 0, 0, 0)
 

@@ -16,6 +16,7 @@
 #include "Carla/Vehicle/MovementComponents/ChronoMovementComponent.h"
 #include "Carla/Traffic/TrafficLightBase.h"
 #include "Carla/Game/CarlaStatics.h"
+#include "Carla/Game/CarlaEpisode.h"
 
 #include <util/disable-ue4-macros.h>
 #include <carla/rpc/AckermannControllerSettings.h>
@@ -38,6 +39,7 @@
 #include <util/ue-header-guard-begin.h>
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Physics/Experimental/PhysScene_Chaos.h"
 #include <util/ue-header-guard-end.h>
 
 FCarlaActor::FCarlaActor(
@@ -183,17 +185,10 @@ FTransform FCarlaActor::GetActorLocalTransform() const
 {
   if (IsDormant())
   {
-    FTransform Transform = FTransform(
+    return FTransform(
         ActorData->Rotation,
         ActorData->Location.ToFVector(),
         ActorData->Scale);
-    ALargeMapManager* LargeMap =
-        UCarlaStatics::GetLargeMapManager(World);
-    if (LargeMap)
-    {
-      Transform = LargeMap->GlobalToLocalTransform(Transform);
-    }
-    return Transform;
   }
   else
   {
@@ -220,14 +215,7 @@ FTransform FCarlaActor::GetActorGlobalTransform() const
       // stream-out converts these entries to dormant.
       return FTransform::Identity;
     }
-    FTransform Transform = Actor->GetActorTransform();
-    ALargeMapManager* LargeMap =
-        UCarlaStatics::GetLargeMapManager(World);
-    if (LargeMap)
-    {
-      Transform = LargeMap->LocalToGlobalTransform(Transform);
-    }
-    return Transform;
+    return Actor->GetActorTransform();
   }
 }
 
@@ -235,14 +223,7 @@ FVector FCarlaActor::GetActorLocalLocation() const
 {
   if (IsDormant())
   {
-    FVector Location = ActorData->Location.ToFVector();
-    ALargeMapManager* LargeMap =
-        UCarlaStatics::GetLargeMapManager(World);
-    if (LargeMap)
-    {
-      Location = LargeMap->GlobalToLocalLocation(Location);
-    }
-    return Location;
+    return ActorData->Location.ToFVector();
   }
   else
   {
@@ -258,14 +239,7 @@ FVector FCarlaActor::GetActorGlobalLocation() const
   }
   else
   {
-    FVector Location = GetActor()->GetActorLocation();
-    ALargeMapManager* LargeMap =
-        UCarlaStatics::GetLargeMapManager(World);
-    if (LargeMap)
-    {
-      Location = LargeMap->LocalToGlobalLocation(Location);
-    }
-    return Location;
+    return GetActor()->GetActorLocation();
   }
 }
 
@@ -273,14 +247,7 @@ void FCarlaActor::SetActorLocalLocation(const FVector& Location, ETeleportType T
 {
   if (IsDormant())
   {
-    FVector GlobalLocation = Location;
-    ALargeMapManager* LargeMap =
-        UCarlaStatics::GetLargeMapManager(World);
-    if (LargeMap)
-    {
-      GlobalLocation = LargeMap->LocalToGlobalLocation(GlobalLocation);
-    }
-    ActorData->Location = FDVector(GlobalLocation);
+    ActorData->Location = FDVector(Location);
   }
   else
   {
@@ -301,15 +268,8 @@ void FCarlaActor::SetActorGlobalLocation(
   }
   else
   {
-    FVector LocalLocation = Location;
-    ALargeMapManager* LargeMap =
-        UCarlaStatics::GetLargeMapManager(World);
-    if (LargeMap)
-    {
-      LocalLocation = LargeMap->GlobalToLocalLocation(Location);
-    }
     GetActor()->SetActorRelativeLocation(
-        LocalLocation,
+        Location,
         false,
         nullptr,
         TeleportType);
@@ -321,17 +281,9 @@ void FCarlaActor::SetActorLocalTransform(
 {
   if (IsDormant())
   {
-    FTransform GlobalTransform = Transform;
-    ALargeMapManager* LargeMap =
-        UCarlaStatics::GetLargeMapManager(World);
-    if (LargeMap)
-    {
-      GlobalTransform =
-          LargeMap->LocalToGlobalTransform(GlobalTransform);
-    }
-    ActorData->Location = FDVector(GlobalTransform.GetLocation());
-    ActorData->Rotation = GlobalTransform.GetRotation();
-    ActorData->Scale = GlobalTransform.GetScale3D();
+    ActorData->Location = FDVector(Transform.GetLocation());
+    ActorData->Rotation = Transform.GetRotation();
+    ActorData->Scale = Transform.GetScale3D();
   }
   else
   {
@@ -354,16 +306,8 @@ void FCarlaActor::SetActorGlobalTransform(
   }
   else
   {
-    FTransform LocalTransform = Transform;
-    ALargeMapManager* LargeMap =
-        UCarlaStatics::GetLargeMapManager(World);
-    if (LargeMap)
-    {
-      LocalTransform =
-          LargeMap->GlobalToLocalTransform(LocalTransform);
-    }
     GetActor()->SetActorTransform(
-        LocalTransform,
+        Transform,
         false,
         nullptr,
         TeleportType);
@@ -372,6 +316,10 @@ void FCarlaActor::SetActorGlobalTransform(
 
 FVector FCarlaActor::GetActorVelocity() const
 {
+  if (bHasMirroredKinematics)
+  {
+    return MirroredVelocity;
+  }
   if (IsDormant())
   {
     return ActorData->Velocity;
@@ -384,6 +332,10 @@ FVector FCarlaActor::GetActorVelocity() const
 
 FVector FCarlaActor::GetActorAngularVelocity() const
 {
+  if (bHasMirroredKinematics)
+  {
+    return FMath::RadiansToDegrees(MirroredAngularVelocity);
+  }
   if (IsDormant())
   {
     return ActorData->AngularVelocity;
@@ -572,6 +524,7 @@ ECarlaServerResponse FCarlaActor::AddActorTorque(const FVector& Torque)
 
 ECarlaServerResponse FCarlaActor::SetActorSimulatePhysics(bool bEnabled)
 {
+  FWholeSnapshotBuilder::MarkStaticActorsChanged();
   if (IsDormant())
   {
     ActorData->bSimulatePhysics = bEnabled;
@@ -619,6 +572,165 @@ ECarlaServerResponse FCarlaActor::SetActorEnableGravity(bool bEnabled)
     RootComponent->SetEnableGravity(bEnabled);
   }
   return ECarlaServerResponse::Success;
+}
+
+ECarlaServerResponse FCarlaActor::GetActorRigSnapshot(FActorRigSnapshot& Rig) const
+{
+  if (IsDormant())
+  {
+    const FActorData* Data = GetActorData();
+    if (Data == nullptr)
+    {
+      return ECarlaServerResponse::MissingActor;
+    }
+    Rig = Data->Rig;
+    return ECarlaServerResponse::Success;
+  }
+  const AActor* Actor = GetActor();
+  if (Actor == nullptr)
+  {
+    return ECarlaServerResponse::NullActor;
+  }
+  Rig = FActorRigSnapshot::FromActor(Actor);
+  return ECarlaServerResponse::Success;
+}
+
+// The rig holds actor-relative transforms; GetActorLocalTransform serves the
+// actor transform for dormant actors too, so world space works in both states.
+ECarlaServerResponse FCarlaActor::ToWorld(
+    const TArray<FTransform>& Relative, TArray<FTransform>& Transforms) const
+{
+  const FTransform ActorToWorld = GetActorLocalTransform();
+  Transforms.Reset(Relative.Num());
+  for (const FTransform& Transform : Relative)
+  {
+    Transforms.Add(Transform * ActorToWorld);
+  }
+  return ECarlaServerResponse::Success;
+}
+
+ECarlaServerResponse FCarlaActor::GetActorComponentNames(TArray<FString>& Names) const
+{
+  FActorRigSnapshot Rig;
+  const ECarlaServerResponse Response = GetActorRigSnapshot(Rig);
+  if (Response != ECarlaServerResponse::Success)
+  {
+    return Response;
+  }
+  Names = Rig.ComponentNames;
+  return ECarlaServerResponse::Success;
+}
+
+ECarlaServerResponse FCarlaActor::GetActorComponentWorldTransform(
+    const FString& ComponentName, FTransform& Transform) const
+{
+  const ECarlaServerResponse Response = GetActorComponentRelativeTransform(ComponentName, Transform);
+  if (Response != ECarlaServerResponse::Success)
+  {
+    return Response;
+  }
+  Transform = Transform * GetActorLocalTransform();
+  return ECarlaServerResponse::Success;
+}
+
+ECarlaServerResponse FCarlaActor::GetActorComponentRelativeTransform(
+    const FString& ComponentName, FTransform& Transform) const
+{
+  FActorRigSnapshot Rig;
+  const ECarlaServerResponse Response = GetActorRigSnapshot(Rig);
+  if (Response != ECarlaServerResponse::Success)
+  {
+    return Response;
+  }
+  const int32 Index = Rig.ComponentNames.IndexOfByKey(ComponentName);
+  if (Index == INDEX_NONE)
+  {
+    return ECarlaServerResponse::ComponentNotFound;
+  }
+  Transform = Rig.ComponentTransforms[Index];
+  return ECarlaServerResponse::Success;
+}
+
+ECarlaServerResponse FCarlaActor::GetActorBoneNames(TArray<FString>& Names) const
+{
+  FActorRigSnapshot Rig;
+  const ECarlaServerResponse Response = GetActorRigSnapshot(Rig);
+  if (Response != ECarlaServerResponse::Success)
+  {
+    return Response;
+  }
+  if (Rig.BoneNames.Num() == 0)
+  {
+    return ECarlaServerResponse::ComponentNotFound;
+  }
+  Names = Rig.BoneNames;
+  return ECarlaServerResponse::Success;
+}
+
+ECarlaServerResponse FCarlaActor::GetActorBoneRelativeTransforms(
+    TArray<FTransform>& Transforms) const
+{
+  FActorRigSnapshot Rig;
+  const ECarlaServerResponse Response = GetActorRigSnapshot(Rig);
+  if (Response != ECarlaServerResponse::Success)
+  {
+    return Response;
+  }
+  if (Rig.BoneNames.Num() == 0)
+  {
+    return ECarlaServerResponse::ComponentNotFound;
+  }
+  Transforms = Rig.BoneTransforms;
+  return ECarlaServerResponse::Success;
+}
+
+ECarlaServerResponse FCarlaActor::GetActorBoneWorldTransforms(
+    TArray<FTransform>& Transforms) const
+{
+  TArray<FTransform> Relative;
+  const ECarlaServerResponse Response = GetActorBoneRelativeTransforms(Relative);
+  if (Response != ECarlaServerResponse::Success)
+  {
+    return Response;
+  }
+  return ToWorld(Relative, Transforms);
+}
+
+ECarlaServerResponse FCarlaActor::GetActorSocketNames(TArray<FString>& Names) const
+{
+  FActorRigSnapshot Rig;
+  const ECarlaServerResponse Response = GetActorRigSnapshot(Rig);
+  if (Response != ECarlaServerResponse::Success)
+  {
+    return Response;
+  }
+  Names = Rig.SocketNames;
+  return ECarlaServerResponse::Success;
+}
+
+ECarlaServerResponse FCarlaActor::GetActorSocketRelativeTransforms(
+    TArray<FTransform>& Transforms) const
+{
+  FActorRigSnapshot Rig;
+  const ECarlaServerResponse Response = GetActorRigSnapshot(Rig);
+  if (Response != ECarlaServerResponse::Success)
+  {
+    return Response;
+  }
+  Transforms = Rig.SocketTransforms;
+  return ECarlaServerResponse::Success;
+}
+
+ECarlaServerResponse FCarlaActor::GetActorSocketWorldTransforms(
+    TArray<FTransform>& Transforms) const
+{
+  TArray<FTransform> Relative;
+  const ECarlaServerResponse Response = GetActorSocketRelativeTransforms(Relative);
+  if (Response != ECarlaServerResponse::Success)
+  {
+    return Response;
+  }
+  return ToWorld(Relative, Transforms);
 }
 
 // FVehicleActor functions ---------------------
@@ -725,25 +837,6 @@ ECarlaServerResponse FVehicleActor::GetVehicleTelemetryData(FVehicleTelemetryDat
   return ECarlaServerResponse::Success;
 }
 
-ECarlaServerResponse FVehicleActor::GetFailureState(carla::rpc::VehicleFailureState& FailureState)
-{
-  if (IsDormant())
-  {
-    FVehicleData* Data = GetActorData<FVehicleData>();
-    FailureState = Data->FailureState;
-  }
-  else
-  {
-    auto Vehicle = Cast<ACarlaWheeledVehicle>(GetActor());
-    if (Vehicle == nullptr)
-    {
-      return ECarlaServerResponse::NotAVehicle;
-    }
-    FailureState = Vehicle->GetFailureState();
-  }
-  return ECarlaServerResponse::Success;
-}
-
 ECarlaServerResponse FVehicleActor::GetVehicleLightState(FVehicleLightState& LightState)
 {
   if (IsDormant())
@@ -834,6 +927,21 @@ ECarlaServerResponse FVehicleActor::SetVehicleLightState(
   return ECarlaServerResponse::Success;
 }
 
+// Why the wheel's pose cannot be set, or Success if it can.
+static ECarlaServerResponse CanSetWheelPose(
+    const ACarlaWheeledVehicle& Vehicle, const EVehicleWheelLocation& WheelLocation)
+{
+  if (!Vehicle.HasWheel(static_cast<int32>(WheelLocation)))
+  {
+    return ECarlaServerResponse::WheelNotFound;
+  }
+  if (!Vehicle.IsWheelAnimationOverridden())
+  {
+    return ECarlaServerResponse::WheelAnimationOverrideDisabled;
+  }
+  return ECarlaServerResponse::Success;
+}
+
 ECarlaServerResponse FVehicleActor::SetWheelSteerDirection(
     const EVehicleWheelLocation& WheelLocation, float AngleInDeg)
 {
@@ -845,6 +953,11 @@ ECarlaServerResponse FVehicleActor::SetWheelSteerDirection(
     auto Vehicle = Cast<ACarlaWheeledVehicle>(GetActor());
     if(Vehicle == nullptr){
       return ECarlaServerResponse::NotAVehicle;
+    }
+    const ECarlaServerResponse Response = CanSetWheelPose(*Vehicle, WheelLocation);
+    if (Response != ECarlaServerResponse::Success)
+    {
+      return Response;
     }
     Vehicle->SetWheelSteerDirection(WheelLocation, AngleInDeg);
   }
@@ -864,8 +977,109 @@ ECarlaServerResponse FVehicleActor::GetWheelSteerAngle(
     if(Vehicle == nullptr){
       return ECarlaServerResponse::NotAVehicle;
     }
-
+    if (!Vehicle->HasWheel(static_cast<int32>(WheelLocation)))
+    {
+      return ECarlaServerResponse::WheelNotFound;
+    }
     Angle = Vehicle->GetWheelSteerAngle(WheelLocation);
+  }
+  return ECarlaServerResponse::Success;
+}
+
+ECarlaServerResponse FVehicleActor::SetWheelPitchAngle(
+    const EVehicleWheelLocation& WheelLocation, float AngleInDeg)
+{
+  if (!IsDormant())
+  {
+    auto Vehicle = Cast<ACarlaWheeledVehicle>(GetActor());
+    if (Vehicle == nullptr)
+    {
+      return ECarlaServerResponse::NotAVehicle;
+    }
+    const ECarlaServerResponse Response = CanSetWheelPose(*Vehicle, WheelLocation);
+    if (Response != ECarlaServerResponse::Success)
+    {
+      return Response;
+    }
+    Vehicle->SetWheelPitchAngle(WheelLocation, AngleInDeg);
+  }
+  return ECarlaServerResponse::Success;
+}
+
+ECarlaServerResponse FVehicleActor::GetWheelPitchAngle(
+    const EVehicleWheelLocation& WheelLocation, float& Angle)
+{
+  Angle = 0.0f;
+  if (!IsDormant())
+  {
+    auto Vehicle = Cast<ACarlaWheeledVehicle>(GetActor());
+    if (Vehicle == nullptr)
+    {
+      return ECarlaServerResponse::NotAVehicle;
+    }
+    if (!Vehicle->HasWheel(static_cast<int32>(WheelLocation)))
+    {
+      return ECarlaServerResponse::WheelNotFound;
+    }
+    Angle = Vehicle->GetWheelPitchAngle(WheelLocation);
+  }
+  return ECarlaServerResponse::Success;
+}
+
+ECarlaServerResponse FVehicleActor::SetWheelSuspensionOffset(
+    const EVehicleWheelLocation& WheelLocation, float Offset)
+{
+  if (!IsDormant())
+  {
+    auto Vehicle = Cast<ACarlaWheeledVehicle>(GetActor());
+    if (Vehicle == nullptr)
+    {
+      return ECarlaServerResponse::NotAVehicle;
+    }
+    const ECarlaServerResponse Response = CanSetWheelPose(*Vehicle, WheelLocation);
+    if (Response != ECarlaServerResponse::Success)
+    {
+      return Response;
+    }
+    Vehicle->SetWheelSuspensionOffset(WheelLocation, Offset * UE_M_TO_CM);
+  }
+  return ECarlaServerResponse::Success;
+}
+
+ECarlaServerResponse FVehicleActor::GetWheelSuspensionOffset(
+    const EVehicleWheelLocation& WheelLocation, float& Offset)
+{
+  Offset = 0.0f;
+  if (!IsDormant())
+  {
+    auto Vehicle = Cast<ACarlaWheeledVehicle>(GetActor());
+    if (Vehicle == nullptr)
+    {
+      return ECarlaServerResponse::NotAVehicle;
+    }
+    if (!Vehicle->HasWheel(static_cast<int32>(WheelLocation)))
+    {
+      return ECarlaServerResponse::WheelNotFound;
+    }
+    Offset = Vehicle->GetWheelSuspensionOffset(WheelLocation) * UE_CM_TO_M;
+  }
+  return ECarlaServerResponse::Success;
+}
+
+ECarlaServerResponse FVehicleActor::SetWheelAnimationOverride(bool bEnabled)
+{
+  if (!IsDormant())
+  {
+    auto Vehicle = Cast<ACarlaWheeledVehicle>(GetActor());
+    if (Vehicle == nullptr)
+    {
+      return ECarlaServerResponse::NotAVehicle;
+    }
+    if (bEnabled && !Vehicle->HasCarlaVehicleAnimation())
+    {
+      return ECarlaServerResponse::WheelAnimationNotSupported;
+    }
+    Vehicle->SetWheelAnimationOverride(bEnabled);
   }
   return ECarlaServerResponse::Success;
 }
@@ -1315,6 +1529,23 @@ ECarlaServerResponse FWalkerActor::SetWalkerState(
       return ECarlaServerResponse::WalkerIncompatibleController;
     }
     Controller->ApplyWalkerControl(WalkerControl);
+    USkeletalMeshComponent *Mesh = Walker ? Walker->GetMesh() : nullptr;
+    FPhysScene *Scene = (Mesh && Mesh->GetWorld()) ? Mesh->GetWorld()->GetPhysicsScene() : nullptr;
+    if (Scene && !Mesh->IsAnySimulatingPhysics())
+    {
+      // Teleporting the mesh moves its query-only bodies one at a time; physics start moves all walkers' bodies in one batch.
+      {
+        TGuardValue<TEnumAsByte<EKinematicBonesUpdateToPhysics::Type>> SkipBodies(
+            Mesh->KinematicBonesUpdateType, EKinematicBonesUpdateToPhysics::SkipAllBones);
+        SetActorGlobalTransform(NewTransform);
+      }
+      if (!Scene->MarkForPreSimKinematicUpdate(Mesh, ETeleportType::TeleportPhysics, false))
+      {
+        Mesh->UpdateKinematicBonesToAnim(Mesh->GetComponentSpaceTransforms(), ETeleportType::TeleportPhysics, false,
+            EAllowKinematicDeferral::DisallowDeferral);
+      }
+      return ECarlaServerResponse::Success;
+    }
   }
   SetActorGlobalTransform(NewTransform);
   return ECarlaServerResponse::Success;
@@ -1322,6 +1553,10 @@ ECarlaServerResponse FWalkerActor::SetWalkerState(
 
 FVector FWalkerActor::GetActorVelocity() const
 {
+  if (bHasMirroredKinematics)
+  {
+    return MirroredVelocity;
+  }
   if (IsDormant())
   {
     return GetActorData()->Velocity;
@@ -1394,11 +1629,22 @@ ECarlaServerResponse FWalkerActor::SetActorSimulatePhysics(bool bEnabled)
       return ECarlaServerResponse::NotAWalker;
     }
     auto CharacterMovement = Cast<UCharacterMovementComponent>(Character->GetCharacterMovement());
+    auto* Walker = Cast<AWalkerBase>(Character);
+    if (bEnabled && Walker != nullptr && !Walker->bAlive)
+    {
+      // A dead walker's corpse stays still (Kill() disabled its movement).
+      return ECarlaServerResponse::Success;
+    }
     if(bEnabled) {
       CharacterMovement->SetDefaultMovementMode();
     }
     else {
       CharacterMovement->DisableMovement();
+    }
+    if (Walker != nullptr)
+    {
+      // Without its own movement the walker is teleported by the client crowd or the replayer.
+      Walker->SetTeleportDriven(!bEnabled);
     }
   }
   return ECarlaServerResponse::Success;
@@ -1565,4 +1811,19 @@ ECarlaServerResponse FWalkerActor::SetActorDead()
     UE_LOG(LogCarla, Warning, TEXT("Walker starting life span by dead"));
   }
   return ECarlaServerResponse::Success;
+}
+
+FVector CarlaGetActorAngularVelocityInRadians(const AActor &Actor)
+{
+  UCarlaEpisode *Episode = UCarlaStatics::GetCurrentEpisode(Actor.GetWorld());
+  if ((Episode != nullptr) && !Episode->bIsPrimaryServer)
+  {
+    const FCarlaActor *View = Episode->FindCarlaActor(const_cast<AActor *>(&Actor));
+    if ((View != nullptr) && View->HasMirroredKinematics())
+    {
+      return View->GetMirroredAngularVelocityInRadians();
+    }
+  }
+  const auto *Root = Cast<UPrimitiveComponent>(Actor.GetRootComponent());
+  return (Root != nullptr) ? Root->GetPhysicsAngularVelocityInRadians() : FVector::ZeroVector;
 }

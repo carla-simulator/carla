@@ -74,7 +74,7 @@ namespace tcp {
       _token(token),
       _callback(std::move(callback)),
       _socket(io_context),
-      _strand(io_context),
+      _strand(boost::asio::make_strand(io_context)),
       _connection_timer(io_context),
       _buffer_pool(std::make_shared<BufferPool>()) {
     if (!_token.protocol_is_tcp()) {
@@ -115,7 +115,7 @@ namespace tcp {
           boost::asio::async_write(
               _socket,
               boost::asio::buffer(&stream_id, sizeof(stream_id)),
-              boost::asio::bind_executor(_strand, [=](error_code ec, size_t DEBUG_ONLY(bytes)) {
+              boost::asio::bind_executor(_strand, [=, this](error_code ec, size_t DEBUG_ONLY(bytes)) {
                 // Ensures to stop the execution once the connection has been stopped.
                 if (_done) {
                   return;
@@ -127,7 +127,7 @@ namespace tcp {
                 } else {
                   // Else try again.
                   log_debug("streaming client: failed to send stream id:", ec.message());
-                  Connect();
+                  Reconnect();
                 }
               }));
         } else {
@@ -141,7 +141,6 @@ namespace tcp {
   }
 
   void Client::Stop() {
-    _connection_timer.cancel();
     auto self = shared_from_this();
     // Serialize the shutdown with the completion handlers: every read/connect
     // handler runs on _strand, so mutating _done and closing the socket from
@@ -151,6 +150,7 @@ namespace tcp {
     // when switching sensors. self keeps the client alive until this runs.
     boost::asio::post(_strand, [this, self]() {
       _done = true;
+      _connection_timer.cancel();
       if (_socket.is_open()) {
         _socket.close();
       }
@@ -158,13 +158,16 @@ namespace tcp {
   }
 
   void Client::Reconnect() {
+    if (_done) {
+      return;
+    }
     auto self = shared_from_this();
     _connection_timer.expires_after(time_duration::seconds(1u).to_chrono());
-    _connection_timer.async_wait([this, self](boost::system::error_code ec) {
-      if (!ec) {
+    _connection_timer.async_wait(boost::asio::bind_executor(_strand, [this, self](boost::system::error_code ec) {
+      if (!ec && !_done) {
         Connect();
       }
-    });
+    }));
   }
 
   void Client::ReadData() {
@@ -193,12 +196,23 @@ namespace tcp {
           // Move the buffer to the callback function and start reading the next
           // piece of data.
           // log_debug("streaming client: success reading data, calling the callback");
-          _callback(message->pop());
+          // An exception leaving this handler would escape io_context::run()
+          // on a worker thread and call std::terminate, killing the client
+          // process; log it and keep reading the stream instead.
+#ifndef LIBCARLA_NO_EXCEPTIONS
+          try {
+#endif // LIBCARLA_NO_EXCEPTIONS
+            _callback(message->pop());
+#ifndef LIBCARLA_NO_EXCEPTIONS
+          } catch (const std::exception &e) {
+            log_error("streaming client: exception in stream callback:", e.what());
+          }
+#endif // LIBCARLA_NO_EXCEPTIONS
           ReadData();
         } else {
           // As usual, if anything fails start over from the very top.
           log_debug("streaming client: failed to read data:", ec.message());
-          Connect();
+          Reconnect();
         }
       };
 
@@ -221,7 +235,7 @@ namespace tcp {
           log_debug("streaming client: failed to read header:", ec.message());
           DEBUG_ONLY(log_debug("size  = ", message->size()));
           DEBUG_ONLY(log_debug("bytes = ", bytes));
-          Connect();
+          Reconnect();
         }
       };
 

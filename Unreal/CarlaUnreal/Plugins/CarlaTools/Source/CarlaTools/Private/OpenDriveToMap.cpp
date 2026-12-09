@@ -6,6 +6,7 @@
 #include <util/disable-ue4-macros.h>
 #include <carla/geom/BoundingBox.h>
 #include <carla/geom/Location.h>
+#include <carla/geom/Math.h>
 #include <carla/geom/Transform.h>
 #include <carla/road/Junction.h>
 #include <carla/road/Road.h>
@@ -61,7 +62,6 @@
 #include "Subsystems/UnrealEditorSubsystem.h"
 #include "WorldPartition/WorldPartitionSubsystem.h"
 #endif
-#include "Carla/MapGen/LargeMapManager.h"
 #include "Carla/Util/ProceduralCustomMesh.h"
 #include "BlueprintUtilFunctions.h"
 #include <util/disable-ue4-macros.h>
@@ -92,6 +92,7 @@
 #include "OpenDriveToMap.h"
 #include "TrafficLights/TLMeshFactory.h"
 #include "TrafficLights/TLPole.h"
+#include "TrafficLights/TLToolContent.h"
 #include "TrafficLights/TrafficLightActor.h"
 #if WITH_EDITOR
 #include "FileHelpers.h"
@@ -544,28 +545,6 @@ void UOpenDriveToMap::GenerateTile()
 		MapName.RemoveFromEnd(".xodr", ESearchCase::Type::IgnoreCase);
 		UE_LOG(LogCarlaTools, Warning, TEXT("MapName %s"), *MapName);
 
-#if ENGINE_MAJOR_VERSION < 5
-		GEditor->GetEditorSubsystem<ULevelEditorSubsystem>()->LoadLevel(*BaseLevelName);
-		AActor* QueryActor = UGameplayStatics::GetActorOfClass(GetEditorWorld(), ALargeMapManager::StaticClass());
-		if (QueryActor != nullptr)
-		{
-			ALargeMapManager* LmManager = Cast<ALargeMapManager>(QueryActor);
-			LmManager->GenerateMap_Editor();
-			NumTilesInXY = LmManager->GetNumTilesInXY();
-			TileSize = LmManager->GetTileSize();
-			Tile0Offset = LmManager->GetTile0Offset();
-			GEditor->GetEditorSubsystem<ULevelEditorSubsystem>()->SaveCurrentLevel();
-			LmManager->GetCarlaMapTile(CurrentTilesInXY);
-			FCarlaMapTile& CarlaTile = LmManager->GetCarlaMapTile(CurrentTilesInXY);
-
-			UE_LOG(LogCarlaTools, Warning, TEXT("Current Tile is %s"), *(CurrentTilesInXY.ToString()));
-			UE_LOG(LogCarlaTools, Warning, TEXT("NumTilesInXY is %s"), *(NumTilesInXY.ToString()));
-			UE_LOG(LogCarlaTools, Warning, TEXT("TileSize is %f"), (TileSize));
-			UE_LOG(LogCarlaTools, Warning, TEXT("Tile0Offset is %s"), *(Tile0Offset.ToString()));
-			UE_LOG(LogCarlaTools, Warning, TEXT("Tile Name is %s"), *(CarlaTile.Name));
-
-			GEditor->GetEditorSubsystem<ULevelEditorSubsystem>()->LoadLevel(CarlaTile.Name);
-#endif
 			MinPosition = FVector(CurrentTilesInXY.X * TileSize, CurrentTilesInXY.Y * -TileSize, 0.0f);
 			MaxPosition = FVector((CurrentTilesInXY.X + 1.0f) * TileSize, (CurrentTilesInXY.Y + 1.0f) * -TileSize, 0.0f);
 
@@ -580,13 +559,6 @@ void UOpenDriveToMap::GenerateTile()
 			bRoadsFinished = true;
 			bMapLoaded = true;
 			bTileFinished = false;
-#if ENGINE_MAJOR_VERSION < 5
-		}
-		else
-		{
-			UE_LOG(LogCarlaTools, Error, TEXT("Largemapmanager not found "));
-		}
-#endif
 		UEditorLoadingAndSavingUtils::SaveDirtyPackages(true, true);
 		GEditor->GetEditorSubsystem<ULevelEditorSubsystem>()->SaveCurrentLevel();
 
@@ -716,24 +688,6 @@ void UOpenDriveToMap::LoadMap()
 		MapName.RemoveFromEnd(".xodr", ESearchCase::Type::IgnoreCase);
 		UE_LOG(LogCarlaTools, Warning, TEXT("MapName %s"), *MapName);
 
-		AActor* QueryActor = UGameplayStatics::GetActorOfClass(GetEditorWorld(), ALargeMapManager::StaticClass());
-#if ENGINE_MAJOR_VERSION < 5
-		if (QueryActor != nullptr)
-		{
-			ALargeMapManager* LargeMapManager = Cast<ALargeMapManager>(QueryActor);
-			NumTilesInXY = LargeMapManager->GetNumTilesInXY();
-			TileSize = LargeMapManager->GetTileSize();
-			Tile0Offset = LargeMapManager->GetTile0Offset();
-			CurrentTilesInXY = FIntVector(0, 0, 0);
-			ULevel* PersistantLevel = GetEditorWorld()->PersistentLevel;
-			BaseLevelName = LargeMapManager->LargeMapTilePath + "/" + LargeMapManager->LargeMapName;
-			do
-			{
-				GenerateTileStandalone();
-			} while (GoNextTile());
-			ReturnToMainLevel();
-		}
-#else
 		UWorld* World = GetEditorWorld();
 
 		StreetMapActorReference = Cast<AStreetMapActor>(UGameplayStatics::GetActorOfClass(World, AStreetMapActor::StaticClass()));
@@ -805,7 +759,6 @@ void UOpenDriveToMap::LoadMap()
 		}
 
 		RemoveFromRoot();
-#endif
 		Landscapes.Empty();
 	}
 }
@@ -1213,7 +1166,7 @@ void UOpenDriveToMap::GenerateTrafficLights(
 		UE_LOG(LogCarlaTools, Warning, TEXT("GenerateTrafficLights: Map is not valid, skipping."));
 		return;
 	}
-	const FString BPPath{TEXT("/CarlaDigitalTwinsTool/Blueprints/TrafficLight/BP_TrafficLightActor.BP_TrafficLightActor_C")};
+	const FString BPPath{TLToolContent::RigBlueprintClass()};
 	const carla::geom::Vector3D CarlaMinLocation(MinLocation.X / 100.0, MinLocation.Y / 100.0, MinLocation.Z / 100.0);
 	const carla::geom::Vector3D CarlaMaxLocation(MaxLocation.X / 100.0, MaxLocation.Y / 100.0, MaxLocation.Z / 100.0);
 	const double MinX{FMath::Min(CarlaMinLocation.x, CarlaMaxLocation.x)};
@@ -1292,12 +1245,11 @@ void UOpenDriveToMap::GenerateTrafficLights(
 		{
 			continue;
 		}
-		const FString Rel{TEXT("Carla/Static/TrafficLight/TrafficLights2025/Presets/Default.json")};
-		FString JsonAbs;
-		if (!TryResolveContentFileAnywhere(Rel, JsonAbs))
+		const FString JsonAbs{TLToolContent::PresetsDir() / TEXT("Default.json")};
+		if (!FPaths::FileExists(JsonAbs))
 		{
 			UE_LOG(LogCarlaTools, Warning,
-				TEXT("Default traffic light JSON not found under any Content: %s. Using backup."), *Rel);
+				TEXT("Default traffic light JSON not found: %s. Using backup."), *JsonAbs);
 			TL->PopulateDefault();
 		}
 		else
@@ -1597,100 +1549,6 @@ void UOpenDriveToMap::ImportOSM()
 	else
 	{
 		UE_LOG(LogCarlaTools, Error, TEXT("FilePaths local osm file not copied: File not Copied!"));
-	}
-}
-
-void UOpenDriveToMap::MoveActorsToSubLevels(TArray<AActor*> ActorsToMove)
-{
-	AActor* QueryActor = UGameplayStatics::GetActorOfClass(GetEditorWorld(), ALargeMapManager::StaticClass());
-
-	if (QueryActor != nullptr)
-	{
-		ALargeMapManager* LmManager = Cast<ALargeMapManager>(QueryActor);
-		if (LmManager)
-		{
-			GEditor->GetEditorSubsystem<ULevelEditorSubsystem>()->SaveCurrentLevel();
-			UOpenDriveToMap::MoveActorsToSubLevelWithLargeMap(ActorsToMove, LmManager);
-		}
-	}
-}
-
-void UOpenDriveToMap::MoveActorsToSubLevelWithLargeMap(TArray<AActor*> Actors, ALargeMapManager* LargeMapManager)
-{
-	TMap<FCarlaMapTile*, TArray<AActor*>> ActorsToMove;
-	for (AActor* Actor : Actors)
-	{
-		if (Actor == nullptr)
-		{
-			continue;
-		}
-		UHierarchicalInstancedStaticMeshComponent* Component = Cast<UHierarchicalInstancedStaticMeshComponent>(
-			Actor->GetComponentByClass(UHierarchicalInstancedStaticMeshComponent::StaticClass()));
-		FVector ActorLocation = Actor->GetActorLocation();
-		if (Component)
-		{
-			ActorLocation = FVector(0);
-			for (int32 i = 0; i < Component->GetInstanceCount(); ++i)
-			{
-				FTransform Transform;
-				Component->GetInstanceTransform(i, Transform, true);
-				ActorLocation = ActorLocation + Transform.GetTranslation();
-			}
-			ActorLocation = ActorLocation / Component->GetInstanceCount();
-		}
-		UE_LOG(LogCarlaTools, Log, TEXT("Actor at location %s"), *ActorLocation.ToString());
-		FCarlaMapTile* Tile = LargeMapManager->GetCarlaMapTile(ActorLocation);
-		if (!Tile)
-		{
-			UE_LOG(LogCarlaTools, Error, TEXT("Error: actor %s in location %s is outside the map"), *Actor->GetName(),
-				*ActorLocation.ToString());
-			continue;
-		}
-
-		if (Component)
-		{
-			UpdateInstancedMeshCoordinates(Component, Tile->Location);
-		}
-		else
-		{
-			UpdateGenericActorCoordinates(Actor, Tile->Location);
-		}
-		ActorsToMove.FindOrAdd(Tile).Add(Actor);
-	}
-
-	for (auto& Element : ActorsToMove)
-	{
-		FCarlaMapTile* Tile = Element.Key;
-		TArray<AActor*> ActorList = Element.Value;
-		if (!ActorList.Num())
-		{
-			continue;
-		}
-
-		UWorld* World = GetEditorWorld();
-		ULevelStreamingDynamic* StreamingLevel = Tile->StreamingLevel;
-		StreamingLevel->bShouldBlockOnLoad = true;
-		StreamingLevel->SetShouldBeVisible(true);
-		StreamingLevel->SetShouldBeLoaded(true);
-		ULevelStreaming* Level =
-			UEditorLevelUtils::AddLevelToWorld(World, *Tile->Name, ULevelStreamingDynamic::StaticClass(), FTransform());
-		int MovedActors = UEditorLevelUtils::MoveActorsToLevel(ActorList, Level, false, false);
-		// StreamingLevel->SetShouldBeLoaded(false);
-		UE_LOG(LogCarlaTools, Log, TEXT("Moved %d actors"), MovedActors);
-		FEditorFileUtils::SaveDirtyPackages(false, true, true, false, false, false, nullptr);
-		UEditorLevelUtils::RemoveLevelFromWorld(Level->GetLoadedLevel());
-	}
-
-	GEngine->PerformGarbageCollectionAndCleanupActors();
-	FText TransResetText(FText::FromString("Clean up after Move actors to sublevels"));
-	if (GEditor->Trans)
-	{
-#if ENGINE_MAJOR_VERSION < 5
-		GEditor->Trans->Reset(TransResetText);
-#else
-		GEditor->Trans->Reset(TransResetText);
-#endif
-		GEditor->Cleanse(true, true, TransResetText);
 	}
 }
 
@@ -2219,39 +2077,6 @@ void UOpenDriveToMap::MitsubaMeshOptimization()
 		}
 	}
 }
-bool UOpenDriveToMap::TryResolveContentFileAnywhere(const FString& RelativePathUnderContent, FString& OutAbsPath)
-{
-	if (RelativePathUnderContent.IsEmpty())
-	{
-		return false;
-	}
-
-	IPluginManager& PM{IPluginManager::Get()};
-	const TArray<TSharedRef<IPlugin>> Plugins{PM.GetEnabledPlugins()};
-	for (const TSharedRef<IPlugin>& Plugin : Plugins)
-	{
-		if (!Plugin->CanContainContent())
-		{
-			continue;
-		}
-
-		const FString Candidate{FPaths::Combine(Plugin->GetContentDir(), RelativePathUnderContent)};
-		if (FPaths::FileExists(Candidate))
-		{
-			OutAbsPath = Candidate;
-			return true;
-		}
-	}
-
-	const FString ProjectCandidate{FPaths::Combine(FPaths::ProjectContentDir(), RelativePathUnderContent)};
-	if (FPaths::FileExists(ProjectCandidate))
-	{
-		OutAbsPath = ProjectCandidate;
-		return true;
-	}
-
-	return false;
-}
 #endif
 
 FString UOpenDriveToMap::ResolveLevelXodrPath(const FString& LevelName)
@@ -2297,66 +2122,85 @@ FVector UOpenDriveToMap::DisplaceLocationOutsideNeighboringRoads(const UObject* 
 	return DisplaceLocationOutsideNeighboringRoads(current_carla_map.value(), InLocation, SteppingPercentage, RoadLimitPadding);
 }
 
-FVector UOpenDriveToMap::DisplaceLocationOutsideNeighboringRoads(const carla::road::Map& Map, FVector InLocation, float SteppingPercentage, float RoadLimitPadding)
+FVector UOpenDriveToMap::DisplaceLocationOutsideNeighboringRoads(const carla::road::Map& Map, FVector InLocation, float SteppingPercentage, float RoadLimitPadding, int32 MaxIterations, bool* bOutIsClear)
 {
-	const carla::road::Map* current_carla_map = &Map;
+	using carla::road::Lane;
+	using carla::road::element::Waypoint;
 
-	int32 check_shoulder_or_driving =
-		static_cast<int32_t>(carla::road::Lane::LaneType::Shoulder) |
-		static_cast<int32_t>(carla::road::Lane::LaneType::Driving);
+	// SteppingPercentage is kept for Blueprint compatibility: the location now jumps straight
+	// to the outer edge of the carriageway instead of creeping across it in lane-width steps.
+	(void)SteppingPercentage;
 
-	std::optional<carla::road::element::Waypoint> closest_waypoint =
-		current_carla_map->GetClosestWaypointOnRoad(InLocation, check_shoulder_or_driving);
+	// Everything a vehicle or a cyclist uses counts as carriageway: a location in a parking
+	// or bike lane is still in the roadway.
+	const int32 CarriagewayLanes =
+		static_cast<int32>(Lane::LaneType::Driving) |
+		static_cast<int32>(Lane::LaneType::Shoulder) |
+		static_cast<int32>(Lane::LaneType::Parking) |
+		static_cast<int32>(Lane::LaneType::Biking) |
+		static_cast<int32>(Lane::LaneType::Bidirectional);
+	const double Padding = FMath::Max(RoadLimitPadding, 0.0f) * 1e-2; // m
 
-	FVector out_location = InLocation;
+	carla::geom::Location Position(InLocation); // cm to m
+	bool bClear = false;
 
-	if (closest_waypoint)
+	for (int32 Iteration = 0; Iteration <= FMath::Max(MaxIterations, 0); ++Iteration)
 	{
-		carla::geom::Transform road_transform = current_carla_map->ComputeTransform(closest_waypoint.value());
-
-		float distance_to_road = FVector(road_transform.location.ToFVector() * 100.0f - out_location).Length();
-		float lane_width = current_carla_map->GetLaneWidth(closest_waypoint.value());
-
-		float displacement_direction = 1.0f;
-		int max_displacement_iterations = 10;
-
-		for (int counter = 0; counter < max_displacement_iterations; counter++)
+		std::optional<Waypoint> Closest = Map.GetClosestWaypointOnRoad(Position, CarriagewayLanes);
+		if (!Closest)
 		{
-			if (displacement_direction == 0.0f) break;
-			if (distance_to_road > (lane_width * 100.0f + RoadLimitPadding)) break;
-
-			std::optional<carla::road::element::Waypoint> right_waypoint = current_carla_map->GetRight(closest_waypoint.value());
-			carla::road::Lane::LaneType right_lane_type = (right_waypoint) ?
-				current_carla_map->GetLaneType(right_waypoint.value()) :
-				carla::road::Lane::LaneType::None;
-
-			std::optional<carla::road::element::Waypoint> left_waypoint = current_carla_map->GetLeft(closest_waypoint.value());
-			carla::road::Lane::LaneType left_lane_type = (left_waypoint) ?
-				current_carla_map->GetLaneType(left_waypoint.value()) :
-				carla::road::Lane::LaneType::None;
-
-			if (right_lane_type != carla::road::Lane::LaneType::Driving)
-			{
-				displacement_direction = 1.0f;
-			}
-			else if (left_lane_type != carla::road::Lane::LaneType::Driving)
-			{
-				displacement_direction = -1.0f;
-			}
-			else {
-				displacement_direction = 0.0f;
-			}
-
-			FVector displacement_diff = road_transform.GetRightVector().ToFVector() * static_cast<float>(abs(lane_width)) * 100.0f * SteppingPercentage;
-			out_location += displacement_diff * displacement_direction;
-
-			closest_waypoint = current_carla_map->GetClosestWaypointOnRoad(out_location, check_shoulder_or_driving);
-			road_transform = current_carla_map->ComputeTransform(closest_waypoint.value());
-			distance_to_road = FVector(road_transform.location.ToFVector() * 100.0f - out_location).Length();
-			lane_width = current_carla_map->GetLaneWidth(closest_waypoint.value());
+			bClear = true;
+			break;
+		}
+		// Callers often pass Z = 0 (the ground is found afterwards). The nearest-lane search is
+		// 3D, so take the elevation of the lane first and search again; distances below are 2D.
+		Position.z = Map.ComputeTransform(*Closest).location.z;
+		Closest = Map.GetClosestWaypointOnRoad(Position, CarriagewayLanes);
+		if (!Closest)
+		{
+			bClear = true;
+			break;
+		}
+		const carla::geom::Transform LaneTransform = Map.ComputeTransform(*Closest);
+		const double Distance = carla::geom::Math::Distance2D(LaneTransform.location, Position);
+		if (static_cast<double>(Distance) >= Map.GetLaneWidth(*Closest) * 0.5 + Padding)
+		{
+			bClear = true;
+			break;
+		}
+		if (Iteration == MaxIterations)
+		{
+			break;
 		}
 
+		// Walk out to the last carriageway lane on this side of the road. Map::GetRight and
+		// the transform's right vector point away from the centre line under right-hand
+		// traffic and towards it under left-hand traffic.
+		const bool bRightHandTraffic = Map.GetLane(*Closest).GetRoad()->IsRHT();
+		Waypoint Outer = *Closest;
+		for (int32 Step = 0; Step < 16; ++Step)
+		{
+			const std::optional<Waypoint> Next = bRightHandTraffic ? Map.GetRight(Outer) : Map.GetLeft(Outer);
+			if (!Next || (static_cast<int32>(Map.GetLaneType(*Next)) & CarriagewayLanes) == 0)
+			{
+				break;
+			}
+			Outer = *Next;
+		}
+
+		// Just past its outer edge, plus the padding.
+		const carla::geom::Transform OuterTransform = Map.ComputeTransform(Outer);
+		const carla::geom::Vector3D Outward = OuterTransform.GetRightVector() * (bRightHandTraffic ? 1.0f : -1.0f);
+		const float Offset = static_cast<float>(Map.GetLaneWidth(Outer) * 0.5 + Padding + 0.01);
+		Position = carla::geom::Location(
+			static_cast<float>(OuterTransform.location.x + Outward.x * Offset),
+			static_cast<float>(OuterTransform.location.y + Outward.y * Offset),
+			static_cast<float>(OuterTransform.location.z));
 	}
 
-	return out_location;
+	if (bOutIsClear != nullptr)
+	{
+		*bOutIsClear = bClear;
+	}
+	return FVector(Position.x * 100.0, Position.y * 100.0, InLocation.Z);
 }

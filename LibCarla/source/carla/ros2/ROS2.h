@@ -12,9 +12,14 @@
 #include "carla/ros2/ROS2CallbackData.h"
 #include "carla/ros2/middleware/Middleware.h"
 #include "carla/ros2/middleware/MiddlewareConfig.h"
+#include "carla/ros2/publishers/PointCloudFieldsLayout.h"
 #include "carla/streaming/detail/Types.h"
 
+#include <atomic>
+#include <functional>
 #include <memory>
+#include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -48,6 +53,7 @@ class BaseSubscriber;
 class AutowareVehicleStatusPublisher;
 class CarlaCameraPublisher;
 class CarlaClockPublisher;
+class CarlaOdometryPublisher;
 class CarlaTransformPublisher;
 class BasicSubscriber;
 class BasicPublisher;
@@ -76,12 +82,21 @@ public:
   void SetFrame(uint64_t frame);
   void SetTimestamp(double timestamp);
 
+  /// Multi-GPU: only the process owning a sensor publishes it; no query means every sensor is owned.
+  using PublicationOwnerQuery =
+      std::function<bool(carla::streaming::detail::stream_id_type stream_id, bool primary_only)>;
+  void SetPublicationOwnerQuery(PublicationOwnerQuery query);
+  /// Drops the publishers created for @a actor after this process lost its ownership.
+  void ReleasePublication(void *actor);
+  /// Must be called before Enable(): only the clock owner keeps /clock.
+  void SetClockOwner(bool clock_owner) { _clock_owner = clock_owner; }
+
   // Global TF gate (tier4 port): when false, no sensor broadcasts its
   // transform on /tf. Complements the per-sensor publish_tf flag set at
   // RegisterSensor time; both must be true for a transform to go out.
   // Exposed to the client through World.set_publish_tf (later phase).
   void SetPublishTF(bool publish_tf) { _publish_tf = publish_tf; }
-  bool GetPublishTF() const { return _publish_tf; }
+  bool GetPublishTF() const { return _publish_tf.load(); }
 
   // actor registration API: replaces the legacy AddActorRosName /
   // GetActorRosName / GetActorParentRosName surface that PR-2 stubbed and
@@ -101,11 +116,16 @@ public:
   // subscribers and marks the vehicle as the Autoware ego so
   // ProcessDataFromStatusSensor accepts its status stream. Default behavior
   // (both flags false) is unchanged for non-Autoware users.
+  // Every registered vehicle also gets the <base>/odometry publisher fed by
+  // ProcessDataFromVehicleOdometry, whatever its control mode.
   void RegisterVehicle(
       void *actor, std::string ros_name, std::string frame_id, ActorCallback callback,
       bool enable_ackermann_control = false,
       bool enable_autoware_control = false);
   void UnregisterVehicle(void *actor);
+  // Registered vehicles. The plugin feeds each one once
+  // per tick; entries leave on UnregisterVehicle, before the actor is freed.
+  std::vector<void *> GetOdometryVehicles() const;
 
   // Exact-topic-name override (tier4 port of the ros_topic_name attribute
   // flow). When set (non-empty), the actor's publishers/subscribers bind to
@@ -130,17 +150,23 @@ public:
 
   // enabling streams to publish
   void EnableStream(carla::streaming::detail::stream_id_type id) {
+    std::lock_guard<std::mutex> lock(_mutex);
     _publish_stream.insert(id);
   }
   bool IsStreamEnabled(carla::streaming::detail::stream_id_type id) {
+    std::lock_guard<std::mutex> lock(_mutex);
     return _publish_stream.count(id) > 0;
   }
-  void ResetStreams() { _publish_stream.clear(); }
+  void ResetStreams() {
+    std::lock_guard<std::mutex> lock(_mutex);
+    _publish_stream.clear();
+  }
 
   // receiving data to publish
   void ProcessDataFromCamera(
       uint64_t sensor_type,
       carla::streaming::detail::stream_id_type stream_id,
+      double capture_timestamp,
       const carla::geom::Transform sensor_transform,
       int W, int H, float Fov,
       const carla::SharedBufferView buffer,
@@ -178,7 +204,8 @@ public:
   // channel count and vertical FOV limits (degrees), the publisher emits the
   // extended Autoware XYZIRCAEDT layout instead of plain XYZI (requires
   // channel_count >= 2 to derive per-channel elevations; falls back to XYZI
-  // otherwise).
+  // otherwise). `azimuth_range` sets how the extended layout's azimuth is
+  // measured (the sensor's azimuth_* attributes).
   void ProcessDataFromLidar(
       uint64_t sensor_type,
       carla::streaming::detail::stream_id_type stream_id,
@@ -187,7 +214,8 @@ public:
       float upper_fov_limit,
       float lower_fov_limit,
       carla::sensor::data::LidarData &data,
-      void *actor = nullptr);
+      void *actor = nullptr,
+      const LidarAzimuthRange &azimuth_range = {});
   void ProcessDataFromSemanticLidar(
       uint64_t sensor_type,
       carla::streaming::detail::stream_id_type stream_id,
@@ -236,6 +264,14 @@ public:
       const carla::geom::Transform &sensor_world_transform,
       const double mgrs_offset_position[3],
       void *actor = nullptr);
+  // Vehicle odometry in CARLA's left-handed frame: the world transform and the
+  // body-frame linear (m/s) and angular (rad/s) velocity. Ignored unless the
+  // vehicle was registered with RegisterVehicle.
+  void ProcessDataFromVehicleOdometry(
+      void *vehicle_actor,
+      const carla::geom::Transform &transform,
+      const carla::geom::Vector3D &velocity,
+      const carla::geom::Vector3D &angular_velocity);
 
 private:
   struct ActorRegistration {
@@ -243,6 +279,23 @@ private:
     std::string frame_id;
     bool publish_tf{true};
   };
+
+  struct Stamp {
+    int32_t seconds{0};
+    uint32_t nanoseconds{0};
+  };
+
+  // Takes _mutex.
+  Stamp GetStamp() const;
+
+  // The helpers below up to ResolveAutoStreamSuffix expect _mutex to be held
+  // by the caller, except the GetOrCreate* factories and PublishTransform,
+  // which take it themselves.
+  void UnregisterSensorLocked(void *actor);
+  void DropPublishersLocked(void *actor);
+  // True while the actor is registered or carries a topic override; late
+  // deliveries for destroyed actors must not re-create their publishers.
+  bool IsKnownActorLocked(void *actor) const;
 
   // Resolves an actor's `rt/carla/[parent/]ros_name` base topic by walking the
   // parent chain. Returns empty if the actor is not registered.
@@ -264,7 +317,12 @@ private:
   // Lazy-creates the per-sensor transform publisher, gated on the actor's
   // publish_tf flag (set at RegisterSensor time). Returns nullptr if the
   // sensor opted out.
-  std::shared_ptr<CarlaTransformPublisher> GetOrCreateTransformPublisher(void *actor);
+  std::shared_ptr<CarlaTransformPublisher> GetOrCreateTransformPublisherLocked(void *actor);
+
+  // Broadcasts the sensor transform on /tf. Resolves the publisher and frame
+  // names under the lock, then writes outside it.
+  void PublishTransform(
+      void *actor, const Stamp &stamp, const carla::geom::Transform &sensor_transform);
 
   // Camera-side counterpart of GetOrCreateSensor for publishers that inherit
   // CarlaCameraPublisher (the RGB / Depth / SS / IS / Normals / OpticalFlow
@@ -285,11 +343,21 @@ private:
 
   static std::shared_ptr<ROS2> _instance;
 
-  bool _enabled{false};
-  bool _publish_tf{true};
-  uint64_t _frame{0};
-  int32_t _seconds{0};
-  uint32_t _nanoseconds{0};
+  // Camera readbacks publish from parallel render-thread workers while the
+  // game thread registers and destroys actors, so the maps below and the
+  // stamp are guarded by this mutex.
+  mutable std::mutex _mutex;
+
+  std::atomic<bool> _enabled{false};
+  bool _clock_owner{true};
+  // Set while the middleware is held up without a /clock writer.
+  bool _holds_middleware_context{false};
+  mutable std::shared_mutex _owner_query_mutex;
+  bool OwnsPublication(carla::streaming::detail::stream_id_type stream_id, bool primary_only = false) const;
+  PublicationOwnerQuery _owner_query;
+  std::atomic<bool> _publish_tf{true};
+  std::atomic<uint64_t> _frame{0};
+  Stamp _stamp;
 
   std::unordered_map<void *, ActorRegistration> _registrations;
   // Exact-topic overrides; empty string means "no override".
@@ -302,6 +370,8 @@ private:
   // is supported (tier4 semantics).
   std::unordered_map<void *, std::shared_ptr<AutowareVehicleStatusPublisher>>
       _autoware_status_publishers;
+  std::unordered_set<void *> _odometry_vehicles;
+  std::unordered_map<void *, std::shared_ptr<CarlaOdometryPublisher>> _odometry_publishers;
   std::unordered_map<void *, std::vector<void *>> _actor_parents;
   std::shared_ptr<CarlaClockPublisher> _clock_publisher;
   std::unordered_map<void *, std::shared_ptr<BasePublisher>> _publishers;

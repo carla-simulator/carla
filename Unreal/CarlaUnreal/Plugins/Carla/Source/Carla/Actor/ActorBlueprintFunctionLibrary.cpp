@@ -252,6 +252,28 @@ static void FillIdAndTags(FActorDefinition &Def, TStrs &&...Strings)
     Var.bRestrictToRecommended = false;
     Def.Variations.Emplace(Var);
   }
+
+  // frame_id of the published messages (empty: the ros_name), e.g. a frame of
+  // the robot's own TF tree
+  {
+    FActorVariation Var;
+    Var.Id = TEXT("ros_frame_id");
+    Var.Type = EActorAttributeType::String;
+    Var.RecommendedValues = {TEXT("")};
+    Var.bRestrictToRecommended = false;
+    Def.Variations.Emplace(Var);
+  }
+
+  // Whether the actor's transform is published on /tf (off when its frame
+  // already belongs to the robot's own TF tree)
+  {
+    FActorVariation Var;
+    Var.Id = TEXT("ros_publish_tf");
+    Var.Type = EActorAttributeType::Bool;
+    Var.RecommendedValues = {TEXT("true")};
+    Var.bRestrictToRecommended = false;
+    Def.Variations.Emplace(Var);
+  }
 }
 
 static void AddRecommendedValuesForActorRoleName(
@@ -504,7 +526,7 @@ void UActorBlueprintFunctionLibrary::MakeCameraDefinition(
     FActorVariation post_process_profile;
     post_process_profile.Id = TEXT("post_process_profile");
     post_process_profile.Type = EActorAttributeType::String;
-    post_process_profile.RecommendedValues = {TEXT("Default")};
+    post_process_profile.RecommendedValues = {TEXT("")};
     post_process_profile.bRestrictToRecommended = false;
 
     Definition.Variations.Append({PostProccess, post_process_profile});
@@ -764,7 +786,7 @@ void UActorBlueprintFunctionLibrary::MakeWideAngleLensCameraDefinition(
     FActorVariation WAL_PostProcessProfile;
     WAL_PostProcessProfile.Id = TEXT("post_process_profile");
     WAL_PostProcessProfile.Type = EActorAttributeType::String;
-    WAL_PostProcessProfile.RecommendedValues = {TEXT("Default")};
+    WAL_PostProcessProfile.RecommendedValues = {TEXT("")};
     WAL_PostProcessProfile.bRestrictToRecommended = false;
 
     // Gamma
@@ -1181,8 +1203,8 @@ void UActorBlueprintFunctionLibrary::MakeRayTracedLensCameraDefinition(
   Lut.RecommendedValues = {TEXT("")};
   Lut.bRestrictToRecommended = false;
 
-  // Normalized focal lengths (image half-width = 0.5). 0 = derive from the
-  // fov attribute through the selected camera_model's projection.
+  // Focal lengths, normalized per axis: fx by the image width, fy by its height.
+  // 0 = derive from the fov attribute through the camera_model, with square pixels.
   FActorVariation Fx;
   Fx.Id = TEXT("fx");
   Fx.Type = EActorAttributeType::Float;
@@ -1254,9 +1276,10 @@ void UActorBlueprintFunctionLibrary::MakeRayTracedLensCameraDefinition(
   EnableDenoiser.RecommendedValues = {TEXT("true")};
   EnableDenoiser.bRestrictToRecommended = false;
 
-  // Exposure. "auto" = the sensor's pinned daylight histogram (EV100 10-12);
-  // "manual" = the physical camera of the loaded post_process_profile plus
-  // exposure_compensation (EV), deterministic frame to frame (compositing).
+  // Exposure. "auto" = the post_process_profile's auto exposure, its upper end
+  // capped by carla.RTLens.MaxAutoExposureEV; "manual" = the physical camera of
+  // the profile, deterministic frame to frame (compositing).
+  // exposure_compensation (EV) adds to the profile's bias.
   FActorVariation RTExposureMode;
   RTExposureMode.Id = TEXT("exposure_mode");
   RTExposureMode.Type = EActorAttributeType::String;
@@ -1300,7 +1323,7 @@ void UActorBlueprintFunctionLibrary::MakeRayTracedLensCameraDefinition(
     FActorVariation post_process_profile;
     post_process_profile.Id = TEXT("post_process_profile");
     post_process_profile.Type = EActorAttributeType::String;
-    post_process_profile.RecommendedValues = {TEXT("Default")};
+    post_process_profile.RecommendedValues = {TEXT("")};
     post_process_profile.bRestrictToRecommended = false;
 
     Definition.Variations.Append({PostProccess, post_process_profile});
@@ -1548,6 +1571,24 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
   StdDevLidar.Id = TEXT("noise_stddev");
   StdDevLidar.Type = EActorAttributeType::Float;
   StdDevLidar.RecommendedValues = {TEXT("0.0")};
+  // Azimuth of the ROS 2 extended (Autoware XYZIRCAEDT) point cloud: the
+  // direction it grows in, and the interval it is reported in (degrees from
+  // forward). The defaults are atan2(y, x) in the ROS frame. Every lidar takes
+  // them, through the shared SetLidar(); they apply where the published layout
+  // has an azimuth field, which today is ray_cast's extended layout.
+  FActorVariation AzimuthDirection;
+  AzimuthDirection.Id = TEXT("azimuth_direction");
+  AzimuthDirection.Type = EActorAttributeType::String;
+  AzimuthDirection.RecommendedValues = {TEXT("counterclockwise"), TEXT("clockwise")};
+  AzimuthDirection.bRestrictToRecommended = true;
+  FActorVariation AzimuthRangeStart;
+  AzimuthRangeStart.Id = TEXT("azimuth_range_start");
+  AzimuthRangeStart.Type = EActorAttributeType::Float;
+  AzimuthRangeStart.RecommendedValues = {TEXT("-180.0")};
+  FActorVariation AzimuthRangeEnd;
+  AzimuthRangeEnd.Id = TEXT("azimuth_range_end");
+  AzimuthRangeEnd.Type = EActorAttributeType::Float;
+  AzimuthRangeEnd.RecommendedValues = {TEXT("180.0")};
 
   if (Id == "ray_cast")
   {
@@ -1563,7 +1604,10 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
                                   DropOffIntensityLimit,
                                   DropOffAtZeroIntensity,
                                   StdDevLidar,
-                                  HorizontalFOV});
+                                  HorizontalFOV,
+                                  AzimuthDirection,
+                                  AzimuthRangeStart,
+                                  AzimuthRangeEnd});
   }
   else if (Id == "hss_lidar")
   {
@@ -1592,7 +1636,10 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
         DropOffAtZeroIntensity,
         StdDevLidar,
         HorizontalFOV,
-        HorizontalResolution});
+        HorizontalResolution,
+        AzimuthDirection,
+        AzimuthRangeStart,
+        AzimuthRangeEnd});
   }
   else if (Id == "ray_cast_semantic")
   {
@@ -1602,7 +1649,10 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
                                   Frequency,
                                   UpperFOV,
                                   LowerFOV,
-                                  HorizontalFOV});
+                                  HorizontalFOV,
+                                  AzimuthDirection,
+                                  AzimuthRangeStart,
+                                  AzimuthRangeEnd});
   }
   else
   {
@@ -1908,6 +1958,11 @@ void UActorBlueprintFunctionLibrary::MakePedestrianDefinition(
       EActorAttributeType::Bool,
       Parameters.bCanUseWheelChair ? TEXT("true") : TEXT("false")});
 
+  Definition.Attributes.Emplace(FActorAttribute{
+      TEXT("special_type"),
+      EActorAttributeType::String,
+      Parameters.SpecialType});
+
   if (Parameters.Speed.Num() > 0)
   {
     FActorVariation Speed;
@@ -2013,6 +2068,16 @@ void UActorBlueprintFunctionLibrary::MakePropDefinition(
       EActorAttributeType::String,
       GetSize(Parameters.Size)});
 
+  Definition.Attributes.Emplace(FActorAttribute{
+      TEXT("base_type"),
+      EActorAttributeType::String,
+      Parameters.BaseType});
+
+  Definition.Attributes.Emplace(FActorAttribute{
+      TEXT("subtype"),
+      EActorAttributeType::String,
+      Parameters.SubType});
+
   Success = CheckActorDefinition(Definition);
 }
 
@@ -2030,6 +2095,15 @@ void UActorBlueprintFunctionLibrary::MakeBlueprintDefinition(
 {
   FillIdAndTags(Definition, TEXT("blueprint"), Parameters.Name);
   AddRecommendedValuesForActorRoleName(Definition, {TEXT("blueprint")});
+
+  // The catalog stores the blueprint's class path; an asset path is accepted
+  // too by appending the generated-class suffix (see MakeVehicleDefinition).
+  FString ClassPath = Parameters.Path;
+  if (!ClassPath.IsEmpty() && !ClassPath.EndsWith(TEXT("_C")))
+  {
+    ClassPath += TEXT("_C");
+  }
+  Definition.Class = LoadClass<AActor>(nullptr, *ClassPath);
 
   // Definition.Attributes.Emplace(FActorAttribute{
   //   EActorAttributeType::String,
@@ -2306,16 +2380,10 @@ void UActorBlueprintFunctionLibrary::SetCamera(
         Description.Variations,
         TEXT(""));
 
-    // Post-process profiles are camera-lens presets (Default, GoPro, ...),
-    // not per-map looks: the same BP_Carla_Sky + PostProcessVolume already
-    // gives every map the same base grading. Empty or the legacy lowercase
-    // "default" sentinel means "no preference", so just load Default.json.
-    // Callers that want a specific look (e.g. GoPro.json) set
-    // post_process_profile explicitly via the API/scripts.
-    if (PostProcessProfileName.IsEmpty() || PostProcessProfileName == TEXT("default"))
-    {
-      PostProcessProfileName = TEXT("Default");
-    }
+    // Post-process profiles are camera presets (AutomotiveHDR, GoPro, ...),
+    // not per-map looks. Empty or "Default" means no preference: the sensor
+    // default (carla.PostProcess.Profile).
+    PostProcessProfileName = UPostProcessJsonUtils::ResolveProfileName(PostProcessProfileName);
 
     UPostProcessJsonUtils::LoadAllPostProcessFromJsonToSceneCapture(
         Camera->GetCaptureComponent(),
@@ -2487,8 +2555,7 @@ void UActorBlueprintFunctionLibrary::SetCamera(
     // photometric sun as soon as r.EyeAdaptation.MethodOverride forces manual.
     FString PostProcessProfileName = RetrieveActorAttributeToString(
         "post_process_profile", Variations, TEXT(""));
-    if (PostProcessProfileName.IsEmpty() || PostProcessProfileName == TEXT("default"))
-      PostProcessProfileName = TEXT("Default");
+    PostProcessProfileName = UPostProcessJsonUtils::ResolveProfileName(PostProcessProfileName);
     for (auto *Face : Camera->GetCaptureComponents2D())
       UPostProcessJsonUtils::LoadAllPostProcessFromJsonToSceneCapture(
           Face, PostProcessProfileName);
@@ -2553,6 +2620,33 @@ void UActorBlueprintFunctionLibrary::SetLidar(
       RetrieveActorAttributeToFloat("noise_stddev", Description.Variations, Lidar.NoiseStdDev);
   Lidar.HorizontalResolution =
       RetrieveActorAttributeToFloat("horizontal_resolution", Description.Variations, Lidar.HorizontalResolution);
+  const FString AzimuthDirection =
+      RetrieveActorAttributeToString("azimuth_direction", Description.Variations, TEXT("counterclockwise"));
+  if (AzimuthDirection == TEXT("clockwise") || AzimuthDirection == TEXT("counterclockwise"))
+  {
+    Lidar.AzimuthClockwise = AzimuthDirection == TEXT("clockwise");
+  }
+  else
+  {
+    UE_LOG(LogCarla, Warning,
+        TEXT("azimuth_direction must be 'counterclockwise' or 'clockwise', not '%s'; keeping '%s'."),
+        *AzimuthDirection, Lidar.AzimuthClockwise ? TEXT("clockwise") : TEXT("counterclockwise"));
+  }
+  const float AzimuthRangeStart =
+      RetrieveActorAttributeToFloat("azimuth_range_start", Description.Variations, Lidar.AzimuthRangeStart);
+  const float AzimuthRangeEnd =
+      RetrieveActorAttributeToFloat("azimuth_range_end", Description.Variations, Lidar.AzimuthRangeEnd);
+  if (FMath::IsNearlyEqual(AzimuthRangeEnd - AzimuthRangeStart, 360.0f, 1e-3f))
+  {
+    Lidar.AzimuthRangeStart = AzimuthRangeStart;
+    Lidar.AzimuthRangeEnd = AzimuthRangeEnd;
+  }
+  else
+  {
+    UE_LOG(LogCarla, Warning,
+        TEXT("azimuth_range_start (%f) and azimuth_range_end (%f) must be 360 degrees apart; keeping [%f, %f]."),
+        AzimuthRangeStart, AzimuthRangeEnd, Lidar.AzimuthRangeStart, Lidar.AzimuthRangeEnd);
+  }
 }
 
 void UActorBlueprintFunctionLibrary::SetGnss(

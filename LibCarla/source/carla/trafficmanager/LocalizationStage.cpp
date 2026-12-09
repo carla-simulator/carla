@@ -24,7 +24,7 @@ LocalizationStage::LocalizationStage(
   Parameters &parameters,
   std::vector<ActorId>& marked_for_removal,
   LocalizationFrame &output_array,
-  RandomGenerator &random_device)
+  UniformPRNG &random_device)
     : vehicle_id_list(vehicle_id_list),
     buffer_map(buffer_map),
     simulation_state(simulation_state),
@@ -224,8 +224,7 @@ void LocalizationStage::Update(const unsigned long index) {
       uint64_t selection_index = 0u;
       // Pseudo-randomized path selection if found more than one choice.
       if (next_waypoints.size() > 1) {
-        double r_sample = random_device.next();
-        selection_index = static_cast<uint64_t>(r_sample*next_waypoints.size()*0.01);
+        selection_index = random_device.next<uint64_t>(0, next_waypoints.size() - 1);
       } else if (next_waypoints.size() == 0) {
         if (!parameters.GetOSMMode()) {
           std::cout << "This map has dead-end roads, please change the set_open_street_map parameter to true" << std::endl;
@@ -437,6 +436,7 @@ void LocalizationStage::HandleLargeVehicleJunction(const ActorId actor_id,
 
 void LocalizationStage::RemoveActor(ActorId actor_id) {
     last_lane_change_swpt.erase(actor_id);
+    vehicles_at_junction_entrance.erase(actor_id);
     vehicles_at_junction.erase(actor_id);
     large_vehicles_at_junction_entrance.erase(actor_id);
     large_vehicles_at_junction.erase(actor_id);
@@ -444,6 +444,7 @@ void LocalizationStage::RemoveActor(ActorId actor_id) {
 
 void LocalizationStage::Reset() {
   last_lane_change_swpt.clear();
+  vehicles_at_junction_entrance.clear();
   vehicles_at_junction.clear();
   large_vehicles_at_junction_entrance.clear();
   large_vehicles_at_junction.clear();
@@ -545,12 +546,19 @@ SimpleWaypointPtr LocalizationStage::AssignLaneChange(const ActorId actor_id,
 
       // Based on what lanes are free near the obstacle,
       // find the change over point with no vehicles passing through them.
-      if (distant_right_lane_free && right_waypoint != nullptr
-          && track_traffic.GetPassingVehicles(right_waypoint->GetId()).size() == 0) {
-        change_over_point = right_waypoint;
-      } else if (distant_left_lane_free && left_waypoint != nullptr
-               && track_traffic.GetPassingVehicles(left_waypoint->GetId()).size() == 0) {
-        change_over_point = left_waypoint;
+      const bool right_lane_free = distant_right_lane_free && right_waypoint != nullptr
+          && track_traffic.GetPassingVehicles(right_waypoint->GetId()).size() == 0;
+      const bool left_lane_free = distant_left_lane_free && left_waypoint != nullptr
+          && track_traffic.GetPassingVehicles(left_waypoint->GetId()).size() == 0;
+
+      // Try the kerb side first: the right under right-hand traffic, the left under left-hand traffic.
+      const bool is_rht = current_waypoint->GetWaypoint()->IsRHT();
+      const bool kerb_lane_free = is_rht ? right_lane_free : left_lane_free;
+      const bool centre_lane_free = is_rht ? left_lane_free : right_lane_free;
+      if (kerb_lane_free) {
+        change_over_point = is_rht ? right_waypoint : left_waypoint;
+      } else if (centre_lane_free) {
+        change_over_point = is_rht ? left_waypoint : right_waypoint;
       }
     } else if (force) {
       if (direction && right_waypoint != nullptr) {
@@ -599,19 +607,23 @@ void LocalizationStage::ImportPath(Path &imported_path, Buffer &waypoint_buffer,
 
       // Choose correct path.
       if (next_waypoints.size() > 1) {
-        const float imported_road_id = imported->GetWaypoint()->GetRoadId();
+        road::RoadId imported_road_id = imported->GetWaypoint()->GetRoadId();
         float min_distance = std::numeric_limits<float>::infinity();
         for (uint64_t k = 0u; k < next_waypoints.size(); ++k) {
           SimpleWaypointPtr junction_end_point = next_waypoints.at(k);
-          while (!junction_end_point->CheckJunction()) {
-            junction_end_point = junction_end_point->GetNextWaypoint().front();
-          }
-          while (junction_end_point->CheckJunction()) {
-            junction_end_point = junction_end_point->GetNextWaypoint().front();
-          }
-          while (next_waypoints.at(k)->DistanceSquared(junction_end_point) < 50.0f) {
-            junction_end_point = junction_end_point->GetNextWaypoint().front();
-          }
+          // Moves junction_end_point one step forward. Returns false, without
+          // moving, when the branch dead-ends.
+          auto step_forward = [&junction_end_point]() {
+            const auto next = junction_end_point->GetNextWaypoint();
+            if (next.empty()) {
+              return false;
+            }
+            junction_end_point = next.front();
+            return true;
+          };
+          while (!junction_end_point->CheckJunction() && step_forward()) {}
+          while (junction_end_point->CheckJunction() && step_forward()) {}
+          while (next_waypoints.at(k)->DistanceSquared(junction_end_point) < 50.0f && step_forward()) {}
           float jep_road_id = junction_end_point->GetWaypoint()->GetRoadId();
           if (jep_road_id == imported_road_id) {
             selection_index = k;

@@ -61,6 +61,13 @@ public:
     return Weather;
   }
 
+  /// How many times ApplyWeather ran: Multi-GPU secondaries mirror every
+  /// apply, also the ones that set the same values again.
+  uint64 GetApplySerial() const
+  {
+    return ApplySerial;
+  }
+
   /// Returns whether the day night cycle is active (automatic on/off switch when changin to night mode)
   UFUNCTION(BlueprintCallable)
   const bool &GetDayNightCycle() const
@@ -80,6 +87,10 @@ public:
   /// PushWeatherToSky itself for the full runtime path.
   UFUNCTION(BlueprintCallable, Category = "Weather")
   static void ApplyWeatherToSkyActor(AActor* SkyActor, const FWeatherParameters& Weather);
+
+  /// Exposure / bloom defaults for the fields the sky's loaded camera profile
+  /// does not set (see the comment in ApplyWeatherToSkyActor).
+  static void FillSkyPostProcessFallback(class UPostProcessComponent* PostProcessComponent);
 
   /// Environment-map override for the sky light (set_sky_light_map RPC):
   /// every ASkyBase rig in World switches its sky light to the given cubemap
@@ -109,6 +120,7 @@ protected:
 private:
 
   virtual void Tick(float DeltaSeconds) override;
+  virtual void BeginPlay() override;
   virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
   void UpdateRain();
   UParticleSystemComponent* CreateRainEmitter(AActor* Owner, bool bSensor);
@@ -157,4 +169,6 @@ private:
 
   UPROPERTY(EditAnywhere, Category = "Weather")
   bool DayNightCycle = true;
+
+  uint64 ApplySerial = 0u;
 };

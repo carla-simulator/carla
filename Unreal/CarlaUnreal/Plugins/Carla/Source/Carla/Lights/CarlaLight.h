@@ -13,6 +13,7 @@
 #include <util/ue-header-guard-begin.h>
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "UObject/ObjectKey.h"
 #include <util/ue-header-guard-end.h>
 
 #include <type_traits>
@@ -200,6 +201,10 @@ public:
 
   void SetLightState(carla::rpc::LightState LightState);
 
+  /// SetLightState with the exact values (the RPC color has 8 bits per
+  /// channel): how Multi-GPU secondaries replay the primary's lights.
+  void SetLightState(float Intensity, FLinearColor Color, ELightType Type, bool bOn);
+
   FVector GetLocation() const;
 
   UFUNCTION(BlueprintPure, Category = "Carla Light")
@@ -221,12 +226,20 @@ public:
   /// that still looks like an authored UE4 value (see
   /// CarlaLightMaxAuthoredIntensity in the .cpp) by the scale registered for
   /// LightType. Shared with vehicle headlights for the same reason as above.
-  static void ScaleLightComponentIntensities(AActor* Owner, ELightType LightType);
+  /// With Converted, a component still holding the value last written for it
+  /// (recorded there) is skipped, so the conversion never applies twice.
+  static void ScaleLightComponentIntensities(AActor* Owner, ELightType LightType,
+      TMap<FObjectKey, float>* Converted = nullptr);
 
   /// The UE4->UE5 intensity conversion factor for a light type (the value of
   /// carla.Light.StreetIntensityScale or carla.Light.LegacyIntensityScale),
   /// for callers that scale blueprint-side values instead of components.
   static float GetLegacyIntensityScale(ELightType LightType);
+
+  /// Street light intensity -> lumens: authored UE4-era kilolumens (< 1000)
+  /// are scaled by carla.Light.StreetIntensityScale, legacy 6-10 M values are
+  /// divided back to lumens, anything else already is lumens.
+  static float StreetIntensityToLumens(float Intensity);
 
 private:
 
@@ -310,5 +323,11 @@ protected:
 private:
 
   void RecordLightChange() const;
+
+  // Intensity this light last wrote to each of its owner's light components
+  // (already in final units). A component still at that value is not a fresh
+  // blueprint push and must not be converted again: 0.5 became 500 lm and
+  // then 500000 lm on the next day/night change.
+  TMap<FObjectKey, float> ConvertedIntensities;
 
 };

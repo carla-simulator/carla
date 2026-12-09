@@ -80,7 +80,7 @@ def deploy_postprocess_profile(profile_name, settings):
 
     Deploys to both:
     - Source tree: {workspace}/Unreal/CarlaUnreal/Content/Carla/Config/PostProcess/
-    - Package builds found under: {workspace}/Build/Package/*/Linux/CarlaUnreal/Content/Carla/Config/PostProcess/
+    - Package builds found under: {workspace}/Build/Package/*/CarlaUnreal/Content/Carla/Config/PostProcess/
     """
     script_dir = os.path.dirname(os.path.abspath(__file__))
     workspace_path = os.path.abspath(os.path.join(script_dir, "..", ".."))
@@ -100,7 +100,7 @@ def deploy_postprocess_profile(profile_name, settings):
     if os.path.isdir(package_base):
         import glob
         for pkg_content in glob.glob(os.path.join(
-            package_base, "*", "Linux", "CarlaUnreal", "Content",
+            package_base, "*", "CarlaUnreal", "Content",
             "Carla", "Config", "PostProcess"
         )):
             target_dirs.append(pkg_content)
@@ -273,6 +273,19 @@ def generate_vlp16_blueprint(blueprint_library):
     # perfectly static objects enough for a tracker to read it as motion.
     blueprint.set_attribute("dropoff_general_rate", "0.0")
     blueprint.set_attribute("dropoff_zero_intensity", "0.0")
+
+    # Report the extended cloud's azimuth the way Autoware's LiDAR drivers do:
+    # the rotation angle, clockwise from forward in [0, 360). Autoware's ring
+    # outlier filter groups the points of a ring by the increase in azimuth
+    # from one to the next, and drops every point otherwise.
+    for key, value in (("azimuth_direction", "clockwise"),
+                       ("azimuth_range_start", "0.0"),
+                       ("azimuth_range_end", "360.0")):
+        if blueprint.has_attribute(key):
+            blueprint.set_attribute(key, value)
+        else:
+            log_warning(f"Blueprint '{blueprint.id}' has no '{key}' attribute; "
+                        "Autoware's ring outlier filter may drop the lidar points")
 
     # ROS settings
     blueprint.set_attribute("ros_name", "velodyne_top")  # frame_id

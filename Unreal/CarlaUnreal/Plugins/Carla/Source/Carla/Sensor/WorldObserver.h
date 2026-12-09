@@ -7,6 +7,11 @@
 #pragma once
 
 #include "Carla/Sensor/DataStream.h"
+#include "Carla/Sensor/WholeSnapshotBuilder.h"
+
+#include <util/disable-ue4-macros.h>
+#include <carla/sensor/s11n/DeltaSnapshotBuilder.h>
+#include <util/enable-ue4-macros.h>
 
 class UCarlaEpisode;
 
@@ -47,4 +52,8 @@ public:
 private:
 
   FDataMultiStream Stream;
+
+  FWholeSnapshotBuilder WholeBuilder;
+
+  carla::sensor::s11n::DeltaSnapshotBuilder DeltaBuilder;
 };
