@@ -53,11 +53,11 @@ private:
   /// those updates only feed the navmesh generator, so they change nothing
   /// but cost about a third of each vehicle teleport. See
   /// carla.Navigation.UpdateOctreeOnMove.
-  void ConfigureNavOctreeUpdates();
+  void ConfigureNavOctreeUpdates(const class ANavigationData *NewNavData = nullptr);
 
-  /// Whether every navigation data of this world is static (never rebuilt
-  /// at runtime), or there is no navigation system.
-  bool IsNavigationStatic() const;
+  /// Whether every navigation data of this world, NewNavData included, is
+  /// static (never rebuilt at runtime), or there is no navigation system.
+  bool IsNavigationStatic(const class ANavigationData *NewNavData) const;
 
   /// Navigation data registered or (re)built after BeginPlay may not be
   /// static: decide again.

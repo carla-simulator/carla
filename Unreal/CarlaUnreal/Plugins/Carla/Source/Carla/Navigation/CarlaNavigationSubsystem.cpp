@@ -79,32 +79,26 @@ void UCarlaNavigationSubsystem::Deinitialize()
   Super::Deinitialize();
 }
 
-void UCarlaNavigationSubsystem::OnNavDataChanged(ANavigationData * /*NavData*/)
+void UCarlaNavigationSubsystem::OnNavDataChanged(ANavigationData *NavData)
 {
-  ConfigureNavOctreeUpdates();
+  // OnNavDataRegisteredEvent fires before NavData joins NavDataSet.
+  ConfigureNavOctreeUpdates(NavData);
 }
 
-bool UCarlaNavigationSubsystem::IsNavigationStatic() const
+bool UCarlaNavigationSubsystem::IsNavigationStatic(const ANavigationData *NewNavData) const
 {
+  // True also for a static navmesh awaiting its first build, which reads the octree.
+  const auto IsRebuiltAtRuntime = [](const ANavigationData *NavData)
+  {
+    return (NavData != nullptr) && NavData->SupportsRuntimeGeneration();
+  };
   const UNavigationSystemV1 *NavSys =
       FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
-  if (NavSys == nullptr)
-  {
-    return true;
-  }
-  for (const ANavigationData *NavData : NavSys->NavDataSet)
-  {
-    // A static navmesh that still needs its first build counts as rebuilt
-    // at runtime: the build reads the octree.
-    if ((NavData != nullptr) && NavData->SupportsRuntimeGeneration())
-    {
-      return false;
-    }
-  }
-  return true;
+  return !IsRebuiltAtRuntime(NewNavData) &&
+      ((NavSys == nullptr) || !NavSys->NavDataSet.ContainsByPredicate(IsRebuiltAtRuntime));
 }
 
-void UCarlaNavigationSubsystem::ConfigureNavOctreeUpdates()
+void UCarlaNavigationSubsystem::ConfigureNavOctreeUpdates(const ANavigationData *NewNavData)
 {
   const UWorld *World = GetWorld();
   if ((World == nullptr) || !World->IsGameWorld())
@@ -112,7 +106,7 @@ void UCarlaNavigationSubsystem::ConfigureNavOctreeUpdates()
     return;
   }
   const int32 Mode = CVarUpdateNavOctreeOnMove.GetValueOnGameThread();
-  const bool bUpdate = (Mode > 0) || ((Mode < 0) && !IsNavigationStatic());
+  const bool bUpdate = (Mode > 0) || ((Mode < 0) && !IsNavigationStatic(NewNavData));
   if (bUpdate == !bDisabledNavOctreeUpdates)
   {
     return;
