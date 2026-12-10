@@ -253,7 +253,7 @@ void AHSSLidar::SimulateLidar(const float DeltaTime, bool bLockPhysics)
         const float HorizAngle =
             -HorizontalFov / 2.0f + static_cast<float>(idxPtsOneLaser) * HorizontalResolution;
 
-        if (ShootLaser(VertAngle, HorizAngle, HitResult, TraceParams, LidarBodyLocation, LidarBodyRotation)) {
+        if (ShootLaser(VertAngle, HorizAngle, HitResult, TraceParams, LidarBodyLocation, LidarBodyRotation, Description.Range)) {
           WriteDetectionAsync(idxChannel, HitResult, InverseSensorTransform, LidarBodyLocation);
         }
       };

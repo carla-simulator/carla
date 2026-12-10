@@ -66,7 +66,24 @@ protected:
 
   /// Shoot a laser ray-trace, return whether the laser hit something.
   bool ShootLaser(const float VerticalAngle, float HorizontalAngle, FHitResult &HitResult, FCollisionQueryParams& TraceParams,
-                  const FVector &LidarBodyLocation, const FRotator &LidarBodyRotation) const;
+                  const FVector &LidarBodyLocation, const FRotator &LidarBodyRotation, float Range) const;
+
+  /// Per-channel scan pattern values, or the uniform pattern's where a list is empty.
+  float GetChannelAzimuthOffset(uint32 Channel) const
+  {
+    return Description.ChannelAzimuthOffsets.IsValidIndex(Channel) ? Description.ChannelAzimuthOffsets[Channel] : 0.0f;
+  }
+  uint32 GetChannelAzimuthDivisor(uint32 Channel) const
+  {
+    return Description.ChannelAzimuthDivisors.IsValidIndex(Channel) ? uint32(FMath::Max(1, Description.ChannelAzimuthDivisors[Channel])) : 1u;
+  }
+  float GetChannelRange(uint32 Channel) const
+  {
+    return Description.ChannelRanges.IsValidIndex(Channel) ? Description.ChannelRanges[Channel] : Description.Range;
+  }
+
+  /// Drops the rays of channels that fire only at every N-th scan azimuth.
+  void ApplyChannelFiringPattern(uint32 Channels, uint32 PointsPerChannel);
 
   /// Method that allow to preprocess if the rays will be traced.
   virtual void PreprocessRays(uint32_t Channels, uint32_t MaxPointsPerChannel);
