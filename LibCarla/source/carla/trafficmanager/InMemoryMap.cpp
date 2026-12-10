@@ -306,7 +306,9 @@ namespace traffic_manager {
       return x ^ ((x ^ y) & -(x < y));
     };
 
+    // Every geodesic grid, a stretch of a road segment or a whole junction, takes its id from this counter.
     GeoGridId geodesic_grid_id_counter = -1;
+    std::unordered_map<crd::JuncId, GeoGridId> junction_grid_ids;
     for (auto &segment: segment_map) {
       auto &segment_waypoints = segment.second;
 
@@ -361,6 +363,18 @@ namespace traffic_manager {
 
       }
       segment_waypoints.back()->SetGeodesicGridId(geodesic_grid_id_counter);
+
+      // A junction is one grid, shared by all the waypoints in it.
+      for (auto &swp : segment_waypoints) {
+        const auto wpt = swp->GetWaypoint();
+        if (wpt->IsJunction()) {
+          auto it = junction_grid_ids.find(wpt->GetJunctionId());
+          if (it == junction_grid_ids.end()) {
+            it = junction_grid_ids.emplace(wpt->GetJunctionId(), ++geodesic_grid_id_counter).first;
+          }
+          swp->SetGeodesicGridId(it->second);
+        }
+      }
 
       // Adding simple waypoints to processed dense topology.
       for (auto swp: segment_waypoints) {
