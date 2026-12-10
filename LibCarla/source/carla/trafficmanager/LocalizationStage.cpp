@@ -226,10 +226,7 @@ void LocalizationStage::Update(const unsigned long index) {
       if (next_waypoints.size() > 1) {
         selection_index = random_device.next<uint64_t>(0, next_waypoints.size() - 1);
       } else if (next_waypoints.size() == 0) {
-        if (!parameters.GetOSMMode()) {
-          std::cout << "This map has dead-end roads, please change the set_open_street_map parameter to true" << std::endl;
-        }
-        marked_for_removal.push_back(actor_id);
+        MarkDeadEnd(actor_id);
         break;
       }
       SimpleWaypointPtr next_wp_selection = next_waypoints.at(selection_index);
@@ -448,6 +445,15 @@ void LocalizationStage::Reset() {
   vehicles_at_junction.clear();
   large_vehicles_at_junction_entrance.clear();
   large_vehicles_at_junction.clear();
+  dead_end_warning_printed = false;
+}
+
+void LocalizationStage::MarkDeadEnd(const ActorId actor_id) {
+  if (!parameters.GetOSMMode() && !dead_end_warning_printed) {
+    std::cout << "This map has dead-end roads, please change the set_open_street_map parameter to true" << std::endl;
+    dead_end_warning_printed = true;
+  }
+  marked_for_removal.push_back(actor_id);
 }
 
 SimpleWaypointPtr LocalizationStage::AssignLaneChange(const ActorId actor_id,
@@ -636,10 +642,7 @@ void LocalizationStage::ImportPath(Path &imported_path, Buffer &waypoint_buffer,
           }
         }
       } else if (next_waypoints.size() == 0) {
-        if (!parameters.GetOSMMode()) {
-          std::cout << "This map has dead-end roads, please change the set_open_street_map parameter to true" << std::endl;
-        }
-        marked_for_removal.push_back(actor_id);
+        MarkDeadEnd(actor_id);
         break;
       }
       SimpleWaypointPtr next_wp_selection = next_waypoints.at(selection_index);
@@ -699,10 +702,7 @@ void LocalizationStage::ImportRoute(Route &imported_actions, Buffer &waypoint_bu
           }
         }
       } else if (next_waypoints.size() == 0) {
-        if (!parameters.GetOSMMode()) {
-          std::cout << "This map has dead-end roads, please change the set_open_street_map parameter to true" << std::endl;
-        }
-        marked_for_removal.push_back(actor_id);
+        MarkDeadEnd(actor_id);
         break;
       }
 

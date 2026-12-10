@@ -117,10 +117,7 @@ ASceneCaptureSensor_WideAngleLens::ASceneCaptureSensor_WideAngleLens(const FObje
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.TickGroup = TG_PrePhysics;
 
-    using ProjectionMatrixType = std::conditional_t<
-        (bool)ERHIZBuffer::IsInverted,
-        FReversedZPerspectiveMatrix,
-        FPerspectiveMatrix>;
+    using ProjectionMatrixType = FReversedZPerspectiveMatrix;
 
     constexpr auto Deg2Rad = (PI / 180.0F);
     constexpr auto FOV = 90.0F * Deg2Rad;
@@ -742,6 +739,9 @@ void ASceneCaptureSensor_WideAngleLens::BeginPlay()
         PostProcessConfig.EnablePostProcessingEffects(bEnablePostProcessingEffects);
         FaceCapture->ShowFlags = PostProcessConfig.EngineShowFlags;
         FaceCapture->PostProcessSettings = PostProcessConfig.PostProcessSettings;
+        // Clouds only reach scene colour; with SkyLighting on, this face would capture a cloud-less sky light for every camera.
+        if (!ReadsSceneColor() && !FaceCapture->ShowFlags.SkyLighting)
+            FaceCapture->ShowFlags.SetCloud(false);
 
         // The assignment above replaces the settings the constructor put on
         // this face, auto exposure included: each face would then adapt to its

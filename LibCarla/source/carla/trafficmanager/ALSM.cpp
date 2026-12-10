@@ -66,10 +66,10 @@ void ALSM::Update() {
   for (const auto &actor_snapshot : snapshot) {
     snapshot_ids.push_back(actor_snapshot.id);
   }
-  ActorList world_actors = world.GetActors(snapshot_ids);
+  const ActorIdSet current_actors(snapshot_ids.begin(), snapshot_ids.end());
 
   // Find destroyed actors and perform clean up.
-  const ALSM::DestroyeddActors destroyed_actors = IdentifyDestroyedActors(world_actors);
+  const ALSM::DestroyeddActors destroyed_actors = IdentifyDestroyedActors(current_actors);
 
   const ActorIdSet &destroyed_registered = destroyed_actors.first;
   for (const auto &deletion_id: destroyed_registered) {
@@ -99,7 +99,19 @@ void ALSM::Update() {
   }
 
   // Scan for new unregistered actors.
-  IdentifyNewActors(world_actors);
+  // Actor objects are costly: build them only for unchecked or untracked ids.
+  std::vector<ActorId> unknown_ids;
+  for (const ActorId actor_id : snapshot_ids) {
+    if ((hero_actors.find(actor_id) == hero_actors.end()
+         && non_hero_actors.find(actor_id) == non_hero_actors.end())
+        || (unregistered_actors.find(actor_id) == unregistered_actors.end()
+            && !registered_vehicles.Contains(actor_id))) {
+      unknown_ids.push_back(actor_id);
+    }
+  }
+  if (!unknown_ids.empty()) {
+    IdentifyNewActors(world.GetActors(unknown_ids));
+  }
 
   // Update dynamic state and static attributes for all registered vehicles.
   ALSM::IdleInfo max_idle_time = std::make_pair(0u, current_timestamp.elapsed_seconds);
@@ -120,8 +132,9 @@ void ALSM::Update() {
       registered_vehicles.Destroy(actor_id);
       RemoveActor(actor_id, true);
     }
-    marked_for_removal.clear();
   }
+  // Clear the marks every step, otherwise they grow without bound outside OSM mode.
+  marked_for_removal.clear();
 
   // Update dynamic state and static attributes for unregistered actors.
   UpdateUnregisteredActorsData();
@@ -133,14 +146,17 @@ void ALSM::IdentifyNewActors(const ActorList &actor_list) {
     ActorId actor_id = actor->GetId();
     // Identify any new hero vehicle
     if (actor->GetTypeId().front() == 'v') {
-     if (hero_actors.size() == 0u || hero_actors.find(actor_id) == hero_actors.end()) {
-      for (auto&& attribute: actor->GetAttributes()) {
-        if (attribute.GetId() == "role_name" && attribute.GetValue() == "hero") {
-          hero_actors.insert({actor_id, actor});
+      if (hero_actors.size() == 0u || hero_actors.find(actor_id) == hero_actors.end()) {
+        for (auto&& attribute: actor->GetAttributes()) {
+          if (attribute.GetId() == "role_name" && attribute.GetValue() == "hero") {
+            hero_actors.insert({actor_id, actor});
+          }
         }
       }
     }
-  }
+    if (hero_actors.find(actor_id) == hero_actors.end()) {
+      non_hero_actors.insert(actor_id);
+    }
     if (!registered_vehicles.Contains(actor_id)
         && unregistered_actors.find(actor_id) == unregistered_actors.end()) {
 
@@ -149,17 +165,11 @@ void ALSM::IdentifyNewActors(const ActorList &actor_list) {
   }
 }
 
-ALSM::DestroyeddActors ALSM::IdentifyDestroyedActors(const ActorList &actor_list) {
+ALSM::DestroyeddActors ALSM::IdentifyDestroyedActors(const ActorIdSet &current_actors) {
 
   ALSM::DestroyeddActors destroyed_actors;
   ActorIdSet &deleted_registered = destroyed_actors.first;
   ActorIdSet &deleted_unregistered = destroyed_actors.second;
-
-  // Building hash set of actors present in current frame.
-  ActorIdSet current_actors;
-  for  (auto iter = actor_list->begin(); iter != actor_list->end(); ++iter) {
-    current_actors.insert((*iter)->GetId());
-  }
 
   // Searching for destroyed registered actors.
   // The TM's client can be a frame behind the client that spawned a vehicle: ask the vehicle before dropping it.
@@ -412,6 +422,8 @@ bool ALSM::IsVehicleStuck(const ActorId& actor_id) {
 
 void ALSM::AddActor(const Actor actor) {
   const ActorId actor_id = actor->GetId();
+  // A reused id (replayer) may now be a hero: check the role again.
+  non_hero_actors.erase(actor_id);
   for (auto &&attribute : actor->GetAttributes()) {
     if (attribute.GetId() != "base_type") {
       continue;
@@ -454,6 +466,7 @@ void ALSM::RemoveActor(const ActorId actor_id, const bool registered_actor) {
     hero_actors.erase(actor_id);
   }
 
+  non_hero_actors.erase(actor_id);
   track_traffic.DeleteActor(actor_id);
   simulation_state.RemoveActor(actor_id);
 }
@@ -462,6 +475,7 @@ void ALSM::Reset() {
   unregistered_actors.clear();
   idle_time.clear();
   hero_actors.clear();
+  non_hero_actors.clear();
   elapsed_last_actor_destruction = 0.0;
   current_timestamp = world.GetSnapshot().GetTimestamp();
 }

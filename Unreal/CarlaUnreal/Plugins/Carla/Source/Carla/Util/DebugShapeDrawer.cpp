@@ -182,7 +182,8 @@ struct FShapeVisitor
     }
     FVector Location = FVector(Str.location);
     ACarlaHUD *Hud = Cast<ACarlaHUD>(PlayerController->GetHUD());
-    Hud->AddHUDString(carla::rpc::ToFString(Str.text), Location, Color.QuantizeRound(), LifeTime);
+    Hud->AddHUDString(carla::rpc::ToFString(Str.text), Location,
+        Color.QuantizeRound(), LifeTime, Str.draw_shadow);
   }
 
 private:

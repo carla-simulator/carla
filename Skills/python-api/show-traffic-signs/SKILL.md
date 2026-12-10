@@ -58,8 +58,7 @@ python3 scripts/signs.py draw --near=-47,20,0 --radius 40 --lights   # around a 
 python3 scripts/signs.py draw --color 255,255,255 --no-labels  # one colour, no text
 ```
 
-Colours by kind: speed limit orange, stop red, yield yellow, traffic light
-cyan, unknown grey. `--color r,g,b` draws all of them in one colour.
+Colours by kind: speed limit orange, stop red, yield yellow, traffic light cyan, unknown grey, and the check boxes of stops and yields purple. `--color r,g,b` draws all of them in one colour.
 
 ### Verify
 
@@ -70,6 +69,7 @@ Light trigger boxes coincide with the stop lines that control-traffic-lights `dr
 
 ## Gotchas
 
+- **Stops and yields have check boxes too.** `get_check_volumes()` returns the boxes they lay along the crossing junction lanes, where they watch for traffic; `draw` outlines them thinner, in purple, without a link, and `list` counts them.
 - **`trigger_volume` is deprecated and holds one box.** It is only a sign's first box, in the sign's frame, so a light over three lanes shows one; `get_trigger_volumes()` returns them all in world coordinates. The script falls back to `trigger_volume` on a server without `get_trigger_volumes()`, drawn at `transform.transform(location)` with the actor's rotation.
 - **`carla.Transform.transform()` rewrites its argument in place** as well as
   returning the result. Transform a copy: transforming the live attribute twice
