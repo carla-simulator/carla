@@ -68,8 +68,7 @@ protected:
   bool ShootLaser(const float VerticalAngle, float HorizontalAngle, FHitResult &HitResult, FCollisionQueryParams& TraceParams,
                   const FVector &LidarBodyLocation, const FRotator &LidarBodyRotation, float Range) const;
 
-  /// Per-channel scan pattern (FLidarDescription::Channel*), with the uniform
-  /// pattern's values where a list is empty.
+  /// Per-channel scan pattern values, or the uniform pattern's where a list is empty.
   float GetChannelAzimuthOffset(uint32 Channel) const
   {
     return Description.ChannelAzimuthOffsets.IsValidIndex(Channel) ? Description.ChannelAzimuthOffsets[Channel] : 0.0f;

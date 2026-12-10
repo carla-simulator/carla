@@ -1590,8 +1590,7 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
   AzimuthRangeEnd.Id = TEXT("azimuth_range_end");
   AzimuthRangeEnd.Type = EActorAttributeType::Float;
   AzimuthRangeEnd.RecommendedValues = {TEXT("180.0")};
-  // Per-channel scan pattern of a real sensor: comma-separated lists with one
-  // entry per channel (empty = the uniform pattern from upper/lower_fov and range).
+  // Per-channel scan pattern: comma-separated, one entry per channel, empty = uniform.
   auto MakeChannelList = [](const TCHAR *ListId)
   {
     FActorVariation Variation;
@@ -2645,8 +2644,7 @@ void UActorBlueprintFunctionLibrary::SetLidar(
   Lidar.HorizontalResolution =
       RetrieveActorAttributeToFloat("horizontal_resolution", Description.Variations, Lidar.HorizontalResolution);
   {
-    // Each list is empty or has one number per channel; any other list is
-    // ignored with a warning, and the uniform pattern is used instead.
+    // A list that is not empty and not one number per channel is ignored with a warning.
     auto ParseChannelList = [&](const TCHAR *ListId, TArray<float> &Out) -> bool
     {
       Out.Reset();
