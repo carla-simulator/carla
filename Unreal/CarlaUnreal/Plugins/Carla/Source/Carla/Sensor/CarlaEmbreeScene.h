@@ -28,16 +28,7 @@ struct FHitResult;
 
 namespace Chaos { class FImplicitObject; }
 
-/// A copy of the physics scene's query geometry in Embree, so ray-cast
-/// sensors can trace it with Embree instead of Chaos scene queries.
-///
-/// It holds the shapes a single-hit, complex trace on the sensor trace channel
-/// would test (the same filter Chaos applies), as instances of per-geometry
-/// BVHs: static shapes in one top-level scene built when the static set
-/// changes, and movable shapes in a second one rebuilt every Update().
-///
-/// Update() runs on the game thread; Raycast() may then run on any number of
-/// threads until the next Update().
+/// Embree copy of the LiDAR query geometry; Update() on the game thread, then Raycast() from any thread.
 class CARLA_API FCarlaEmbreeScene
 {
 public:
@@ -53,8 +44,7 @@ public:
   /// Re-reads the movable shapes, and the static ones if their set changed.
   void Update(UWorld &World);
 
-  /// Single closest hit between Start and End (cm). Fills ImpactPoint,
-  /// ImpactNormal, Location, Normal, Distance, Component and the hit actor.
+  /// Closest hit between Start and End (cm), filling the FHitResult fields the LiDARs read.
   bool Raycast(const FVector &Start, const FVector &End, FHitResult &OutHit) const;
 
   /// Rays traced together by RaycastPacket.
@@ -63,9 +53,7 @@ public:
   /// Whether RaycastPacket traces natively in packets (else it loops).
   bool SupportsPackets() const { return bNativePackets; }
 
-  /// Closest hits of up to PacketSize rays sharing Start, as Raycast would
-  /// find them one by one. Rays with Valid[i] false are skipped. Returns a
-  /// bit per ray that hit, filling OutHits for those.
+  /// Raycast for up to PacketSize rays from Start, skipping !Valid[i]; returns a bit per hit.
   uint32 RaycastPacket(const FVector &Start, const FVector *Ends, const bool *Valid, uint32 Count, FHitResult *OutHits) const;
 
   struct FStats
@@ -115,8 +103,7 @@ private:
 
   RTCScene DynamicTop = nullptr;
   TArray<FInstance> DynamicInstances;
-  /// The BVH of each dynamic instance, by geometry id: when a tick yields the
-  /// same list the instances are only moved instead of recreated.
+  /// BVH of each dynamic instance; an unchanged list only moves the instances.
   TArray<RTCScene> DynamicBlas;
 
   CarlaLidarQueryGeometry::FCollector Collector;

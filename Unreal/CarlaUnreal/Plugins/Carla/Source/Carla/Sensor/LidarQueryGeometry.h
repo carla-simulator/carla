@@ -16,9 +16,7 @@ class UPrimitiveComponent;
 
 namespace Chaos { class FImplicitObject; }
 
-/// The physics shapes a ray-cast LiDAR trace can hit, read from the
-/// game-thread scene query structure, for ray tracers that keep their own
-/// copy of that geometry (the CPU / GPU ray backends).
+/// The physics shapes a LiDAR trace can hit, for ray backends that keep their own copy.
 namespace CarlaLidarQueryGeometry
 {
   /// One unscaled, uninstanced leaf geometry placed in the world.
@@ -42,13 +40,7 @@ namespace CarlaLidarQueryGeometry
     double CollectMs = 0.0;
   };
 
-  /// Collects the shapes a single-hit, complex trace on the LiDAR trace
-  /// channel would test (the same filter Chaos applies).
-  ///
-  /// Movable bodies are enumerated every call from the dynamic substructures
-  /// of the acceleration collection; static bodies only every
-  /// carla.Lidar.StaticCheckInterval calls, and their shapes are
-  /// returned only when the static set changed. Game thread.
+  /// Collects the shapes the LiDAR trace would test, on the game thread; static ones only when they change.
   class CARLA_API FCollector
   {
   public:
@@ -63,12 +55,9 @@ namespace CarlaLidarQueryGeometry
     bool bHasStatic = false;
   };
 
-  /// Triangles of an unscaled, uninstanced leaf geometry in its local frame.
-  /// Capsules and spheres are tessellated (chord error 0.9% of the radius).
+  /// Triangles of a leaf geometry in its local frame (capsules and spheres tessellated).
   CARLA_API bool Triangulate(const Chaos::FImplicitObject &Concrete, TArray<FVector3f> &V, TArray<uint32> &I);
 
-  /// Whether Chaos ignores hits on the back faces of this geometry
-  /// (single-sided triangle meshes): a hit is a back face when
-  /// dot(RayDir, (B - A) x (C - A)) > 0 in the geometry's frame.
+  /// Whether Chaos ignores back-face hits on this geometry (single-sided triangle meshes).
   CARLA_API bool CullsBackFaces(const Chaos::FImplicitObject &Concrete);
 }

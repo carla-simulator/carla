@@ -57,8 +57,7 @@ public:
   /// Whether this sensor traces with Embree (attribute ray_backend).
   bool UsesEmbree() const { return Description.RayBackend == TEXT("embree"); }
 
-  /// The Embree scene ShootLaser traces this tick, or nullptr for Chaos.
-  /// Set by UCarlaLidarSubsystem on the game thread before simulating.
+  /// Embree scene to trace this tick, or nullptr for Chaos; set by UCarlaLidarSubsystem.
   void SetEmbreeScene(const class FCarlaEmbreeScene *Scene) { EmbreeScene = Scene; }
 
 protected:
@@ -80,10 +79,7 @@ protected:
   FVector ComputeLaserEnd(const float VerticalAngle, const float HorizontalAngle,
                           const FVector &LidarBodyLocation, const FRotator &LidarBodyRotation, float Range) const;
 
-  /// Traces the NumPoints lasers of one channel, HorizontalAngleOf(i) giving
-  /// laser i's azimuth, and writes the detections in point order. Rays the
-  /// preprocessing dropped are skipped. With the Embree backend the rays are
-  /// traced in packets.
+  /// Traces one channel's rays (azimuth HorizontalAngleOf(i)), skipping dropped ones; Embree uses packets.
   template <typename AngleFn>
   void TraceChannel(uint32 Channel, uint32 NumPoints, AngleFn &&HorizontalAngleOf,
                     const FTransform &InverseSensorTransform, const FVector &LidarBodyLocation,

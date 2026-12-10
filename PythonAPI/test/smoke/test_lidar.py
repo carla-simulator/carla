@@ -673,8 +673,7 @@ class TestLidarRayBackends(SyncSmokeTest):
     ]
 
     def record(self, bp_id, attributes, vehicle_transform):
-        """Spawns a Chaos and an Embree LiDAR at the same pose, behind a vehicle, and returns both one's frames as
-        (per-channel counts, raw data)."""
+        """Returns the (per-channel counts, raw data) frames of a Chaos and an Embree LiDAR behind the vehicle."""
         behind = vehicle_transform.transform(carla.Location(x=-8.0, z=1.5))
         tranf = carla.Transform(behind, vehicle_transform.rotation)
         lidars = []

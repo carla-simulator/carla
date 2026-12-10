@@ -1589,8 +1589,7 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
   AzimuthRangeEnd.Id = TEXT("azimuth_range_end");
   AzimuthRangeEnd.Type = EActorAttributeType::Float;
   AzimuthRangeEnd.RecommendedValues = {TEXT("180.0")};
-  // Which engine traces the rays: Chaos scene queries, or a ray tracer on a
-  // copy of the same query geometry (experimental).
+  // Ray engine: Chaos scene queries, or Embree on a copy of the query geometry (experimental).
   FActorVariation RayBackend;
   RayBackend.Id = TEXT("ray_backend");
   RayBackend.Type = EActorAttributeType::String;

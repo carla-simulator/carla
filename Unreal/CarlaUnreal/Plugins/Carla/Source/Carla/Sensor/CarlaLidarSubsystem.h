@@ -59,7 +59,6 @@ private:
 
   FGraphEventRef LidarSimulationTask;
 
-  /// Embree copy of the query geometry, built on first use by a LiDAR with
-  /// ray_backend = "embree" and updated on the game thread each tick.
+  /// Embree scene, built when a LiDAR first uses ray_backend "embree".
   TSharedPtr<FCarlaEmbreeScene> EmbreeScene;
 };

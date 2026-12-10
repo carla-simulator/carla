@@ -90,8 +90,7 @@ void UCarlaLidarSubsystem::StartLidarSimulations(UWorld *World, [[maybe_unused]]
     return;
   }
 
-  // Bring the Embree copy of the query geometry up to date before any LiDAR
-  // traces it; the task only reads it.
+  // Update the Embree scene before the LiDAR task, which only reads it.
   const bool bAnyEmbree = LidarsToSimulate.ContainsByPredicate(
       [](const ARayCastSemanticLidar *Lidar) { return Lidar->UsesEmbree(); });
   if (bAnyEmbree && FCarlaEmbreeScene::IsSupported())

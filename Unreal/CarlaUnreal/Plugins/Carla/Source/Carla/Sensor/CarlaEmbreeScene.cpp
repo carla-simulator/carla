@@ -53,8 +53,7 @@ namespace
 
   void SetInstanceTransform(RTCGeometry Geometry, const FTransform &Transform)
   {
-    // UE transforms row vectors (p' = p * M); Embree's column-major 3x4 takes
-    // the basis vectors and the translation as its columns, which are M's rows.
+    // UE uses row vectors (p' = p * M), so M's rows are the columns of Embree's 3x4.
     const FMatrix M = Transform.ToMatrixWithScale();
     const float Xfm[12] = {
         float(M.M[0][0]), float(M.M[0][1]), float(M.M[0][2]),
@@ -64,10 +63,7 @@ namespace
     rtcSetGeometryTransform(Geometry, 0, RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR, Xfm);
   }
 
-  /// Chaos skips the back faces of a single-sided triangle mesh
-  /// (FTriangleMeshRaycastVisitor: dot(Dir, (B - A) x (C - A)) > 0). Embree's
-  /// Ng is the same (B - A) x (C - A), and in a filter function both the ray
-  /// and Ng are in the instanced geometry's frame, as Chaos tests them.
+  /// Drops back-face hits like FTriangleMeshRaycastVisitor: dot(Dir, Ng) > 0, in the geometry's frame.
   void CullBackFaces(const RTCFilterFunctionNArguments *Args)
   {
     for (unsigned int I = 0; I < Args->N; ++I)
@@ -254,8 +250,7 @@ void FCarlaEmbreeScene::Update(UWorld &World)
   }
 
   const double DynamicStart = FPlatformTime::Seconds();
-  // Same instanced BVHs in the same order as last tick (the usual case: the
-  // same vehicles and walkers, moved): update the transforms in place.
+  // Same BVHs in the same order as last tick: only move the instances.
   TArray<RTCScene> NewDynamicBlas;
   NewDynamicBlas.Reserve(Collected.Dynamic.Num());
   for (const CarlaLidarQueryGeometry::FLeaf &Leaf : Collected.Dynamic)
@@ -317,8 +312,7 @@ bool FCarlaEmbreeScene::FillHit(const FVector &Start, const FVector &End, const 
   }
   const FInstance &Instance = Instances[InstId];
 
-  // Ng is in the instanced geometry's frame: apply the inverse transpose of
-  // the instance transform (rotation times inverse scale).
+  // Ng is in the geometry's frame: apply the instance's inverse transpose.
   FVector Normal = FVector(Instance.Rotation.RotateVector(LocalNormal * Instance.InvScale)).GetSafeNormal();
   if (FVector::DotProduct(Normal, Dir) > 0.0)
   {
@@ -440,8 +434,7 @@ uint32 FCarlaEmbreeScene::RaycastPacket(const FVector &Start, const FVector *End
   rtcInitIntersectArguments(&Args);
   Args.flags = RTC_RAY_QUERY_FLAG_COHERENT;
 
-  // Static scene first; the dynamic one is then traced only up to the static
-  // hits (tfar keeps the static distance), as Raycast does.
+  // Static scene first, then the dynamic one up to the static hits (tfar), as in Raycast.
   rtcIntersect8(ValidMask, StaticTop, &Packet, &Args);
   uint32 StaticInst[PacketSize];
   FVector3f StaticNg[PacketSize];

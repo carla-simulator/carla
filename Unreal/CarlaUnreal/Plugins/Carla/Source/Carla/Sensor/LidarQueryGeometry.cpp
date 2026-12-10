@@ -70,8 +70,7 @@ namespace
   };
 
 
-  /// The query filter of the lidars' trace: single hit, complex, sensor
-  /// trace channel, default responses (RayCastSemanticLidar::ShootLaser).
+  /// The query filter of RayCastSemanticLidar::ShootLaser's trace.
   Chaos::Filter::FQueryFilterData MakeLidarQueryFilter()
   {
     FCollisionQueryParams Params(FName(TEXT("Laser_Trace")), true);
@@ -82,9 +81,7 @@ namespace
         Params, FCollisionObjectQueryParams::DefaultObjectQueryParam, /*bMultitrace=*/false);
   }
 
-  /// FCollisionQueryFilterCallback::PreFilterImp for a single-hit trace with
-  /// no ignored actors: the shape must be query-enabled, share the trace's
-  /// complexity flag, and block the trace channel.
+  /// FCollisionQueryFilterCallback::PreFilterImp for a single-hit trace with no ignored actors.
   bool ShapeBlocksTrace(const Chaos::FPerShapeData &Shape, const Chaos::Filter::FQueryFilterData &QueryFilter)
   {
     if (!Shape.GetQueryEnabled())
@@ -152,8 +149,7 @@ namespace
     I.Append({A, B, C, A, C, D});
   }
 
-  /// A capsule from A to B (a sphere when A == B), tessellated. The chord
-  /// error is Radius * (1 - cos(pi / Segments)), 0.9% of the radius.
+  /// Tessellated capsule from A to B (a sphere when A == B), chord error 0.9% of the radius.
   void AddCapsule(const FVector3f &A, const FVector3f &B, float Radius, TArray<FVector3f> &V, TArray<uint32> &I)
   {
     constexpr int32 Segments = 24;
@@ -323,8 +319,7 @@ void FCollector::Collect(UWorld &World, FCollectResult &Out)
     }
   };
 
-  // Static shapes only change with streaming or spawned props, so they are
-  // enumerated every StaticCheckInterval calls; movable ones every call.
+  // Static shapes change rarely, so they are enumerated every StaticCheckInterval calls.
   const bool bCheckStatic = !bHasStatic ||
       ++TicksSinceStaticCheck >= FMath::Max(1, CVarLidarStaticCheckInterval.GetValueOnGameThread());
   if (bCheckStatic)
@@ -342,8 +337,7 @@ void FCollector::Collect(UWorld &World, FCollectResult &Out)
   bool bStaticEnumerated = false;
   if (Collection != nullptr && !bCheckStatic)
   {
-    // Static bodies live in the Default (and DefaultQueryOnly) substructures
-    // of each bucket when p.Chaos.AccelerationStructureSplitStaticDynamic is on.
+    // With p.Chaos.AccelerationStructureSplitStaticDynamic, static bodies are in the Default substructures.
     for (const Chaos::FSpatialAccelerationIdx Idx : Collection->GetAllSpatialIndices())
     {
       const auto Inner = static_cast<Chaos::ESpatialAccelerationCollectionBucketInnerIndex>(Idx.InnerIdx);
