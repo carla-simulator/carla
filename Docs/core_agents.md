@@ -21,20 +21,17 @@ Any of the three can be configured through its constructor and methods, or subcl
 
 ## Use the provided agents
 
-__1.__ Import the agent class you want to use. The agents live in `PythonAPI/carla/agents`, which the `carla` wheel does not install, so put it on the path first — this is what `automatic_control.py` does. They also need `networkx` and `shapely`.
+__1.__ Import the agent class you want to use. The `carla` wheel installs the agents as the top-level package `carla_agents`, with their NumPy, NetworkX and Shapely dependencies. Scripts that run from a CARLA source tree import the same code as `agents` by putting `PythonAPI/carla` on the path, as `automatic_control.py` does.
 
 ```py
-import sys
-sys.path.append('<CARLA>/PythonAPI/carla')
-
 # To import a basic agent
-from agents.navigation.basic_agent import BasicAgent
+from carla_agents.navigation.basic_agent import BasicAgent
 
 # To import a behavior agent
-from agents.navigation.behavior_agent import BehaviorAgent
+from carla_agents.navigation.behavior_agent import BehaviorAgent
 
 # To import a constant velocity agent
-from agents.navigation.constant_velocity_agent import ConstantVelocityAgent
+from carla_agents.navigation.constant_velocity_agent import ConstantVelocityAgent
 ```
 
 __2.__ Any vehicle can be turned into an agent. [Spawn a vehicle](core_actors.md#spawning) and pass it as an argument to the agent class to instantiate it:
@@ -209,7 +206,7 @@ Find an example of a minimal layout of a custom agent below:
 ```py
 import carla
 
-from agents.navigation.basic_agent import BasicAgent
+from carla_agents.navigation.basic_agent import BasicAgent
 
 class CustomAgent(BasicAgent):
     def __init__(self, vehicle, target_speed=20, opt_dict={}):
