@@ -512,13 +512,13 @@
         - param_name: base_json_path
           type: str
           doc: >
-            Directory the template paths are relative to, e.g. Chrono's `data/vehicle` folder (`/home/user/carla/Build/Release/Chrono/install/share/chrono/data/vehicle/`; the final `/` character is required). Empty selects `Co-Simulation/Chrono/Vehicles/` in the source tree the server was built from, which holds the sedan templates.
+            Directory the template paths are relative to, e.g. Chrono's `data/vehicle` folder (`/home/user/carla/Build/Release/Chrono/install/share/chrono/data/vehicle/`; the final `/` character is required). Empty selects the sedan templates in `Co-Simulation/Chrono/Vehicles/` on the server: in the source tree it was built from, or at the root of a package.
       doc: >
         Enables Chrono physics on a spawned vehicle.
       note: >
         Ensure that the CARLA server was built with `-DENABLE_CHRONO=ON`. You will not be able to use Chrono physics without it. Raises `RuntimeError` when Chrono cannot be enabled (a server built without Chrono, a template that is missing or that Chrono rejects); the vehicle then keeps its current physics.
       warning: >
-        Collisions are not supported. When a collision is detected, or the Chrono simulation diverges, physics will revert to the default CARLA physics; this is only reported in the server log.
+        Collisions are not supported. When a collision is detected, or the Chrono simulation diverges, physics will revert to the default CARLA physics; this is only reported in the server log. `set_transform` restarts Chrono at the new pose, with the vehicle at rest.
      # -------------------------------------- 
     - def_name: restore_default_physics
       doc: >

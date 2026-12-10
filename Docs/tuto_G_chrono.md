@@ -21,7 +21,7 @@ This guide outlines what Chrono is, how to use it in CARLA, and the limitations 
 To use the Chrono integration for vehicle Physics in CARLA, you must first build or launch the server with a build flag and then use the PythonAPI to enable Chrono for a vehicle spawned in the CARLA simulation.
 
 !!! note
-    The CARLA-Chrono integration is compatible with **Chrono version 6**. Ensure that your Chrono installation is compatible before starting. 
+    The CARLA-Chrono integration targets **Chrono 10.0.0**, which the build fetches and compiles. A Chrono checkout of your own must be that version.
 
 ### Configuring the server
 
@@ -67,7 +67,7 @@ Chrono physics is enabled using the `enable_chrono_physics` method available thr
   Both paths are relative to `base_path`. The engine and transmission files themselves use Chrono's own `Engine` and `Transmission` template formats.
 
 !!! Important
-    Every template is checked before Chrono takes over the vehicle. A path that does not exist, a file that is not valid JSON, or a template of the wrong `Type` (an engine passed as the tire, say) makes `enable_chrono_physics` raise `RuntimeError` with the reason, and the vehicle keeps its current physics. Called without template arguments, it uses the sedan templates under `Co-Simulation/Chrono/Vehicles/`.
+    Every template is checked before Chrono takes over the vehicle. A path that does not exist, a file that is not valid JSON, or a template of the wrong `Type` (an engine passed as the tire, say) makes `enable_chrono_physics` raise `RuntimeError` with the reason, and the vehicle keeps its current physics. Called without template arguments, it uses the sedan templates under `Co-Simulation/Chrono/Vehicles/` on the server: those of the source tree the server was built from, or those shipped at the root of a package.
 
 A default implementation for a sedan is provided in `Co-Simulation/Chrono/Vehicles/sedan/`. Only its JSON templates are needed: Unreal renders the vehicle, so CARLA does not load the meshes a Chrono template references. More example templates for other vehicles are available in `Build/Release/Chrono/install/share/chrono/data/vehicle`. Read the Project Chrono [documentation](https://api.projectchrono.org/manual_vehicle.html) to find out more about their vehicle examples and how to create templates.
 
@@ -76,6 +76,11 @@ See below for an example of how to enable Chrono physics:
 ```python
     # Spawn your vehicle
     vehicle = world.spawn_actor(bp, spawn_point)
+
+    # Enable Chrono physics with the server's sedan templates
+    vehicle.enable_chrono_physics()
+
+    # Or with templates of your own. base_path is a path on the server's machine.
 
     # Set the base path
     base_path = "/path/to/carla/Co-Simulation/Chrono/Vehicles/"
@@ -91,10 +96,14 @@ See below for an example of how to enable Chrono physics:
     vehicle.enable_chrono_physics(5000, 0.002, vehicle_json, powertrain_json, tire_json, base_path)
 ```
 
-You can try the Chrono physics integration using the example script `manual_control_chrono.py` found in `PythonAPI/examples`. After running the script, press `Ctrl + o` to enable Chrono.
+You can try the Chrono physics integration with `PythonAPI/examples/manual_control.py`: press `Ctrl + o` to enable or disable Chrono on the vehicle you drive.
 
 ---
 
 ### Limitations
 
-This integration does not support collisions. __When a collision occurs, the vehicle will revert to CARLA default physics.__
+This integration does not support collisions. __When a collision occurs, the vehicle will revert to CARLA default physics.__ Ground under a wheel and obstacles no taller than a curb (15 cm) are driven over, not treated as collisions.
+
+- __Teleporting:__ `set_transform` on a Chrono vehicle restarts Chrono at the new pose with the vehicle at rest.
+- __Divergence:__ if the Chrono simulation diverges (a non-finite pose, or a speed or jump no vehicle can reach), the vehicle reverts to the default physics at rest and the server logs a warning.
+- __Cost:__ each Chrono vehicle adds about 13 ms of server time per 0.05 s tick with the default substeps (25 steps of 0.002 s), against about 2 ms on the default physics (Town10HD_Opt, a 16-thread desktop CPU). The cost grows with the number of substeps: size `max_substep_delta_time` and the number of Chrono vehicles to the frame rate you need.
