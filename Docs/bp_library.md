@@ -1621,6 +1621,10 @@ Sensors attachable to an actor. Each one is documented in [Sensors reference](re
 | Attribute | Type | Default | Values | Modifiable |
 | --- | --- | --- | --- | --- |
 | `atmosphere_attenuation_rate` | Float | `0.004` | `0.004` | yes |
+| `channel_azimuth_divisors` | String | `""` | `` | yes |
+| `channel_azimuth_offsets` | String | `""` | `` | yes |
+| `channel_elevations` | String | `""` | `` | yes |
+| `channel_ranges` | String | `""` | `` | yes |
 | `channels` | Int | `64` | `64` | yes |
 | `dropoff_general_rate` | Float | `0.45` | `0.45` | yes |
 | `dropoff_intensity_limit` | Float | `0.8` | `0.8` | yes |
@@ -1642,6 +1646,10 @@ Sensors attachable to an actor. Each one is documented in [Sensors reference](re
 
 | Attribute | Type | Default | Values | Modifiable |
 | --- | --- | --- | --- | --- |
+| `channel_azimuth_divisors` | String | `""` | `` | yes |
+| `channel_azimuth_offsets` | String | `""` | `` | yes |
+| `channel_elevations` | String | `""` | `` | yes |
+| `channel_ranges` | String | `""` | `` | yes |
 | `channels` | Int | `64` | `64` | yes |
 | `horizontal_fov` | Float | `360` | `360.0` | yes |
 | `lower_fov` | Float | `-30` | `-30.0` | yes |

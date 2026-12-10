@@ -338,6 +338,10 @@ The rotation of the LIDAR can be tuned to cover a specific angle on every simula
 | `azimuth_direction` | str   | counterclockwise | Direction, seen from above, in which the `azimuth` field of the ROS 2 extended (Autoware XYZIRCAEDT) point cloud grows: `counterclockwise` or `clockwise`. Zero is the sensor's forward axis. All LiDAR blueprints accept these three attributes. |
 | `azimuth_range_start` | float | -180.0 | Start, in degrees, of the interval that `azimuth` is reported in. |
 | `azimuth_range_end` | float | 180.0 | End, in degrees, of that interval. It must be 360 degrees after `azimuth_range_start`, otherwise both keep their defaults. The defaults give `atan2(y, x)` in the ROS frame. Autoware's LiDAR drivers report `clockwise` in [0, 360). |
+| `channel_elevations` | str | "" | Per-channel scan pattern of a real sensor, in channel order: one comma-separated angle in degrees per channel, replacing the evenly spaced `upper_fov` to `lower_fov` angles. These four lists are each either empty or exactly one entry per channel; any other list is ignored with a warning in the server log. |
+| `channel_azimuth_offsets` | str | "" | Horizontal offset of each channel in degrees, added to the scan azimuth. |
+| `channel_azimuth_divisors` | str | "" | A whole number of at least 1 per channel: a channel with N fires at every N-th scan azimuth, for sensors whose channels have different horizontal resolutions. 1 fires at every azimuth. |
+| `channel_ranges` | str | "" | Maximum range of each channel in meters, replacing `range`. |
 
 
 
@@ -925,6 +929,7 @@ __2.__ Run the simulation using `python3 PythonAPI/util/config.py --fps 10`.
 | `azimuth_direction` | str | counterclockwise | Same as for `sensor.lidar.ray_cast`. Applies to ROS 2 layouts with an `azimuth` field; this sensor's current ROS 2 layout has none, so it is accepted for consistency and has no effect yet. |
 | `azimuth_range_start` | float | -180.0 | Same as for `sensor.lidar.ray_cast` (see `azimuth_direction`). |
 | `azimuth_range_end` | float | 180.0 | Same as for `sensor.lidar.ray_cast` (see `azimuth_direction`). |
+| `channel_elevations`, `channel_azimuth_offsets`, `channel_azimuth_divisors`, `channel_ranges` | str | "" | Per-channel scan pattern, the same as for `sensor.lidar.ray_cast`. |
 
 
 

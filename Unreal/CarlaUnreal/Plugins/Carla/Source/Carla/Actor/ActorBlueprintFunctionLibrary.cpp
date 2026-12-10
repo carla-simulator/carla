@@ -22,6 +22,7 @@
 #include "Carla/Util/ScopedStack.h"
 #include "BlueprintLibary/PostProcessJsonUtils.h"
 #include "Engine/StaticMeshActor.h"
+#include "Misc/DefaultValueHelper.h"
 
 #include <algorithm>
 #include <limits>
@@ -1589,6 +1590,21 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
   AzimuthRangeEnd.Id = TEXT("azimuth_range_end");
   AzimuthRangeEnd.Type = EActorAttributeType::Float;
   AzimuthRangeEnd.RecommendedValues = {TEXT("180.0")};
+  // Per-channel scan pattern of a real sensor: comma-separated lists with one
+  // entry per channel (empty = the uniform pattern from upper/lower_fov and range).
+  auto MakeChannelList = [](const TCHAR *ListId)
+  {
+    FActorVariation Variation;
+    Variation.Id = ListId;
+    Variation.Type = EActorAttributeType::String;
+    Variation.RecommendedValues = {TEXT("")};
+    Variation.bRestrictToRecommended = false;
+    return Variation;
+  };
+  const FActorVariation ChannelElevations = MakeChannelList(TEXT("channel_elevations"));
+  const FActorVariation ChannelAzimuthOffsets = MakeChannelList(TEXT("channel_azimuth_offsets"));
+  const FActorVariation ChannelAzimuthDivisors = MakeChannelList(TEXT("channel_azimuth_divisors"));
+  const FActorVariation ChannelRanges = MakeChannelList(TEXT("channel_ranges"));
 
   if (Id == "ray_cast")
   {
@@ -1607,7 +1623,11 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
                                   HorizontalFOV,
                                   AzimuthDirection,
                                   AzimuthRangeStart,
-                                  AzimuthRangeEnd});
+                                  AzimuthRangeEnd,
+                                  ChannelElevations,
+                                  ChannelAzimuthOffsets,
+                                  ChannelAzimuthDivisors,
+                                  ChannelRanges});
   }
   else if (Id == "hss_lidar")
   {
@@ -1652,7 +1672,11 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
                                   HorizontalFOV,
                                   AzimuthDirection,
                                   AzimuthRangeStart,
-                                  AzimuthRangeEnd});
+                                  AzimuthRangeEnd,
+                                  ChannelElevations,
+                                  ChannelAzimuthOffsets,
+                                  ChannelAzimuthDivisors,
+                                  ChannelRanges});
   }
   else
   {
@@ -2620,6 +2644,63 @@ void UActorBlueprintFunctionLibrary::SetLidar(
       RetrieveActorAttributeToFloat("noise_stddev", Description.Variations, Lidar.NoiseStdDev);
   Lidar.HorizontalResolution =
       RetrieveActorAttributeToFloat("horizontal_resolution", Description.Variations, Lidar.HorizontalResolution);
+  {
+    // Each list is empty or has one number per channel; any other list is
+    // ignored with a warning, and the uniform pattern is used instead.
+    auto ParseChannelList = [&](const TCHAR *ListId, TArray<float> &Out) -> bool
+    {
+      Out.Reset();
+      const FString Text = RetrieveActorAttributeToString(ListId, Description.Variations, TEXT(""));
+      if (Text.TrimStartAndEnd().IsEmpty())
+      {
+        return false;
+      }
+      TArray<FString> Items;
+      Text.ParseIntoArray(Items, TEXT(","), /*InCullEmpty=*/false);
+      if (Items.Num() != int32(Lidar.Channels))
+      {
+        UE_LOG(LogCarla, Warning, TEXT("%s has %d entries but the LiDAR has %u channels; ignoring it."),
+            ListId, Items.Num(), Lidar.Channels);
+        return false;
+      }
+      for (const FString &Item : Items)
+      {
+        float Value = 0.0f;
+        if (!FDefaultValueHelper::ParseFloat(Item.TrimStartAndEnd(), Value))
+        {
+          UE_LOG(LogCarla, Warning, TEXT("%s: \"%s\" is not a number; ignoring the list."), ListId, *Item);
+          Out.Reset();
+          return false;
+        }
+        Out.Add(Value);
+      }
+      return true;
+    };
+    ParseChannelList(TEXT("channel_elevations"), Lidar.ChannelElevations);
+    ParseChannelList(TEXT("channel_azimuth_offsets"), Lidar.ChannelAzimuthOffsets);
+    TArray<float> Values;
+    Lidar.ChannelAzimuthDivisors.Reset();
+    if (ParseChannelList(TEXT("channel_azimuth_divisors"), Values))
+    {
+      for (const float Value : Values)
+      {
+        if (Value < 1.0f || Value != FMath::RoundToFloat(Value))
+        {
+          UE_LOG(LogCarla, Warning, TEXT("channel_azimuth_divisors: %g is not a whole number of at least 1; ignoring the list."), Value);
+          Lidar.ChannelAzimuthDivisors.Reset();
+          break;
+        }
+        Lidar.ChannelAzimuthDivisors.Add(FMath::RoundToInt(Value));
+      }
+    }
+    if (ParseChannelList(TEXT("channel_ranges"), Lidar.ChannelRanges))
+    {
+      for (float &Value : Lidar.ChannelRanges)
+      {
+        Value *= TO_CENTIMETERS;
+      }
+    }
+  }
   const FString AzimuthDirection =
       RetrieveActorAttributeToString("azimuth_direction", Description.Variations, TEXT("counterclockwise"));
   if (AzimuthDirection == TEXT("clockwise") || AzimuthDirection == TEXT("counterclockwise"))

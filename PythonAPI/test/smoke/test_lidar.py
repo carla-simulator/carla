@@ -492,6 +492,66 @@ class TestSemanticTags(SyncSmokeTest):
                         "Vehicle points have tags %s, expected Car." % sorted(set(vehicle_tags.tolist())))
 
 
+class TestLidarChannelPattern(SyncSmokeTest):
+    """The per-channel scan pattern attributes of the ray-cast LiDARs."""
+
+    SEMANTIC_POINT = TestSemanticTags.SEMANTIC_POINT
+
+    def test_channel_pattern(self):
+        print("TestLidarChannelPattern.test_channel_pattern")
+        bp_lib = self.world.get_blueprint_library()
+        bp = bp_lib.find('sensor.lidar.ray_cast_semantic')
+        # Steep channels from 2 m up hit the ground a few metres away, so (almost) every ray returns a point.
+        attributes = {'channels': '4', 'range': '100', 'points_per_second': '36000', 'rotation_frequency': '10',
+                      'horizontal_fov': '40',
+                      'channel_elevations': '-20, -30, -40, -50',
+                      'channel_ranges': '3, 100, 100, 100',
+                      'channel_azimuth_divisors': '1, 1, 2, 1',
+                      'channel_azimuth_offsets': '0, 0, 0, 90'}
+        for key, value in attributes.items():
+            bp.set_attribute(key, value)
+        spawn_point = self.world.get_map().get_spawn_points()[0]
+        location = spawn_point.location + carla.Location(z=2.0)
+        lidar = self.world.spawn_actor(bp, carla.Transform(location, spawn_point.rotation))
+
+        data_queue = Queue()
+        lidar.listen(lambda data: data_queue.put(
+            (data.frame, bytes(data.raw_data), [data.get_point_count(c) for c in range(4)])))
+        try:
+            for _ in range(5):
+                frame = self.world.tick()
+            _, raw, counts = wait_for_frame(self, data_queue, frame)
+        finally:
+            lidar.stop()
+            lidar.destroy()
+            self.world.tick()
+
+        points = np.frombuffer(raw, dtype=self.SEMANTIC_POINT)
+        self.assertEqual(len(points), sum(counts))
+        channels = np.split(points, np.cumsum(counts)[:-1])
+        horizontal = [np.hypot(c['x'], c['y']) for c in channels]
+        distance = [np.sqrt(h ** 2 + c['z'] ** 2) for h, c in zip(horizontal, channels)]
+
+        # channel_ranges: channel 0 reaches 3 m, short of the ground 5.8 m away along its ray.
+        beyond = distance[0][distance[0] > 3.0 + 0.01]
+        self.assertEqual(len(beyond), 0, "Channel 0 has %d points beyond its 3 m range." % len(beyond))
+        # channel_elevations: each channel's points lie at its elevation.
+        for idx, elevation in ((1, -30.0), (2, -40.0), (3, -50.0)):
+            self.assertGreater(counts[idx], 0, "Channel %d has no points." % idx)
+            measured = np.degrees(np.median(np.arctan2(channels[idx]['z'], horizontal[idx])))
+            self.assertAlmostEqual(measured, elevation, delta=1.0,
+                                   msg="Channel %d is at %.2f deg, expected %.1f deg." % (idx, measured, elevation))
+        # channel_azimuth_divisors: channel 2 fires at every second azimuth.
+        self.assertAlmostEqual(counts[2], counts[1] / 2.0, delta=max(2.0, 0.05 * counts[1]),
+                               msg="Channel 2 has %d points, channel 1 %d; expected half." % (counts[2], counts[1]))
+        # channel_azimuth_offsets: channel 3 scans the 40 deg field of view turned by 90 deg.
+        azimuth = np.abs(np.degrees(np.arctan2(channels[3]['y'], channels[3]['x'])))
+        self.assertTrue(np.all((azimuth > 65.0) & (azimuth < 115.0)),
+                        "Channel 3 azimuths span %.1f..%.1f deg, expected 90 +/- 20 deg." % (azimuth.min(), azimuth.max()))
+        azimuth = np.abs(np.degrees(np.arctan2(channels[1]['y'], channels[1]['x'])))
+        self.assertTrue(np.all(azimuth < 25.0), "Channel 1 azimuths reach %.1f deg, expected within 20 deg." % azimuth.max())
+
+
 class TestUnlistenedRayCastSensors(SyncSmokeTest):
     """Ray-cast sensors nobody listens to may skip their traces, but must deliver correct data once listened to."""
 
