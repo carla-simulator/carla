@@ -132,8 +132,9 @@ void ALSM::Update() {
       registered_vehicles.Destroy(actor_id);
       RemoveActor(actor_id, true);
     }
-    marked_for_removal.clear();
   }
+  // Clear the marks every step, otherwise they grow without bound outside OSM mode.
+  marked_for_removal.clear();
 
   // Update dynamic state and static attributes for unregistered actors.
   UpdateUnregisteredActorsData();

@@ -48,6 +48,11 @@ private:
   std::unordered_set<ActorId> large_vehicles_at_junction;
   UniformPRNG &random_device;
   std::unordered_map<ActorId, std::pair<float, bool>> &large_vehicles;
+  /// Whether the dead-end warning was printed since the last Reset().
+  bool dead_end_warning_printed = false;
+
+  /// Marks a vehicle at a dead end for removal and warns once outside OSM mode.
+  void MarkDeadEnd(const ActorId actor_id);
 
   SimpleWaypointPtr AssignLaneChange(const ActorId actor_id,
                                      const cg::Location vehicle_location,
