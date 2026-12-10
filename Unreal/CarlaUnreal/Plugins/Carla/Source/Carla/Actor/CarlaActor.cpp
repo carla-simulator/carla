@@ -1337,6 +1337,7 @@ ECarlaServerResponse FVehicleActor::RestoreDefaultPhysics()
 {
   if (IsDormant())
   {
+    return ECarlaServerResponse::FunctionNotAvailableWhenDormant;
   }
   else
   {

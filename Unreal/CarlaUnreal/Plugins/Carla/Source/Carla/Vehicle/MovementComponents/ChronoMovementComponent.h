@@ -81,6 +81,10 @@ class CARLA_API UChronoMovementComponent : public UBaseCarlaMovementComponent
   // Resolved from the powertrain template by CreateChronoMovementComponent.
   FString EngineJSON = "";
   FString TransmissionJSON = "";
+  // The actor pose the last tick wrote; a different pose at the next tick means the actor was teleported.
+  FVector LastActorLocation = FVector::ZeroVector;
+  FQuat LastActorRotation = FQuat::Identity;
+  bool bLastActorPoseValid = false;
 
 public:
 
@@ -100,6 +104,9 @@ public:
 
   // Builds the Chrono system and vehicle from the templates; throws std::exception on a bad template.
   void InitializeChronoVehicle();
+
+  // Rebuilds the Chrono vehicle at rest at the actor's current pose, after a teleport; false if it handed the vehicle back to Chaos.
+  bool ResetChronoVehicle();
 
   void ProcessControl(FVehicleControl &Control) override;
 

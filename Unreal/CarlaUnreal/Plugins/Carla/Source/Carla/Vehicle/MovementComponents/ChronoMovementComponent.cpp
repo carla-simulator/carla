@@ -11,6 +11,8 @@
 #include "Carla/Util/RayTracer.h"
 
 #include <util/ue-header-guard-begin.h>
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Misc/Paths.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include <util/ue-header-guard-end.h>
@@ -69,9 +71,14 @@ FString UChronoMovementComponent::CreateChronoMovementComponent(
   }
   else
   {
-    // The templates shipped in the source tree this server was built from.
+    // The templates of the source tree this server was built from, else those staged at the package root.
     ChronoMovementComponent->BaseJSONPath = FPaths::ConvertRelativePathToFull(
         FPaths::ProjectDir() / TEXT("../../Co-Simulation/Chrono/Vehicles/"));
+    if (!FPaths::DirectoryExists(ChronoMovementComponent->BaseJSONPath))
+    {
+      ChronoMovementComponent->BaseJSONPath = FPaths::ConvertRelativePathToFull(
+          FPaths::RootDir() / TEXT("Co-Simulation/Chrono/Vehicles/"));
+    }
     if (!ChronoMovementComponent->BaseJSONPath.EndsWith(TEXT("/")))
     {
       ChronoMovementComponent->BaseJSONPath += TEXT("/");
@@ -334,6 +341,13 @@ void UChronoMovementComponent::BeginPlay()
 
   DisableUE4VehiclePhysics();
 
+  // Step after the ticks that hand this tick's control to ProcessControl (the AI controller's, and the vehicle's own in velocity control); otherwise the order varies and synchronous runs drift apart.
+  AddTickPrerequisiteActor(CarlaVehicle);
+  if (AController* Controller = CarlaVehicle->GetController())
+  {
+    AddTickPrerequisiteActor(Controller);
+  }
+
   // The Chrono vehicle was already built by CreateChronoMovementComponent.
 
   // Create the terrain
@@ -445,6 +459,18 @@ void UChronoMovementComponent::TickComponent(float DeltaTime,
       FActorComponentTickFunction* ThisTickFunction)
 {
   TRACE_CPUPROFILER_EVENT_SCOPE(UChronoMovementComponent::TickComponent);
+  // A pose this component did not write comes from set_transform: restart Chrono there instead of reading the jump as divergence.
+  constexpr double TeleportDistance = 1.0; // cm
+  constexpr double TeleportAngle = 0.01; // rad
+  if (bLastActorPoseValid &&
+      (FVector::Dist(CarlaVehicle->GetActorLocation(), LastActorLocation) > TeleportDistance ||
+       CarlaVehicle->GetActorQuat().AngularDistance(LastActorRotation) > TeleportAngle))
+  {
+    if (!ResetChronoVehicle())
+    {
+      return;
+    }
+  }
   if (DeltaTime > MaxSubstepDeltaTime)
   {
     uint64_t NumberSubSteps =
@@ -506,6 +532,7 @@ void UChronoMovementComponent::TickComponent(float DeltaTime,
       !FMath::IsFinite(ChronoSpeed) || ChronoSpeed > MaxPlausibleSpeed ||
       JumpSpeed > MaxPlausibleSpeed || TurnRate > MaxPlausibleTurnRate)
   {
+    bLastActorPoseValid = false;
     UE_LOG(LogCarla, Warning, TEXT(
         "Error: Chrono simulation diverged (non-finite pose, a speed of %g m/s, "
         "a jump of %g m/s or a turn of %g deg/s). Disabling chrono physics..."),
@@ -515,6 +542,31 @@ void UChronoMovementComponent::TickComponent(float DeltaTime,
   }
   CarlaVehicle->SetActorLocation(NewLocation);
   CarlaVehicle->SetActorRotation(NewRotator);
+  LastActorLocation = CarlaVehicle->GetActorLocation();
+  LastActorRotation = CarlaVehicle->GetActorQuat();
+  bLastActorPoseValid = true;
+}
+
+bool UChronoMovementComponent::ResetChronoVehicle()
+{
+  UE_LOG(LogCarla, Log, TEXT("Chrono vehicle teleported; restarting Chrono at rest at the new pose."));
+  bLastActorPoseValid = false;
+  Terrain.reset();
+  Vehicle.reset();
+  Sys.Clear();
+  try
+  {
+    InitializeChronoVehicle();
+  }
+  catch (const std::exception& Exception)
+  {
+    UE_LOG(LogCarla, Warning, TEXT("Chrono could not rebuild the vehicle after a teleport (%s); reverting to the default physics."),
+        *carla::rpc::ToFString(Exception.what()));
+    DisableChronoPhysics(true);
+    return false;
+  }
+  Terrain = chrono_types::make_shared<UERayCastTerrain>(CarlaVehicle, Vehicle.get());
+  return true;
 }
 
 void UChronoMovementComponent::AdvanceChronoSimulation(float StepSize)
@@ -603,7 +655,8 @@ void UChronoMovementComponent::OnVehicleHit(AActor *Actor,
     FVector NormalImpulse,
     const FHitResult &Hit)
 {
-  carla::log_warning("Chrono physics does not support collisions yet, reverting to the default physics.");
+  UE_LOG(LogCarla, Warning, TEXT("Chrono physics does not support collisions yet, reverting to the default physics (hit %s)."),
+      *GetNameSafe(OtherActor));
   DisableChronoPhysics();
 }
 
@@ -622,7 +675,9 @@ void UChronoMovementComponent::OnVehicleOverlap(
       ECollisionResponse::ECR_Block &&
       !IsDrivenOver(OtherComp))
   {
-    carla::log_warning("Chrono physics does not support collisions yet, reverting to the default physics.");
+    const UStaticMeshComponent* StaticMesh = Cast<UStaticMeshComponent>(OtherComp);
+    UE_LOG(LogCarla, Warning, TEXT("Chrono physics does not support collisions yet, reverting to the default physics (overlapped %s of %s)."),
+        StaticMesh ? *GetNameSafe(StaticMesh->GetStaticMesh()) : *GetNameSafe(OtherComp), *GetNameSafe(OtherActor));
     DisableChronoPhysics();
   }
 }
@@ -630,10 +685,8 @@ void UChronoMovementComponent::OnVehicleOverlap(
 bool UChronoMovementComponent::IsDrivenOver(const UPrimitiveComponent *Component) const
 {
 #ifdef WITH_CHRONO
-  // Ground the vehicle drives over, a road bump or a curb say, overlaps its mesh
-  // as it rolls on, but it is not a collision: the terrain carries the tires.
-  // It is either lower than every wheel's centre, which a wheel can climb, or
-  // under a wheel's contact patch (across the tire, a radius ahead and behind).
+  // Ground the vehicle drives over (under a wheel's contact patch, or no taller than a curb above the lowest tire bottom) is carried by the terrain, not a collision.
+  constexpr double MaxClimbHeight = 15.0; // cm
   if (!Vehicle || !Component)
   {
     return false;
@@ -643,7 +696,7 @@ bool UChronoMovementComponent::IsDrivenOver(const UPrimitiveComponent *Component
   const FVector Right = CarlaVehicle->GetActorRightVector();
   FCollisionQueryParams CollisionQueryParams;
   CollisionQueryParams.AddIgnoredActor(CarlaVehicle);
-  double LowestWheelCentre = TNumericLimits<double>::Max();
+  double LowestWheelBottom = TNumericLimits<double>::Max();
   bool bUnderAWheel = false;
   for (const auto &Axle : Vehicle->GetAxles())
   {
@@ -653,7 +706,7 @@ bool UChronoMovementComponent::IsDrivenOver(const UPrimitiveComponent *Component
       const double Radius = (Tire ? Tire->GetRadius() : 0.35) * MTOCM;
       const double HalfWidth = 0.5 * (Tire ? Tire->GetWidth() : 0.25) * MTOCM;
       const FVector Centre = ChronoToUE4Location(Wheel->GetPos());
-      LowestWheelCentre = FMath::Min(LowestWheelCentre, Centre.Z);
+      LowestWheelBottom = FMath::Min(LowestWheelBottom, Centre.Z - Radius);
       for (double Along : {-Radius, 0.0, Radius})
       {
         for (double Across : {-HalfWidth, 0.0, HalfWidth})
@@ -668,7 +721,7 @@ bool UChronoMovementComponent::IsDrivenOver(const UPrimitiveComponent *Component
       }
     }
   }
-  return bUnderAWheel || Component->Bounds.GetBox().Max.Z < LowestWheelCentre;
+  return bUnderAWheel || Component->Bounds.GetBox().Max.Z < LowestWheelBottom + MaxClimbHeight;
 #else
   return false;
 #endif
