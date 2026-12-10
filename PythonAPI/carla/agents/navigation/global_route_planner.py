@@ -13,7 +13,7 @@ import numpy as np
 import networkx as nx
 
 import carla
-from agents.navigation.local_planner import RoadOption
+from .local_planner import RoadOption
 
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:

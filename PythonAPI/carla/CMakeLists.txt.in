@@ -153,9 +153,11 @@ install (
   DESTINATION .
 )
 
+# The extension module is the single file carla, not a package, so the agents
+# install as the top-level package carla_agents. Their imports are relative.
 install (
-  DIRECTORY "${CARLA_PYTHON_API_CARLA_PATH}/agents"
-  DESTINATION .
+  DIRECTORY "${CARLA_PYTHON_API_CARLA_PATH}/agents/"
+  DESTINATION carla_agents
   FILES_MATCHING PATTERN "*.py"
   PATTERN "__pycache__" EXCLUDE
 )

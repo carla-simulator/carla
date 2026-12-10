@@ -10,11 +10,11 @@ import unittest
 
 import carla
 
-from agents.navigation.basic_agent import BasicAgent
-from agents.navigation.behavior_agent import BehaviorAgent
-from agents.navigation.constant_velocity_agent import ConstantVelocityAgent
-from agents.navigation.global_route_planner import GlobalRoutePlanner
-from agents.navigation.local_planner import RoadOption
+from carla_agents.navigation.basic_agent import BasicAgent
+from carla_agents.navigation.behavior_agent import BehaviorAgent
+from carla_agents.navigation.constant_velocity_agent import ConstantVelocityAgent
+from carla_agents.navigation.global_route_planner import GlobalRoutePlanner
+from carla_agents.navigation.local_planner import RoadOption
 
 
 def native_route_map():
