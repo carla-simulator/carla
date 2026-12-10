@@ -88,4 +88,8 @@ struct CARLA_API FLidarDescription
   /// is 360.
   UPROPERTY(EditAnywhere)
   float AzimuthRangeEnd = 180.0f;
+
+  /// Ray engine (attribute ray_backend): "chaos" or "embree".
+  UPROPERTY(EditAnywhere)
+  FString RayBackend = TEXT("chaos");
 };

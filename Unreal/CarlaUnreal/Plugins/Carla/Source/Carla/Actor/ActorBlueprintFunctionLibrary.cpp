@@ -1589,6 +1589,12 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
   AzimuthRangeEnd.Id = TEXT("azimuth_range_end");
   AzimuthRangeEnd.Type = EActorAttributeType::Float;
   AzimuthRangeEnd.RecommendedValues = {TEXT("180.0")};
+  // Ray engine: Chaos scene queries, or Embree on a copy of the query geometry (experimental).
+  FActorVariation RayBackend;
+  RayBackend.Id = TEXT("ray_backend");
+  RayBackend.Type = EActorAttributeType::String;
+  RayBackend.RecommendedValues = {TEXT("chaos"), TEXT("embree")};
+  RayBackend.bRestrictToRecommended = true;
 
   if (Id == "ray_cast")
   {
@@ -1607,7 +1613,8 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
                                   HorizontalFOV,
                                   AzimuthDirection,
                                   AzimuthRangeStart,
-                                  AzimuthRangeEnd});
+                                  AzimuthRangeEnd,
+                                  RayBackend});
   }
   else if (Id == "hss_lidar")
   {
@@ -1639,7 +1646,8 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
         HorizontalResolution,
         AzimuthDirection,
         AzimuthRangeStart,
-        AzimuthRangeEnd});
+        AzimuthRangeEnd,
+        RayBackend});
   }
   else if (Id == "ray_cast_semantic")
   {
@@ -1652,7 +1660,8 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
                                   HorizontalFOV,
                                   AzimuthDirection,
                                   AzimuthRangeStart,
-                                  AzimuthRangeEnd});
+                                  AzimuthRangeEnd,
+                                  RayBackend});
   }
   else
   {
@@ -2620,6 +2629,7 @@ void UActorBlueprintFunctionLibrary::SetLidar(
       RetrieveActorAttributeToFloat("noise_stddev", Description.Variations, Lidar.NoiseStdDev);
   Lidar.HorizontalResolution =
       RetrieveActorAttributeToFloat("horizontal_resolution", Description.Variations, Lidar.HorizontalResolution);
+  Lidar.RayBackend = RetrieveActorAttributeToString("ray_backend", Description.Variations, Lidar.RayBackend);
   const FString AzimuthDirection =
       RetrieveActorAttributeToString("azimuth_direction", Description.Variations, TEXT("counterclockwise"));
   if (AzimuthDirection == TEXT("clockwise") || AzimuthDirection == TEXT("counterclockwise"))

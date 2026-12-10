@@ -10,6 +10,7 @@
 #include "Carla/Game/CarlaStatics.h"
 #include "Carla/Sensor/RayCastSemanticLidar.h"
 #include "Carla/Sensor/SensorManager.h"
+#include "Carla/Sensor/CarlaEmbreeScene.h"
 
 #include <util/ue-header-guard-begin.h>
 #include "Async/ParallelFor.h"
@@ -29,6 +30,7 @@ void UCarlaLidarSubsystem::Deinitialize()
   }
   LidarsToSimulate.Empty();
   ActiveLidars.Empty();
+  EmbreeScene.Reset();
   Super::Deinitialize();
 }
 
@@ -86,6 +88,22 @@ void UCarlaLidarSubsystem::StartLidarSimulations(UWorld *World, [[maybe_unused]]
   if (LidarsToSimulate.Num() == 0)
   {
     return;
+  }
+
+  // Update the Embree scene before the LiDAR task, which only reads it.
+  const bool bAnyEmbree = LidarsToSimulate.ContainsByPredicate(
+      [](const ARayCastSemanticLidar *Lidar) { return Lidar->UsesEmbree(); });
+  if (bAnyEmbree && FCarlaEmbreeScene::IsSupported())
+  {
+    if (!EmbreeScene.IsValid())
+    {
+      EmbreeScene = MakeShared<FCarlaEmbreeScene>();
+    }
+    EmbreeScene->Update(*World);
+  }
+  for (ARayCastSemanticLidar *Lidar : LidarsToSimulate)
+  {
+    Lidar->SetEmbreeScene(Lidar->UsesEmbree() && EmbreeScene.IsValid() ? EmbreeScene.Get() : nullptr);
   }
 
   const bool bBatch = (CVarLidarBatch.GetValueOnGameThread() != 0) && (LidarsToSimulate.Num() > 1);

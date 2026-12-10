@@ -236,27 +236,12 @@ void AHSSLidar::SimulateLidar(const float DeltaTime, bool bLockPhysics)
     ParallelFor(ChannelCount, [&](int32 idxChannel) {
       TRACE_CPUPROFILER_EVENT_SCOPE(ParallelForTask);
 
-      FCollisionQueryParams TraceParams = FCollisionQueryParams(FName(TEXT("Laser_Trace")), true, this);
-      TraceParams.bTraceComplex = true;
-      TraceParams.bReturnPhysicalMaterial = false;
-
-      const float VertAngle = LaserAngles[idxChannel];
-      const std::vector<bool>& ChannelPreprocessCondition = RayPreprocessCondition[idxChannel];
-
-      for (auto idxPtsOneLaser = 0u; idxPtsOneLaser < PointsToScanWithOneLaser; idxPtsOneLaser++) {
-        if (!ChannelPreprocessCondition[idxPtsOneLaser])
-        {
-          continue;
-        }
-
-        FHitResult HitResult;
-        const float HorizAngle =
-            -HorizontalFov / 2.0f + static_cast<float>(idxPtsOneLaser) * HorizontalResolution;
-
-        if (ShootLaser(VertAngle, HorizAngle, HitResult, TraceParams, LidarBodyLocation, LidarBodyRotation)) {
-          WriteDetectionAsync(idxChannel, HitResult, InverseSensorTransform, LidarBodyLocation);
-        }
-      };
+      TraceChannel(idxChannel, PointsToScanWithOneLaser,
+          [&](uint32 idxPtsOneLaser)
+          {
+            return -HorizontalFov / 2.0f + static_cast<float>(idxPtsOneLaser) * HorizontalResolution;
+          },
+          InverseSensorTransform, LidarBodyLocation, LidarBodyRotation);
     });
   };
 
