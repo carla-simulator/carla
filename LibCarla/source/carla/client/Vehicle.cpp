@@ -185,5 +185,8 @@ namespace client {
         BaseJSONPath);
   }
 
+  void Vehicle::RestoreDefaultPhysics() {
+    GetEpisode().Lock()->RestoreDefaultPhysics(*this);
+  }
 } // namespace client
 } // namespace carla

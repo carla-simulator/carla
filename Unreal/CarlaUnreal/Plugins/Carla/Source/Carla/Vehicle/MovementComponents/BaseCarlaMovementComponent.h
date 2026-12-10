@@ -39,9 +39,15 @@ public:
 
   virtual float GetVehicleForwardSpeed() const;
 
+  // Hands the vehicle back to Chaos; only components that take physics over (Chrono) override it.
+  virtual void DisableSpecialPhysics() {};
+
 protected:
 
   void DisableUE4VehiclePhysics();
 
   void EnableUE4VehiclePhysics(bool bResetVelocity = true);
+
+  // Hands the vehicle back to Chaos at LinearVelocity (cm/s), optionally clearing angular velocity.
+  void EnableUE4VehiclePhysics(const FVector& LinearVelocity, bool bResetAngularVelocity);
 };

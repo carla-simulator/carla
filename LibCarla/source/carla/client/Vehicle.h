@@ -174,6 +174,8 @@ namespace client {
         std::string TireJSON = "",
         std::string BaseJSONPath = "");
 
+    /// Restores the default (Chaos) physics, undoing EnableChronoPhysics (formerly RestorePhysXPhysics).
+    void RestoreDefaultPhysics();
   private:
 
     const bool _is_control_sticky;

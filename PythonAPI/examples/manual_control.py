@@ -20,6 +20,7 @@ Use ARROWS or WASD keys for control.
     L / SHIFT+L  : next light type / high beam
     Z / X / I    : right blinker / left blinker / interior light
     O / T        : open-close all doors / vehicle telemetry
+    CTRL + O     : toggle Chrono physics (server built with Chrono)
 
     TAB / ` or N : change sensor position / next sensor
     [1-9]        : change to sensor [1-9]
@@ -384,6 +385,7 @@ class KeyboardControl(object):
         self._autopilot_enabled = start_in_autopilot
         self._ackermann_enabled = False
         self._ackermann_reverse = 1
+        self._chrono_enabled = False
         if isinstance(world.player, carla.Vehicle):
             self._control = carla.VehicleControl()
             self._ackermann_control = carla.VehicleAckermannControl()
@@ -416,6 +418,7 @@ class KeyboardControl(object):
                         world.player.set_autopilot(True, world.traffic_manager.get_port())
                     else:
                         world.restart()
+                    self._chrono_enabled = False
                 elif event.key == K_F1:
                     world.hud.toggle_info()
                 elif event.key == K_v and pygame.key.get_mods() & KMOD_SHIFT:
@@ -453,6 +456,8 @@ class KeyboardControl(object):
                         world.player.enable_constant_velocity(carla.Vector3D(17, 0, 0))
                         world.constant_velocity_enabled = True
                         world.hud.notification("Enabled Constant Velocity Mode at 60 km/h")
+                elif event.key == K_o and pygame.key.get_mods() & KMOD_CTRL:
+                    self._toggle_chrono(world)
                 elif event.key == K_o:
                     try:
                         if world.doors_are_open:
@@ -668,6 +673,23 @@ class KeyboardControl(object):
         self._control.jump = keys[K_SPACE]
         self._rotation.yaw = round(self._rotation.yaw, 1)
         self._control.direction = self._rotation.get_forward_vector()
+
+    def _toggle_chrono(self, world):
+        if not isinstance(world.player, carla.Vehicle):
+            return
+        if self._chrono_enabled:
+            world.player.restore_default_physics()
+            self._chrono_enabled = False
+            world.hud.notification("Disabled Chrono physics")
+            return
+        try:
+            # No template arguments: the server's own sedan templates, wherever the server runs.
+            world.player.enable_chrono_physics()
+        except RuntimeError as error:
+            world.hud.notification("Chrono physics not enabled: %s" % error, seconds=6.0)
+            return
+        self._chrono_enabled = True
+        world.hud.notification("Enabled Chrono physics")
 
     @staticmethod
     def _is_quit_shortcut(key):

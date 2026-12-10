@@ -47,9 +47,9 @@ LEGEND  [skill]  a vetted procedure exists in this collection — use it
   [works] texture streaming at runtime              World.apply_color_texture_to_object(s),
           apply_float_color_texture_to_object(s), apply_textures_to_object(s), with
           carla.TextureColor / FloatColor / MaterialParameter. All present on 0.10.0.
-  [works] Chaos / CarSim vehicle physics hooks      Vehicle.enable_chrono_physics(),
-          enable_carsim(), use_carsim_road() exist on 0.10.0 — but see [broken] below
-          for the tooling that used to drive them.
+  [works] Chrono vehicle dynamics                  Vehicle.enable_chrono_physics() on a
+          server built with -DENABLE_CHRONO=ON (Docs/tuto_G_chrono.md). enable_carsim()
+          and use_carsim_road() exist, but see [broken] below: no CarSim bridge.
   [works] map layers (load_map_layer/unload)        Town01_Opt to Town07_Opt only. Town10HD_Opt
           has none (sublevels merged on purpose): the calls are a silent no-op there; use
           enable_environment_objects (toggle-env-objects). Layers will be replaced (#10228).
@@ -76,8 +76,8 @@ LEGEND  [skill]  a vetted procedure exists in this collection — use it
   [broken] standalone asset packages                producer and installer both gone.
   [broken] pedestrian navmesh on map import         silently skipped.
   [broken] semantic tagging of imported assets      GenerateTaggedMaterialsRegistry gone.
-  [broken] SUMO / PTV-Vissim / Chrono co-simulation the whole Co-Simulation/ directory is
-           absent from ue58-dev (UE4 ships Sumo, PTV-Vissim, Chrono, Carsim).
+  [broken] SUMO / PTV-Vissim / CarSim co-simulation Co-Simulation/ on ue58-dev holds only
+           the Chrono vehicle templates (UE4 ships Sumo, PTV-Vissim, Chrono, Carsim).
   [broken] rt/carla/map ROS topic                   CarlaMapPublisher removed.
 
 If a feature is [untested] or [broken], say so plainly and offer to investigate.
@@ -124,9 +124,9 @@ Semantic tags on imported assets
   back empty on imported props.
 
 Co-simulation tooling
-  ue58-dev has no Co-Simulation/ directory at all. UE4 ships Sumo, PTV-Vissim,
-  Chrono and Carsim bridges. The Vehicle.enable_chrono_physics() /
-  enable_carsim() API calls survive, with nothing shipped to drive them.
+  ue58-dev's Co-Simulation/ holds only Chrono/Vehicles, the templates of
+  Vehicle.enable_chrono_physics(). UE4 ships Sumo, PTV-Vissim, Chrono and
+  Carsim bridges; enable_carsim() survives with no bridge to drive it.
 
 rt/carla/map
   CarlaMapPublisher is absent from LibCarla/source/carla/ros2/publishers on
@@ -169,7 +169,7 @@ cmd_probe() {
       && say "  multi-GPU sources present (untested)" || say "  multi-GPU sources absent"
     [ -d "${root}/Co-Simulation" ] \
       && say "  Co-Simulation/ present: $(ls -1 "${root}/Co-Simulation" | tr '\n' ' ')" \
-      || say "  Co-Simulation/ ABSENT (no SUMO/Vissim/Chrono bridges shipped)"
+      || say "  Co-Simulation/ ABSENT (no Chrono templates, no SUMO/Vissim bridges)"
     [ -f "${root}/Util/DockerUtils/dist/RecastBuilder" ] \
       && say "  RecastBuilder in DockerUtils/dist: map-import navmesh CAN be built" \
       || say "  RecastBuilder NOT in DockerUtils/dist: map-import navmesh silently skipped"
