@@ -88,4 +88,9 @@ struct CARLA_API FLidarDescription
   /// is 360.
   UPROPERTY(EditAnywhere)
   float AzimuthRangeEnd = 180.0f;
+
+  /// Which engine traces the rays (attribute ray_backend): "chaos" (scene
+  /// queries) or a ray tracer working on a copy of the physics query geometry.
+  UPROPERTY(EditAnywhere)
+  FString RayBackend = TEXT("chaos");
 };

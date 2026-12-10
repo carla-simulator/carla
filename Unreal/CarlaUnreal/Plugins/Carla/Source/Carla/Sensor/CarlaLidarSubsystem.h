@@ -15,6 +15,7 @@
 #include "CarlaLidarSubsystem.generated.h"
 
 class ARayCastSemanticLidar;
+class FCarlaEmbreeScene;
 
 /// Subsystem responsible for simulating all ray-cast LiDARs of a world.
 ///
@@ -57,4 +58,8 @@ private:
   TArray<TObjectPtr<ARayCastSemanticLidar>> LidarsToSimulate;
 
   FGraphEventRef LidarSimulationTask;
+
+  /// Embree copy of the query geometry, built on first use by a LiDAR with
+  /// ray_backend = "embree" and updated on the game thread each tick.
+  TSharedPtr<FCarlaEmbreeScene> EmbreeScene;
 };

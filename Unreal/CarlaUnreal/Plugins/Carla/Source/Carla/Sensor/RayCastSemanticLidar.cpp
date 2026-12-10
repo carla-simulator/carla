@@ -5,6 +5,7 @@
 // For a copy, see <https://opensource.org/licenses/MIT>.
 
 #include "Carla/Sensor/RayCastSemanticLidar.h"
+#include "Carla/Sensor/CarlaEmbreeScene.h"
 #include "Carla.h"
 #include "Carla/Actor/ActorBlueprintFunctionLibrary.h"
 #include "Carla/Game/Tagger.h"
@@ -158,28 +159,13 @@ void ARayCastSemanticLidar::SimulateLidar(const float DeltaTime, bool bLockPhysi
     ParallelFor(ChannelCount, [&](int32 idxChannel) {
       TRACE_CPUPROFILER_EVENT_SCOPE(ParallelForTask);
 
-      FCollisionQueryParams TraceParams = FCollisionQueryParams(FName(TEXT("Laser_Trace")), true, this);
-      TraceParams.bTraceComplex = true;
-      TraceParams.bReturnPhysicalMaterial = false;
-
-      const float VertAngle = LaserAngles[idxChannel];
-      const std::vector<bool>& ChannelPreprocessCondition = RayPreprocessCondition[idxChannel];
-
-      for (auto idxPtsOneLaser = 0u; idxPtsOneLaser < PointsToScanWithOneLaser; idxPtsOneLaser++) {
-        // Rays dropped by a subclass's PreprocessRays.
-        if (!ChannelPreprocessCondition[idxPtsOneLaser])
-        {
-          continue;
-        }
-
-        FHitResult HitResult;
-        const float HorizAngle = std::fmod(CurrentHorizontalAngle + AngleDistanceOfLaserMeasure
-            * idxPtsOneLaser, Description.HorizontalFov) - HalfHorizontalFov;
-
-        if (ShootLaser(VertAngle, HorizAngle, HitResult, TraceParams, LidarBodyLocation, LidarBodyRotation)) {
-          WriteDetectionAsync(idxChannel, HitResult, InverseSensorTransform, LidarBodyLocation);
-        }
-      };
+      TraceChannel(idxChannel, PointsToScanWithOneLaser,
+          [&](uint32 idxPtsOneLaser)
+          {
+            return std::fmod(CurrentHorizontalAngle + AngleDistanceOfLaserMeasure
+                * idxPtsOneLaser, Description.HorizontalFov) - HalfHorizontalFov;
+          },
+          InverseSensorTransform, LidarBodyLocation, LidarBodyRotation);
     });
   };
 
@@ -310,20 +296,29 @@ void ARayCastSemanticLidar::ComputeRawDetection(const FHitResult& HitInfo, const
 }
 
 
-bool ARayCastSemanticLidar::ShootLaser(const float VerticalAngle, const float HorizontalAngle, FHitResult& HitResult, FCollisionQueryParams& TraceParams,
-                                       const FVector& LidarBodyLocation, const FRotator& LidarBodyRotation) const
+FVector ARayCastSemanticLidar::ComputeLaserEnd(const float VerticalAngle, const float HorizontalAngle,
+                                               const FVector& LidarBodyLocation, const FRotator& LidarBodyRotation, float Range) const
 {
-  TRACE_CPUPROFILER_EVENT_SCOPE_STR(__FUNCTION__);
-
   FRotator LaserRotation(VerticalAngle, HorizontalAngle, 0);  // float InPitch, float InYaw, float InRoll
   FRotator ResultRotation = UKismetMathLibrary::ComposeRotators(
     LaserRotation,
     LidarBodyRotation
   );
+  return Range * UKismetMathLibrary::GetForwardVector(ResultRotation) + LidarBodyLocation;
+}
 
-  const auto Range = Description.Range;
-  FVector EndTrace = Range * UKismetMathLibrary::GetForwardVector(ResultRotation) + LidarBodyLocation;
-  
+bool ARayCastSemanticLidar::ShootLaser(const float VerticalAngle, const float HorizontalAngle, FHitResult& HitResult, FCollisionQueryParams& TraceParams,
+                                       const FVector& LidarBodyLocation, const FRotator& LidarBodyRotation) const
+{
+  TRACE_CPUPROFILER_EVENT_SCOPE_STR(__FUNCTION__);
+
+  const FVector EndTrace = ComputeLaserEnd(VerticalAngle, HorizontalAngle, LidarBodyLocation, LidarBodyRotation, Description.Range);
+
+  if (EmbreeScene != nullptr)
+  {
+    return EmbreeScene->Raycast(LidarBodyLocation, EndTrace, HitResult);
+  }
+
   return GetWorld()->ParallelLineTraceSingleByChannel(
     HitResult,
     LidarBodyLocation,

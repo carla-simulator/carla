@@ -653,3 +653,83 @@ class TestUnlistenedRayCastSensors(SyncSmokeTest):
         for idx, (a, b) in enumerate(zip(reference, late)):
             self.assertTrue(len(a) > 0, "Frame %d has no points." % idx)
             self.assertEqual(a, b, "Frame %d differs after a late listen of a sensor enabled for ROS." % idx)
+
+
+class TestLidarRayBackends(SyncSmokeTest):
+    """ray_backend 'embree' must see the same scene as the default Chaos scene queries."""
+
+    FRAMES = 5
+    SEMANTIC_POINT = np.dtype([('x', 'f4'), ('y', 'f4'), ('z', 'f4'), ('cos', 'f4'),
+                               ('object_idx', 'u4'), ('object_tag', 'u4')])
+    LIDARS = [
+        ('sensor.lidar.ray_cast_semantic', {'channels': '32', 'range': '50', 'points_per_second': '200000',
+                                            'rotation_frequency': '20'}),
+        ('sensor.lidar.ray_cast', {'channels': '32', 'range': '50', 'points_per_second': '200000',
+                                   'rotation_frequency': '20', 'dropoff_general_rate': '0.0',
+                                   'dropoff_intensity_limit': '0.0', 'dropoff_zero_intensity': '0.0'}),
+        ('sensor.lidar.hss_lidar', {'channels': '32', 'range': '50', 'horizontal_resolution': '0.2',
+                                    'rotation_frequency': '20', 'dropoff_general_rate': '0.0',
+                                    'dropoff_intensity_limit': '0.0', 'dropoff_zero_intensity': '0.0'}),
+    ]
+
+    def record(self, bp_id, attributes, vehicle_transform):
+        """Spawns a Chaos and an Embree LiDAR at the same pose, behind a vehicle, and returns both one's frames as
+        (per-channel counts, raw data)."""
+        behind = vehicle_transform.transform(carla.Location(x=-8.0, z=1.5))
+        tranf = carla.Transform(behind, vehicle_transform.rotation)
+        lidars = []
+        queues = []
+        try:
+            for backend in ('chaos', 'embree'):
+                bp = self.world.get_blueprint_library().find(bp_id)
+                for key, value in dict(attributes, ray_backend=backend).items():
+                    bp.set_attribute(key, value)
+                lidars.append(self.world.spawn_actor(bp, tranf))
+                queues.append(Queue())
+                lidars[-1].listen(lambda data, q=queues[-1]: q.put(
+                    (data.frame, [data.get_point_count(c) for c in range(data.channels)], bytes(data.raw_data))))
+            frames = [[] for _ in lidars]
+            for _ in range(self.FRAMES):
+                frame = self.world.tick()
+                for idx, data_queue in enumerate(queues):
+                    frames[idx].append(wait_for_frame(self, data_queue, frame)[1:])
+        finally:
+            for lidar in lidars:
+                lidar.stop()
+                lidar.destroy()
+            self.world.tick()
+        return frames
+
+    def test_embree_matches_chaos(self):
+        print("TestLidarRayBackends.test_embree_matches_chaos")
+        bp_lib = self.world.get_blueprint_library()
+        self.assertIn('ray_backend', [a.id for a in bp_lib.find('sensor.lidar.ray_cast')])
+        vehicle, spawn_point = try_spawn_at_free_spawn_point(self, bp_lib.find('vehicle.lincoln.mkz'))
+        try:
+            # Let the vehicle settle on the ground.
+            for _ in range(10):
+                self.world.tick()
+            vehicle_transform = vehicle.get_transform()
+            for bp_id, attributes in self.LIDARS:
+                chaos, embree = self.record(bp_id, attributes, vehicle_transform)
+                for idx, ((counts_c, raw_c), (counts_e, raw_e)) in enumerate(zip(chaos, embree)):
+                    total_c, total_e = sum(counts_c), sum(counts_e)
+                    self.assertTrue(total_c > 0, "%s frame %d has no points." % (bp_id, idx))
+                    # Rays grazing an edge may hit with one engine and miss with the other.
+                    self.assertLess(abs(total_c - total_e), max(5, total_c // 1000),
+                                    "%s frame %d: %d Chaos points but %d Embree points."
+                                    % (bp_id, idx, total_c, total_e))
+                    if bp_id != 'sensor.lidar.ray_cast_semantic' or counts_c != counts_e:
+                        continue
+                    a = np.frombuffer(raw_c, dtype=self.SEMANTIC_POINT)
+                    b = np.frombuffer(raw_e, dtype=self.SEMANTIC_POINT)
+                    same_object = np.mean((a['object_idx'] == b['object_idx']) & (a['object_tag'] == b['object_tag']))
+                    distance = np.sqrt((a['x'] - b['x']) ** 2 + (a['y'] - b['y']) ** 2 + (a['z'] - b['z']) ** 2)
+                    self.assertGreater(same_object, 0.999, "%s frame %d: only %.4f of the points hit the same object."
+                                       % (bp_id, idx, same_object))
+                    self.assertLess(np.percentile(distance, 99.9), 0.01,
+                                    "%s frame %d: points differ by up to %.3f m." % (bp_id, idx, distance.max()))
+                    self.assertTrue(np.any(a['object_idx'] == vehicle.id), "The LiDARs did not hit the vehicle.")
+        finally:
+            vehicle.destroy()
+            self.world.tick()
