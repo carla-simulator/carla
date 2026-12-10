@@ -75,6 +75,7 @@
 
 #### Python API
 
+* **Flying-vehicle policy example** — `PythonAPI/examples/flying_vehicle/` now contains a continuous `Town03_Opt` route combining ordinary driving, obstacle avoidance, lane changes, car following, a scripted fly-over and a wall-side pass. Policies implement a shared `Observation` -> `VehicleControl | Maneuver` interface.
 * The Python API builds and runs on **Python 3.10 to 3.15**: list the versions in `CARLA_PYTHON_VERSIONS` to build a wheel for each. In `PythonAPI/examples/requirements.txt`, Python 3.14 and later get `pygame-ce`, a drop-in fork of `pygame`, which has no wheels for them. It is pinned to 2.5.8, a reviewed release. `open3d` is installed up to 3.14 and `invertedai` up to 3.12, the newest versions they support.
 * Added **`--tm-port`** to `automatic_control.py`, `manual_control.py`, `visualize_multiple_sensors.py` and `open3d_lidar.py`, as `generate_traffic.py` already had, for when port 8000 is taken.
 * Added **road network objects** to the Python API: `carla.Road`, `carla.LaneSection` and `carla.Lane`, so the map can be addressed as objects instead of only sampled as waypoints. Reached through `Map.get_roads`, `get_road`, `get_lane_section`, `get_lane`, `get_junctions`, `get_junction_by_id`; `Waypoint.get_lane`, `get_road`; and `Junction.get_connecting_roads`, `get_adjacent_roads`, `get_entry_lanes`, `get_exit_lanes`, `get_entry_waypoints`, `get_exit_waypoints`.
