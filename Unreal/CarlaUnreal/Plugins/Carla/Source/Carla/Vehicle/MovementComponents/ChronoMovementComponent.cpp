@@ -206,14 +206,11 @@ namespace
 {
   // Down from the wheel point + 0.5 m: what the terrain searches below a point (cm).
   constexpr double TerrainSearchDistance = 1000000.0;
-  // A gap in the ground is bridged from this far around the point (cm), in
-  // rings this far apart: about a tire's width (the sedan's is 24.5 cm).
-  // The gaps under road markings measure at most 20 cm on Town10HD_Opt.
+  // Bridge a gap from up to a tire's width around the point (cm; the sedan's is 24.5, road-marking gaps on Town10HD_Opt at most 20), in rings this far apart.
   constexpr double NearbyGroundRadius = 25.0;
   constexpr double NearbyGroundRingStep = 5.0;
   constexpr int NearbyGroundDirections = 8;
-  // Ground found beside the point counts only this far below it (cm), so a
-  // gap is not bridged to a road under a bridge.
+  // Ground beside the point counts only this far below it (cm), so a gap is not bridged to a road under a bridge.
   constexpr double NearbyGroundMaxDrop = 150.0;
 
   bool TraceDown(UWorld *World, const AActor *Ignored, const FVector &Start, double Distance, FHitResult &Hit)
@@ -242,8 +239,7 @@ std::pair<bool, FHitResult>
 std::pair<bool, FHitResult>
     UERayCastTerrain::FindNearbyGround(const FVector &Location) const
 {
-  // The nearest ring with ground wins; within it the highest hit, which is the
-  // edge a tire spanning the gap rests on.
+  // The nearest ring with ground wins, and within it the highest hit: the edge a tire spanning the gap rests on.
   UWorld *World = CarlaVehicle->GetWorld();
   for (double Radius = NearbyGroundRingStep; Radius <= NearbyGroundRadius; Radius += NearbyGroundRingStep)
   {
