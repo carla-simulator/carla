@@ -21,6 +21,7 @@
 #include "carla/rpc/AttachmentType.h"
 #include "carla/rpc/EpisodeSettings.h"
 #include "carla/rpc/EnvironmentObject.h"
+#include "carla/rpc/GnssSatellite.h"
 #include "carla/rpc/LabelledPoint.h"
 #include "carla/rpc/MapLayer.h"
 #include "carla/rpc/VehiclePhysicsControl.h"
@@ -30,6 +31,8 @@
 #include "carla/rpc/MaterialParameter.h"
 
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace carla {
 namespace client {
@@ -208,6 +211,23 @@ namespace client {
 
     std::vector<rpc::LabelledPoint> CastRay(
         geom::Location start_location, geom::Location end_location) const;
+
+    /// Read RINEX 3/4 navigation files and add their GPS/Galileo/QZSS/BeiDou ephemerides; returns the records sent.
+    size_t LoadGnssEphemeris(const std::vector<std::string> &paths) const;
+
+    /// Remove the broadcast ephemerides from the episode.
+    void ClearGnssEphemeris() const;
+
+    /// Replace the directly placed satellites (ECEF or az/el); a broadcast id is replaced, an empty list clears them.
+    void SetGnssSatellites(const std::vector<rpc::GnssSatellite> &satellites) const;
+
+    /// The episode's satellites now, with azimuth and elevation seen from the map's geo-reference.
+    std::vector<rpc::GnssSatellite> GetGnssSatellites() const;
+
+    /// The UTC (POSIX seconds) of simulation time zero for the GNSS satellites.
+    void SetGnssEpoch(double utc_posix) const;
+
+    double GetGnssEpoch() const;
 
     std::vector<SharedPtr<Actor>> GetTrafficLightsFromWaypoint(
         const Waypoint& waypoint, double distance) const;

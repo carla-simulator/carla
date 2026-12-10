@@ -350,6 +350,30 @@ namespace detail {
       return _client.CastRay(start_location, end_location);
     }
 
+    void LoadGnssNavigationData(const rpc::GnssNavigationData &data) const {
+      _client.LoadGnssNavigationData(data);
+    }
+
+    void ClearGnssNavigationData() const {
+      _client.ClearGnssNavigationData();
+    }
+
+    void SetGnssSatellites(const std::vector<rpc::GnssSatellite> &satellites) const {
+      _client.SetGnssSatellites(satellites);
+    }
+
+    std::vector<rpc::GnssSatellite> GetGnssSatellites() const {
+      return _client.GetGnssSatellites();
+    }
+
+    void SetGnssEpoch(double utc_posix) const {
+      _client.SetGnssEpoch(utc_posix);
+    }
+
+    double GetGnssEpoch() const {
+      return _client.GetGnssEpoch();
+    }
+
     /// @}
     // =========================================================================
     /// @name AI

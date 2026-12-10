@@ -61,5 +61,8 @@ set (
   "$<TARGET_FILE:zlibstatic>"
   "$<TARGET_FILE:@CARLA_PUGIXML_TARGET@>"
   "$<TARGET_FILE:rpc>"
+  "$<TARGET_FILE:rtklib>"
+  "$<$<PLATFORM_ID:Windows>:ws2_32>"
+  "$<$<PLATFORM_ID:Windows>:winmm>"
   "@CARLA_IMAGE_LIBRARIES@"
 )

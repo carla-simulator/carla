@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Carla/Sensor/Sensor.h"
+#include "Carla/Sensor/GnssSatelliteModel.h"
 
 #include "Carla/Actor/ActorDefinition.h"
 #include "Carla/Actor/ActorDescription.h"
@@ -66,6 +67,8 @@ public:
   UFUNCTION(BlueprintCallable)
   void LoadMgrsData();
 
+  void SetSatelliteModelSettings(const FGnssSatelliteModelSettings &Settings);
+
 protected:
 
   virtual void BeginPlay() override;
@@ -95,4 +98,6 @@ private:
   double LatitudeValue;
   double LongitudeValue;
   double AltitudeValue;
+
+  FGnssSatelliteModel SatelliteModel;
 };

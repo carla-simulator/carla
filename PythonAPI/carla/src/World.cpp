@@ -50,6 +50,20 @@ namespace rpc {
     return out;
   }
 
+  std::ostream &operator<<(std::ostream &out, const GnssSatellite &satellite) {
+    out << "GnssSatellite(id=" << satellite.id
+        << ", azimuth=" << std::to_string(satellite.azimuth)
+        << ", elevation=" << std::to_string(satellite.elevation);
+    if (satellite.by_direction) {
+      out << ", range=" << std::to_string(satellite.range) << ')';
+    } else {
+      out << ", ecef=(" << std::to_string(satellite.ecef_x)
+          << ", " << std::to_string(satellite.ecef_y)
+          << ", " << std::to_string(satellite.ecef_z) << "))";
+    }
+    return out;
+  }
+
   std::ostream &operator<<(std::ostream &out, const EnvironmentObject &environment_object) {
     out << "Mesh(id=" << environment_object.id << ", ";
     out << "name=" << environment_object.name << ", ";
@@ -218,6 +232,105 @@ static auto GetEnvironmentObjects(const carla::client::World &self, uint8_t quer
   return result;
 }
 
+// ~~ GNSS ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+/// carla.GnssSatellite(id, azimuth=None, elevation=None, ecef=None, range=20200e3): az/el in degrees or ECEF in metres.
+static std::shared_ptr<carla::rpc::GnssSatellite> MakeGnssSatellite(
+    const std::string &id,
+    boost::python::object azimuth,
+    boost::python::object elevation,
+    boost::python::object ecef,
+    double range) {
+  namespace py = boost::python;
+  const bool has_direction = !azimuth.is_none() || !elevation.is_none();
+  if (has_direction == !ecef.is_none()) {
+    PyErr_SetString(PyExc_ValueError,
+        "GnssSatellite: give either azimuth and elevation, or ecef");
+    py::throw_error_already_set();
+  }
+  if (has_direction) {
+    if (azimuth.is_none() || elevation.is_none()) {
+      PyErr_SetString(PyExc_ValueError, "GnssSatellite: azimuth and elevation go together");
+      py::throw_error_already_set();
+    }
+    return std::make_shared<carla::rpc::GnssSatellite>(carla::rpc::GnssSatellite::FromDirection(
+        id, py::extract<double>(azimuth), py::extract<double>(elevation), range));
+  }
+  py::extract<carla::geom::Vector3D> vector(ecef);
+  if (vector.check()) {
+    const carla::geom::Vector3D v = vector();
+    return std::make_shared<carla::rpc::GnssSatellite>(
+        carla::rpc::GnssSatellite::FromEcef(id, v.x, v.y, v.z));
+  }
+  if (py::len(ecef) != 3) {
+    PyErr_SetString(PyExc_ValueError, "GnssSatellite: ecef needs three coordinates");
+    py::throw_error_already_set();
+  }
+  return std::make_shared<carla::rpc::GnssSatellite>(carla::rpc::GnssSatellite::FromEcef(
+      id, py::extract<double>(ecef[0]), py::extract<double>(ecef[1]), py::extract<double>(ecef[2])));
+}
+
+static boost::python::tuple GnssSatelliteEcef(const carla::rpc::GnssSatellite &self) {
+  return boost::python::make_tuple(self.ecef_x, self.ecef_y, self.ecef_z);
+}
+
+/// A path, a path-like object or a list of them.
+static size_t LoadGnssEphemeris(const carla::client::World &self, boost::python::object paths) {
+  namespace py = boost::python;
+  std::vector<std::string> files;
+  const bool is_sequence = PyList_Check(paths.ptr()) || PyTuple_Check(paths.ptr());
+  if (is_sequence) {
+    for (py::ssize_t i = 0; i < py::len(paths); ++i) {
+      files.push_back(py::extract<std::string>(py::str(paths[i])));
+    }
+  } else {
+    files.push_back(py::extract<std::string>(py::str(paths)));
+  }
+  carla::PythonUtil::ReleaseGIL unlock;
+  return self.LoadGnssEphemeris(files);
+}
+
+static void SetGnssSatellites(const carla::client::World &self, boost::python::object satellites) {
+  namespace py = boost::python;
+  std::vector<carla::rpc::GnssSatellite> list;
+  for (py::ssize_t i = 0; i < py::len(satellites); ++i) {
+    list.push_back(py::extract<carla::rpc::GnssSatellite>(satellites[i]));
+  }
+  carla::PythonUtil::ReleaseGIL unlock;
+  self.SetGnssSatellites(list);
+}
+
+/// UTC POSIX seconds of a number, or of a datetime (naive ones are UTC).
+static double ToUtcSeconds(boost::python::object value) {
+  namespace py = boost::python;
+  if (PyFloat_Check(value.ptr()) || PyLong_Check(value.ptr())) {
+    return py::extract<double>(value);
+  }
+  py::object calendar = py::import("calendar");
+  const double seconds = py::extract<double>(calendar.attr("timegm")(value.attr("utctimetuple")()));
+  const double micro = py::extract<double>(value.attr("microsecond"));
+  return seconds + micro * 1e-6;
+}
+
+static void SetGnssEpoch(const carla::client::World &self, boost::python::object epoch) {
+  const double utc = ToUtcSeconds(epoch);
+  carla::PythonUtil::ReleaseGIL unlock;
+  self.SetGnssEpoch(utc);
+}
+
+/// The epoch as a naive UTC datetime.
+static boost::python::object GetGnssEpoch(const carla::client::World &self) {
+  namespace py = boost::python;
+  double utc = 0.0;
+  {
+    carla::PythonUtil::ReleaseGIL unlock;
+    utc = self.GetGnssEpoch();
+  }
+  py::object datetime = py::import("datetime");
+  return datetime.attr("datetime")(1970, 1, 1) +
+      datetime.attr("timedelta")(0, utc);
+}
+
 static void EnableEnvironmentObjects(
   carla::client::World &self,
   const boost::python::object& py_env_objects_ids,
@@ -359,6 +472,18 @@ void export_world() {
     .value("Any", cr::CityObjectLabel::Any)
   ;
 
+  class_<cr::GnssSatellite, std::shared_ptr<cr::GnssSatellite>>("GnssSatellite", no_init)
+    .def("__init__", make_constructor(&MakeGnssSatellite, default_call_policies(),
+        (arg("id"), arg("azimuth")=object(), arg("elevation")=object(), arg("ecef")=object(),
+         arg("range")=20200e3)))
+    .def_readonly("id", &cr::GnssSatellite::id)
+    .def_readonly("azimuth", &cr::GnssSatellite::azimuth)
+    .def_readonly("elevation", &cr::GnssSatellite::elevation)
+    .def_readonly("range", &cr::GnssSatellite::range)
+    .add_property("ecef", &GnssSatelliteEcef)
+    .def(self_ns::str(self_ns::self))
+  ;
+
   class_<cr::LabelledPoint>("LabelledPoint", no_init)
     .def_readonly("location", &cr::LabelledPoint::_location)
     .def_readonly("label", &cr::LabelledPoint::_label)
@@ -484,6 +609,12 @@ void export_world() {
     .def("get_environment_objects", &GetEnvironmentObjects, (arg("object_type")=cr::CityObjectLabel::Any))
     .def("enable_environment_objects", &EnableEnvironmentObjects, (arg("env_objects_ids"), arg("enable")))
     .def("cast_ray", CALL_RETURNING_LIST_2(cc::World, CastRay, cg::Location, cg::Location), (arg("initial_location"), arg("final_location")))
+    .def("load_gnss_ephemeris", &LoadGnssEphemeris, (arg("path")))
+    .def("clear_gnss_ephemeris", CONST_CALL_WITHOUT_GIL(cc::World, ClearGnssEphemeris))
+    .def("set_gnss_satellites", &SetGnssSatellites, (arg("satellites")))
+    .def("get_gnss_satellites", CALL_RETURNING_LIST(cc::World, GetGnssSatellites))
+    .def("set_gnss_epoch", &SetGnssEpoch, (arg("epoch")))
+    .def("get_gnss_epoch", &GetGnssEpoch)
     .def("project_point", CALL_RETURNING_OPTIONAL_3(cc::World, ProjectPoint, cg::Location, cg::Vector3D, float), (arg("location"), arg("direction"), arg("search_distance")=10000.f))
     .def("ground_projection", CALL_RETURNING_OPTIONAL_2(cc::World, GroundProjection, cg::Location, float), (arg("location"), arg("search_distance")=10000.f))
     .def("get_names_of_all_objects", CALL_RETURNING_LIST(cc::World, GetNamesOfAllObjects))

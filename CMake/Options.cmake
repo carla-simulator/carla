@@ -491,6 +491,20 @@ carla_string_option (
   v${CARLA_ZLIB_VERSION}
 )
   
+# ==== RTKLIB ====
+
+carla_string_option (
+  CARLA_RTKLIB_VERSION
+  "Target RTKLIB (rtklibexplorer) version, for the GNSS receiver's position solution."
+  2.5.1
+)
+
+carla_string_option (
+  CARLA_RTKLIB_TAG
+  "Target RTKLIB (rtklibexplorer) git tag."
+  v${CARLA_RTKLIB_VERSION}
+)
+
 # ==== LUNASVG ====
 
 carla_string_option (

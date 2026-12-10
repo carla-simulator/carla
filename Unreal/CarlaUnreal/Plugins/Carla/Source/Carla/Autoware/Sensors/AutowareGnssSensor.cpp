@@ -51,7 +51,18 @@ void AAutowareGnssSensor::PostPhysTick(UWorld *World, ELevelTick TickType, float
   LongitudeValue = CurrentLocation.longitude;
   AltitudeValue = CurrentLocation.altitude;
 
-  if (bApplyNoiseError)
+  // Satellite model: the pose comes from the solved position and is not published without a fix.
+  carla::sensor::data::GnssData SatelliteData;
+  const UCarlaEpisode *Episode = UCarlaStatics::GetCurrentEpisode(GetWorld());
+  const bool bSatellites = SatelliteModel.IsEnabled() && Episode != nullptr;
+  if (bSatellites)
+  {
+    SatelliteData = SatelliteModel.Measure(*this, *Episode, *RandomEngine);
+    LatitudeValue = SatelliteData.geo_location.latitude;
+    LongitudeValue = SatelliteData.geo_location.longitude;
+    AltitudeValue = SatelliteData.geo_location.altitude;
+  }
+  else if (bApplyNoiseError)
   {
     // Compute the noise for the sensor
     const float LatError = RandomEngine->GetNormalDistribution(0.0f, LatitudeDeviation);
@@ -74,7 +85,18 @@ void AAutowareGnssSensor::PostPhysTick(UWorld *World, ELevelTick TickType, float
     TRACE_CPUPROFILER_EVENT_SCOPE_STR("ROS2 Send");
     auto StreamId = carla::streaming::detail::token_type(GetToken()).get_stream_id();
     AActor* ParentActor = GetAttachParentActor();
-    const FTransform SensorWorldTransform = GetActorTransform();
+    FTransform SensorWorldTransform = GetActorTransform();
+    std::array<double, 9> PositionCovariance = {};
+    const bool bHasFix = !bSatellites ||
+        SatelliteData.fix_status == carla::sensor::data::GnssFixStatus::Fix;
+    if (bSatellites && bHasFix)
+    {
+      const carla::geom::Location Solved =
+          CurrentGeoProjection.GeoLocationToTransform(SatelliteData.geo_location);
+      SensorWorldTransform.SetLocation(FVector(Solved));
+      PositionCovariance = FGnssSatelliteModel::MapFrameCovariance(
+          SatelliteData, CurrentGeoProjection, Location);
+    }
     double MgrsOffsetPosition[3] = {0.0, 0.0, 0.0};
     if (MgrsDataAsset)
     {
@@ -83,22 +105,38 @@ void AAutowareGnssSensor::PostPhysTick(UWorld *World, ELevelTick TickType, float
       MgrsOffsetPosition[2] = static_cast<double>(MgrsDataAsset->MgrsOffsetPosition.Z);
     }
 
-    if (ParentActor)
+    if (!bHasFix)
+    {
+      // A receiver without a fix outputs no pose.
+    }
+    else if (ParentActor)
     {
       FTransform LocalTransformRelativeToParent = GetActorTransform().GetRelativeTransform(ParentActor->GetActorTransform());
-      ROS2->ProcessDataFromAutowareGNSS(DataStream.GetSensorType(), StreamId, LocalTransformRelativeToParent, carla::geom::GeoLocation{LatitudeValue, LongitudeValue, AltitudeValue}, SensorWorldTransform, MgrsOffsetPosition, this);
+      ROS2->ProcessDataFromAutowareGNSS(DataStream.GetSensorType(), StreamId, LocalTransformRelativeToParent, carla::geom::GeoLocation{LatitudeValue, LongitudeValue, AltitudeValue}, SensorWorldTransform, MgrsOffsetPosition, this, PositionCovariance);
     }
     else
     {
-      ROS2->ProcessDataFromAutowareGNSS(DataStream.GetSensorType(), StreamId, DataStream.GetSensorTransform(), carla::geom::GeoLocation{LatitudeValue, LongitudeValue, AltitudeValue}, SensorWorldTransform, MgrsOffsetPosition, this);
+      ROS2->ProcessDataFromAutowareGNSS(DataStream.GetSensorType(), StreamId, DataStream.GetSensorTransform(), carla::geom::GeoLocation{LatitudeValue, LongitudeValue, AltitudeValue}, SensorWorldTransform, MgrsOffsetPosition, this, PositionCovariance);
     }
   }
   #endif
 
   {
     TRACE_CPUPROFILER_EVENT_SCOPE_STR("AAutowareGnssSensor Stream Send");
-    DataStream.SerializeAndSend(*this, carla::geom::GeoLocation{LatitudeValue, LongitudeValue, AltitudeValue});
+    if (bSatellites)
+    {
+      DataStream.SerializeAndSend(*this, SatelliteData);
+    }
+    else
+    {
+      DataStream.SerializeAndSend(*this, carla::geom::GeoLocation{LatitudeValue, LongitudeValue, AltitudeValue});
+    }
   }
+}
+
+void AAutowareGnssSensor::SetSatelliteModelSettings(const FGnssSatelliteModelSettings &Settings)
+{
+  SatelliteModel.Configure(Settings);
 }
 
 void AAutowareGnssSensor::LoadMgrsData()
