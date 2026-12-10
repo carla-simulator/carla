@@ -288,6 +288,7 @@
 
 #### Python API and client
 
+* Fixed client data races when consuming map changes and publishing pending Traffic Manager errors from background threads.
 * Fixed `world.debug.draw_string(..., draw_shadow=True)` ignoring the requested text shadow in the spectator view.
 * Fixed `world.debug.draw_string(..., life_time=0)` disappearing after one frame. The text now stays on screen until cleared with `world.debug.clear_debug_string()`.
 * Fixed **crosswalk zones placed off the crosswalk** on roads with a `<laneOffset>` and for crosswalks with a non-zero `t` (#10367), in `Map.get_crosswalks()` and the crosswalk meshes built from it. The outline was placed from lane 0, which `<laneOffset>` moves off the reference line OpenDRIVE gives `s` and `t` on, and `t` was stepped along the crosswalk's own heading, so a crosswalk crossing the road at `hdg` = 90 degrees moved along the road instead of across it.
