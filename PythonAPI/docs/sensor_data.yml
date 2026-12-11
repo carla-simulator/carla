@@ -130,14 +130,15 @@
       - param_name: path
         type: str
         doc: >
-          Path that will contain the image.
+          Path that will contain the image. Its extension selects the format: `.png`, `.jpg`/`.jpeg`, `.tif`/`.tiff`, `.bmp`, `.tga` or `.ppm`/`.pnm` (any case).
       - param_name: color_converter
         type: carla.ColorConverter
         default: Raw
         doc: >
           Default <b>Raw</b> will make no changes.
+      return: str
       doc: >
-        Saves the image to disk using a converter pattern stated as `color_converter`. The default conversion pattern is <b>Raw</b> that will make no changes to the image.
+        Saves the image to disk using a converter pattern stated as `color_converter`. The default conversion pattern is <b>Raw</b> that will make no changes to the image. Returns the path written. A path whose extension matches no supported format is saved as PNG, with its extension changed to `.png`. JPEG is lossy, so use a lossless format for depth or segmentation images you will decode back into values.
     # --------------------------------------
     - def_name: __getitem__
       params:

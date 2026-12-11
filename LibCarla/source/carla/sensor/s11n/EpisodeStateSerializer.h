@@ -7,7 +7,6 @@
 #pragma once
 
 #include "carla/Buffer.h"
-#include "carla/BufferView.h"
 #include "carla/Debug.h"
 #include "carla/Memory.h"
 #include "carla/geom/Transform.h"
@@ -17,7 +16,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 
 namespace carla {
 namespace sensor {
@@ -34,9 +32,16 @@ namespace s11n {
       None               = (0x0 << 0),
       MapChange          = (0x1 << 0),
       PendingLightUpdate = (0x1 << 1),
-      /// Only what changed since the previous frame follows the header (see MakeDelta).
-      Delta              = (0x1 << 2)
+      /// Only what changed since the previous frame follows the header (see DeltaSnapshotBuilder::Make).
+      Delta              = (0x1 << 2),
+      /// In a delta, a uint32 light count and one bit per light, low bit first, precede the lights (see DeltaSnapshotBuilder::Make).
+      LightsAdvanced     = (0x1 << 3)
     };
+
+    /// Elapsed time of a light that only advanced: server and client add alike, since the delta sends no float.
+    static float AdvanceElapsed(float elapsed, float delta_seconds) {
+      return elapsed + delta_seconds;
+    }
 
     /// Header::simulation_state holds the SimulationState flags in its low
     /// byte and, in the other 24 bits, the version of the set of static
@@ -55,7 +60,7 @@ namespace s11n {
       SimulationState simulation_state = SimulationState::None;
       /// The header is followed by this many TrafficLightDynamicState, one per
       /// traffic light that is a static actor, and then the ActorDynamicState
-      /// of the other actors.
+      /// of the other actors. In a delta, a LightsAdvanced map comes first.
       uint32_t traffic_light_count = 0u;
     };
 #pragma pack(pop)
@@ -82,72 +87,6 @@ namespace s11n {
         offsetof(data::ActorDynamicState, state),
         offsetof(data::ActorDynamicState, state) + sizeof(data::detail::PackedVehicleControl),
         sizeof(data::ActorDynamicState)};
-
-    /// Writes to @a delta what changed since @a previous; false if episode, ids or order differ or nothing is saved.
-    static bool MakeDelta(const BufferView &previous, const BufferView &current, Buffer &delta) {
-      using Light = data::TrafficLightDynamicState;
-      using Actor = data::ActorDynamicState;
-      const size_t size = current.size();
-      const unsigned char *old = previous.data();
-      const unsigned char *now = current.data();
-      Header header;
-      if ((previous.size() != size) || (size < sizeof(header))) {
-        return false;
-      }
-      std::memcpy(&header, now, sizeof(header));
-      const size_t actors = sizeof(header) + size_t(header.traffic_light_count) * sizeof(Light);
-      if ((std::memcmp(old, now, sizeof(header.episode_id)) != 0) ||
-          (reinterpret_cast<const Header *>(old)->traffic_light_count != header.traffic_light_count) ||
-          (actors > size) || ((size - actors) % sizeof(Actor) != 0u)) {
-        return false;
-      }
-      // The mask is the only thing a delta adds: one byte per actor at most.
-      delta.reset(static_cast<Buffer::size_type>(size + (size - actors) / sizeof(Actor)));
-      unsigned char *out = delta.data() + sizeof(header);
-      header.traffic_light_count = 0u;
-      size_t i = sizeof(header);
-      // One loop per record size: only a memcmp of constant length is inlined, and a big map has a thousand lights.
-      for (; i < actors; i += sizeof(Light)) {
-        if (std::memcmp(old + i, now + i, sizeof(Light)) == 0) {
-          continue;
-        }
-        if (std::memcmp(old + i, now + i, sizeof(ActorId)) != 0) {
-          return false;
-        }
-        std::memcpy(out, now + i, sizeof(Light));
-        out += sizeof(Light);
-        ++header.traffic_light_count;
-      }
-      for (; i < size; i += sizeof(Actor)) {
-        if (std::memcmp(old + i, now + i, sizeof(Actor)) == 0) {
-          continue;
-        }
-        if (std::memcmp(old + i, now + i, sizeof(ActorId)) != 0) {
-          return false;
-        }
-        std::memcpy(out, now + i, sizeof(ActorId));
-        unsigned char &mask = out[sizeof(ActorId)];
-        mask = 0u;
-        out += sizeof(ActorId) + 1u;
-        for (size_t range = 0u; range < 8u; ++range) {
-          const size_t begin = delta_ranges[range];
-          const size_t bytes = delta_ranges[range + 1u] - begin;
-          if (std::memcmp(old + i + begin, now + i + begin, bytes) != 0) {
-            mask = static_cast<unsigned char>(mask | (1u << range));
-            std::memcpy(out, now + i + begin, bytes);
-            out += bytes;
-          }
-        }
-      }
-      const size_t delta_size = static_cast<size_t>(out - delta.data());
-      if (delta_size >= size) {
-        return false;
-      }
-      header.simulation_state = static_cast<SimulationState>(header.simulation_state | Delta);
-      std::memcpy(delta.data(), &header, sizeof(header));
-      delta.resize(delta_size);
-      return true;
-    }
 
     static SharedPtr<SensorData> Deserialize(RawData &&data);
   };

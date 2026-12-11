@@ -760,13 +760,27 @@
     instance_variables:
     - var_name: trigger_volume
       doc: >
-        A carla.BoundingBox situated near a traffic sign where the carla.Actor who is inside can know about it.
+        A carla.BoundingBox situated near a traffic sign where the carla.Actor who is inside can know about it, relative to the sign. A sign placed from the OpenDRIVE file has one box per lane, and this is only the first of them.
+
+        <b>Deprecated:</b> use get_trigger_volumes().
     # - METHODS ----------------------------
     methods:
     - def_name: get_opendrive_id
       return: str
       doc: >
         Returns the OpenDRIVE id of this traffic sign.
+    # --------------------------------------
+    - def_name: get_trigger_volumes
+      return: list(carla.BoundingBox)
+      doc: >
+        Returns every trigger box of the traffic sign, in world coordinates. A carla.Actor inside any of them is affected by the sign. A sign placed from the OpenDRIVE file has one box per lane it controls. The check boxes of a stop or yield are returned by get_check_volumes().
+      warning: This method does call the simulator.
+    # --------------------------------------
+    - def_name: get_check_volumes
+      return: list(carla.BoundingBox)
+      doc: >
+        Returns the check boxes of a stop or yield, in world coordinates: boxes laid along the junction lanes that cross its own, where it watches for incoming traffic before it lets a stopped vehicle go. Other signs return an empty list.
+      warning: This method does call the simulator.
     # --------------------------------------
     - def_name: get_stop_waypoints
       return: list(carla.Waypoint)

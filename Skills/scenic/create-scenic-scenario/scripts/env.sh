@@ -19,7 +19,7 @@
 #   PYTHON                interpreter that imports scenic and carla (default python3)
 #   SCENIC_BIN            the scenic CLI, derived from PYTHON
 
-set -euo pipefail
+# Sets no shell options: this file is sourced.
 
 # Paths the install skills recorded, for keys with no value yet; an exported
 # variable still wins. See Skills/_common/env_common.sh.

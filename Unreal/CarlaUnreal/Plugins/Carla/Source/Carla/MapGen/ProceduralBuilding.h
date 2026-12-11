@@ -278,9 +278,9 @@ private:
   // Choose randomly between the Mesh and BP containers, only one option will be returned.
   void ChooseGeometryToSpawn(
     const TArray<UStaticMesh*>& InMeshes,
-    const TArray<TSubclassOf<AActor>>& InMainBPs,
-    UStaticMesh** OutMesh,
-    TSubclassOf<AActor>* OutBP);
+    const TArray<TSubclassOf<AActor>>& InBPs,
+    UStaticMesh*& OutMesh,
+    TSubclassOf<AActor>& OutBP);
 
   // Add one part on the side
   float AddChunck(

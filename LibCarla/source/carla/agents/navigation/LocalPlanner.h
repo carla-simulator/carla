@@ -128,7 +128,6 @@ namespace navigation {
     bool _stop_waypoint_creation      = false;
 
     // Tunables (mirror the Python instance fields).
-    float _dt;
     float _target_speed;
     float _sampling_radius;
     VehiclePIDController::LateralArgs       _lateral_args;

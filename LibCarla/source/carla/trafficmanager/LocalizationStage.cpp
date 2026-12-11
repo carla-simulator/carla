@@ -226,10 +226,7 @@ void LocalizationStage::Update(const unsigned long index) {
       if (next_waypoints.size() > 1) {
         selection_index = random_device.next<uint64_t>(0, next_waypoints.size() - 1);
       } else if (next_waypoints.size() == 0) {
-        if (!parameters.GetOSMMode()) {
-          std::cout << "This map has dead-end roads, please change the set_open_street_map parameter to true" << std::endl;
-        }
-        marked_for_removal.push_back(actor_id);
+        MarkDeadEnd(actor_id);
         break;
       }
       SimpleWaypointPtr next_wp_selection = next_waypoints.at(selection_index);
@@ -448,6 +445,15 @@ void LocalizationStage::Reset() {
   vehicles_at_junction.clear();
   large_vehicles_at_junction_entrance.clear();
   large_vehicles_at_junction.clear();
+  dead_end_warning_printed = false;
+}
+
+void LocalizationStage::MarkDeadEnd(const ActorId actor_id) {
+  if (!parameters.GetOSMMode() && !dead_end_warning_printed) {
+    std::cout << "This map has dead-end roads, please change the set_open_street_map parameter to true" << std::endl;
+    dead_end_warning_printed = true;
+  }
+  marked_for_removal.push_back(actor_id);
 }
 
 SimpleWaypointPtr LocalizationStage::AssignLaneChange(const ActorId actor_id,
@@ -546,12 +552,19 @@ SimpleWaypointPtr LocalizationStage::AssignLaneChange(const ActorId actor_id,
 
       // Based on what lanes are free near the obstacle,
       // find the change over point with no vehicles passing through them.
-      if (distant_right_lane_free && right_waypoint != nullptr
-          && track_traffic.GetPassingVehicles(right_waypoint->GetId()).size() == 0) {
-        change_over_point = right_waypoint;
-      } else if (distant_left_lane_free && left_waypoint != nullptr
-               && track_traffic.GetPassingVehicles(left_waypoint->GetId()).size() == 0) {
-        change_over_point = left_waypoint;
+      const bool right_lane_free = distant_right_lane_free && right_waypoint != nullptr
+          && track_traffic.GetPassingVehicles(right_waypoint->GetId()).size() == 0;
+      const bool left_lane_free = distant_left_lane_free && left_waypoint != nullptr
+          && track_traffic.GetPassingVehicles(left_waypoint->GetId()).size() == 0;
+
+      // Try the kerb side first: the right under right-hand traffic, the left under left-hand traffic.
+      const bool is_rht = current_waypoint->GetWaypoint()->IsRHT();
+      const bool kerb_lane_free = is_rht ? right_lane_free : left_lane_free;
+      const bool centre_lane_free = is_rht ? left_lane_free : right_lane_free;
+      if (kerb_lane_free) {
+        change_over_point = is_rht ? right_waypoint : left_waypoint;
+      } else if (centre_lane_free) {
+        change_over_point = is_rht ? left_waypoint : right_waypoint;
       }
     } else if (force) {
       if (direction && right_waypoint != nullptr) {
@@ -629,10 +642,7 @@ void LocalizationStage::ImportPath(Path &imported_path, Buffer &waypoint_buffer,
           }
         }
       } else if (next_waypoints.size() == 0) {
-        if (!parameters.GetOSMMode()) {
-          std::cout << "This map has dead-end roads, please change the set_open_street_map parameter to true" << std::endl;
-        }
-        marked_for_removal.push_back(actor_id);
+        MarkDeadEnd(actor_id);
         break;
       }
       SimpleWaypointPtr next_wp_selection = next_waypoints.at(selection_index);
@@ -692,10 +702,7 @@ void LocalizationStage::ImportRoute(Route &imported_actions, Buffer &waypoint_bu
           }
         }
       } else if (next_waypoints.size() == 0) {
-        if (!parameters.GetOSMMode()) {
-          std::cout << "This map has dead-end roads, please change the set_open_street_map parameter to true" << std::endl;
-        }
-        marked_for_removal.push_back(actor_id);
+        MarkDeadEnd(actor_id);
         break;
       }
 

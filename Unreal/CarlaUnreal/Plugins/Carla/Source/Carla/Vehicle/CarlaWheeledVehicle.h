@@ -459,7 +459,7 @@ public:
   void DeactivateAccelerationControl();
 
   /// Apply control from Autoware /control/command/control_cmd (acceleration [m/s^2] + steering)
-  void ApplyVehicleAccelerationControl(float LongitudinalAccelerationMps2, float Steer, float SteerSpeed);
+  void ApplyVehicleAccelerationControl(float LongitudinalAccelerationMps2, float Steer, float SteerSpeed, EVehicleInputPriority Priority);
 
   UFUNCTION(Category = "CARLA Wheeled Vehicle", BlueprintCallable)
   void ShowDebugTelemetry(bool Enabled);
@@ -585,6 +585,7 @@ private:
   // ULightDefaultsJsonUtils::ApplyVehicleLightsRuntimeState.
   bool bHasSavedVehicleLightDefault = false;
   float SavedVehicleLightIntensity = 1.0f;
+  float SavedVehicleSirenIntensity = 1.0f;
   TMap<FString, float> SavedVehicleLightGroupIntensity;
   void ApplyVehicleLightDefaultsForCurrentState();
 

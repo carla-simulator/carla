@@ -28,8 +28,6 @@ public:
 
   BasicPublisher(const BasicPublisher &) = delete;
   BasicPublisher &operator=(const BasicPublisher &) = delete;
-  BasicPublisher(BasicPublisher &&) noexcept = default;
-  BasicPublisher &operator=(BasicPublisher &&) noexcept = default;
 
   bool Init();
   bool Publish() override;

@@ -2,7 +2,7 @@
 # Environment for the walker-pose-keypoints skill; source it first. Needs an importable carla module and a running server.
 # CARLA_HOST (127.0.0.1), CARLA_PORT (2000), CARLA_TIMEOUT (10.0), PYTHON (python3).
 
-set -euo pipefail
+# Sets no shell options: this file is sourced.
 
 # Paths the install skills recorded fill unset keys; an exported variable wins (Skills/_common/env_common.sh).
 . "$(dirname "${BASH_SOURCE[0]}")/../../../_common/env_common.sh"

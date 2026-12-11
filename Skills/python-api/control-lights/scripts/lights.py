@@ -27,8 +27,13 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
 
 import carla  # provided by the active interpreter; check_env.sh verifies this
+
+
+_NO_TICK = ("error: no tick arrived within CARLA_TIMEOUT, so nothing was read or changed "
+            "(synchronous mode with no client ticking?)")
 
 
 def _fresh(world):
@@ -41,14 +46,31 @@ def _fresh(world):
     must be a wait rather than a tick: another client owns that clock.
     """
     if world.get_settings().synchronous_mode:
-        world.wait_for_tick()
+        try:
+            world.wait_for_tick()
+        except RuntimeError:
+            raise SystemExit(_NO_TICK) from None
     return world
 
 
 def _flush(world):
-    """The LightManager sends queued changes to the server from its on-tick callback; wait for two ticks."""
-    for _ in range(2):
-        world.wait_for_tick()
+    """Return once the queued light changes have been applied on the server.
+
+    The LightManager only queues turn_on/off/set_* and sends them, fire and
+    forget, from its on-tick callback. Callbacks run in registration order, so
+    one registered now fires after the LightManager's has sent the update. The
+    blocking call that follows goes down the same connection, and the server
+    handles both on its game thread in arrival order, so when it returns the
+    change is in. Only then is it safe for _done to hard-exit.
+    """
+    ticked = threading.Event()
+    callback_id = world.on_tick(lambda _snapshot: ticked.set())
+    try:
+        if not ticked.wait(float(os.environ.get("CARLA_TIMEOUT", "60.0"))):
+            raise SystemExit(_NO_TICK)
+    finally:
+        world.remove_on_tick(callback_id)
+    world.get_settings()
 
 
 def _done(msg):
@@ -82,7 +104,7 @@ def _client():
 def _lights(lm, group, args=None):
     lights = lm.get_all_lights(GROUPS[group])
     if args is not None and getattr(args, "near", None):
-        ref = carla.Location(*(float(v) for v in args.near.split(",")))
+        ref = carla.Location(*args.near)
         lights = [l for l in lights if l.location.distance(ref) <= args.radius]
     return lights
 
@@ -185,8 +207,36 @@ def cmd_regroup(args):
 
 def cmd_day_night(args):
     client = _client()
-    client.get_world().get_lightmanager().set_day_night_cycle(args.mode == "on")
+    world = client.get_world()
+    world.get_lightmanager().set_day_night_cycle(args.mode == "on")
+    world.get_settings()  # sent fire-and-forget; this round trip makes sure it arrived
     print(f"day-night cycle = {args.mode == 'on'} (lights auto-switch with the sun when on)")
+
+
+def _point(text):
+    """argparse type for --near: three comma-separated numbers."""
+    try:
+        x, y, z = (float(v) for v in text.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected X,Y,Z (three numbers), got {text!r}") from None
+    return x, y, z
+
+
+def _join_near(argv):
+    """Glue `--near -119.9,-92.9,0.1` into `--near=-119.9,-92.9,0.1`.
+
+    argparse takes a value that starts with '-' for an option, so a point with
+    a negative X (most of the map) failed with "expected one argument".
+    """
+    out, i = [], 0
+    while i < len(argv):
+        if argv[i] == "--near" and i + 1 < len(argv) and argv[i + 1].startswith("-"):
+            out.append("--near=" + argv[i + 1])
+            i += 2
+        else:
+            out.append(argv[i])
+            i += 1
+    return out
 
 
 def main() -> None:
@@ -195,7 +245,8 @@ def main() -> None:
 
     def grp(sp, required=False):
         sp.add_argument("--group", choices=tuple(GROUPS), default="all")
-        sp.add_argument("--near", help="X,Y,Z: only lights within --radius of this point")
+        sp.add_argument("--near", type=_point, metavar="X,Y,Z",
+                        help="only lights within --radius of this point")
         sp.add_argument("--radius", type=float, default=30.0, help="metres, with --near")
         return sp
 
@@ -225,7 +276,7 @@ def main() -> None:
     pdn.add_argument("mode", choices=("on", "off"))
     pdn.set_defaults(func=cmd_day_night)
 
-    args = p.parse_args()
+    args = p.parse_args(_join_near(sys.argv[1:]))
     args.func(args)
 
 

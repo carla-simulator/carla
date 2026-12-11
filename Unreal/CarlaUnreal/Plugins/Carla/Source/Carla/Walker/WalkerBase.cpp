@@ -296,6 +296,12 @@ void AWalkerBase::CheckVehicleImpact()
   {
     return;
   }
+  // A looping timer shorter than the tick repeats back to back on the same world state (2-3 times at 0.05 s).
+  if (LastVehicleSensorFrame == GFrameCounter)
+  {
+    return;
+  }
+  LastVehicleSensorFrame = GFrameCounter;
   const float ContactRadius = Capsule->GetScaledCapsuleRadius() + VehicleSensorMargin;
   const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
 

@@ -39,6 +39,7 @@
 #include <util/ue-header-guard-begin.h>
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Physics/Experimental/PhysScene_Chaos.h"
 #include <util/ue-header-guard-end.h>
 
 FCarlaActor::FCarlaActor(
@@ -523,6 +524,7 @@ ECarlaServerResponse FCarlaActor::AddActorTorque(const FVector& Torque)
 
 ECarlaServerResponse FCarlaActor::SetActorSimulatePhysics(bool bEnabled)
 {
+  FWholeSnapshotBuilder::MarkStaticActorsChanged();
   if (IsDormant())
   {
     ActorData->bSimulatePhysics = bEnabled;
@@ -1527,6 +1529,23 @@ ECarlaServerResponse FWalkerActor::SetWalkerState(
       return ECarlaServerResponse::WalkerIncompatibleController;
     }
     Controller->ApplyWalkerControl(WalkerControl);
+    USkeletalMeshComponent *Mesh = Walker ? Walker->GetMesh() : nullptr;
+    FPhysScene *Scene = (Mesh && Mesh->GetWorld()) ? Mesh->GetWorld()->GetPhysicsScene() : nullptr;
+    if (Scene && !Mesh->IsAnySimulatingPhysics())
+    {
+      // Teleporting the mesh moves its query-only bodies one at a time; physics start moves all walkers' bodies in one batch.
+      {
+        TGuardValue<TEnumAsByte<EKinematicBonesUpdateToPhysics::Type>> SkipBodies(
+            Mesh->KinematicBonesUpdateType, EKinematicBonesUpdateToPhysics::SkipAllBones);
+        SetActorGlobalTransform(NewTransform);
+      }
+      if (!Scene->MarkForPreSimKinematicUpdate(Mesh, ETeleportType::TeleportPhysics, false))
+      {
+        Mesh->UpdateKinematicBonesToAnim(Mesh->GetComponentSpaceTransforms(), ETeleportType::TeleportPhysics, false,
+            EAllowKinematicDeferral::DisallowDeferral);
+      }
+      return ECarlaServerResponse::Success;
+    }
   }
   SetActorGlobalTransform(NewTransform);
   return ECarlaServerResponse::Success;
