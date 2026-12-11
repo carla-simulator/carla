@@ -139,6 +139,7 @@ void FAckermannController::RunControlReverse() {
 
   if (FMath::Abs(VehicleSpeed) < StandingStillEpsilon) {
     // Standing still, change of driving direction allowed
+    TargetSpeed = UserTargetPoint.Speed;
     if (UserTargetPoint.Speed < 0) {
       // Change of driving direction to reverse.
       bReverse = true;
