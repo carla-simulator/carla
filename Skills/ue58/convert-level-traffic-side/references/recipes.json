@@ -19,6 +19,7 @@
   },
   "stop_boxes": {
     "street_reach": 1500.0,
+    "heading_span": 500.0,
     "buried_depth": 100000.0,
     "junction_box": 1000.0,
     "paint": ["Stencil_STOP*", "StopLine*"],
@@ -44,6 +45,8 @@
   },
   "markings": {
     "objects": ["StopLine*", "Stencil_*"],
+    "stray_reach": 800.0,
+    "stray_size_tolerance": 0.25,
     "translated": ["Stencil_STOP*"],
     "word_gap": 45.0,
     "letter_aspect": 8.0,

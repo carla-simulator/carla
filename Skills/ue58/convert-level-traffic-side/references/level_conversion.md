@@ -1,5 +1,7 @@
 # Level conversion: how it works and what it works around
 
+The skill is a beta: maps differ too much for its rules to convert every level right, so treat its output as a baseline to review, not a finished level.
+
 ## Coordinates
 
 | Space | Units | Axes |
@@ -107,6 +109,10 @@ Known limit: on a lopsided junction (a branch on one side only), a box that watc
 | Two stencils can reach the same island. | It goes to the one whose reference point is nearest. |
 | The paint material uses world-aligned wear. | Moved paint can look more or less worn than before; it is cosmetic. |
 | Arrow shapes come only from the map's own arrows. | A repainted arrow uses an arrow of the map whose turns match the lane, learnt from the source map's arrows. |
+| An arrow must say what its lane allows. | What a painted arrow marks is read from its own source lane (left and right swapped when mirrored), not from the map-wide meaning of its shape name, which RoadRunner exports use inconsistently (Town04 `Stencil_ArrowType4L` marks a right exit). Kept only if it marks exactly the turns of its new lane; else repainted with a map arrow that does, or removed. Removed when its new place is in a junction (the mirror can move it past the junction edge) or when no junction lies ahead of it. A turn arrow whose new lane only goes straight is removed, not repainted as a straight arrow. |
+| An OpenDRIVE stencil object can stand metres from its paint (Town03 object 2205, 4.6 m). | When no paint lies under an object, an unclaimed island of the object's size along its axis, within `stray_reach` (8 m), is taken; the report flags it. |
+| Stop paint mirrored onto lanes that cross nothing marks no stop. | Stop lines and STOP text are removed when no lane under them leads into a crossing or merging manoeuvre (the legacy stops' `conflicts` test). No new stop lines are painted. |
+| Paint is found only through OpenDRIVE objects. | Paint with no object near it, or fused with a lane line into one island, is invisible to the plan and stays as in the source level, wrong or not; only a review in the editor finds it. |
 
 ## Arrow actors
 

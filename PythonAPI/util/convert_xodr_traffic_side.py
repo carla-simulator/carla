@@ -789,6 +789,10 @@ class Converter:
                 entry = road.entry(lanes[0], self.target)
                 s = min(1.0, 0.5 * road.length)
                 s = s if entry == 'start' else road.length - s
+                # A lane's id is the one at its connection's end; across lane sections the entry can number it
+                # otherwise (Town12 road 12357: lane -2 at the start is -4 past s = 36.9).
+                lanes = [road.trace_lane(lane_id, self.junction_lane_end.get((road.id, lane_id), 'start'), entry)
+                         or lane_id for lane_id in lanes]
                 reference = ET.SubElement(signals, 'signalReference', {
                     'id': signal_id, 's': fmt(s), 't': fmt(0.0),
                     'orientation': '+' if lanes[0] > 0 else '-'})

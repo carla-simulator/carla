@@ -35,6 +35,9 @@ OPENDRIVE_TRIGGERS = 'OpenDriveTriggers'
 # Signal types whose trigger boxes the server builds from the signal: yield, stop, speed limit.
 OPENDRIVE_BOX_TYPES = ('205', '206', '274')
 TIE_REACH = 480.0  # cm: the server ties a sign to a signal within 5 m; this leaves a margin
+MERGE_WIDTH = 1.0  # m: a lane narrower than this is ending by merging into the one beside it
+MERGE_REACH = 300.0  # m after a junction within which an exit lane that tapers away counts as a merge
+GIVE_WAY_TYPES = ('205', '206')
 
 
 def signal_type(tag, elem):
@@ -345,6 +348,9 @@ class Lanes:
         travelled, own = 0.0, set()
         while w is not None and not w.is_junction and travelled < reach:
             own.add((w.road_id, w.lane_id))
+            # A lane that narrows away ends by merging into the lane beside it: traffic there gives way.
+            if w.lane_width < MERGE_WIDTH:
+                return True
             nxt = w.next(0.25)
             w = nxt[0] if nxt else None
             travelled += 0.25
@@ -354,6 +360,10 @@ class Lanes:
         for start, end in w.get_junction().get_waypoints(carla.LaneType.Driving):
             # A short step back, so a road shorter than a metre before the junction is not skipped.
             prev = start.previous(0.2)
+            # The road it really comes from: a connector can start on another junction lane of the same junction.
+            steps = 0
+            while prev and prev[0].is_junction and steps < 200:
+                prev, steps = prev[0].previous(0.5), steps + 1
             source = (prev[0].road_id, prev[0].lane_id) if prev else None
             # Follow the manoeuvre out of the junction: a turn can run on several chained junction lanes.
             pts, cur = [start], start
@@ -366,12 +376,24 @@ class Lanes:
             line = [(p.transform.location.x, p.transform.location.y) for p in pts]
             # The lane it leaves the junction on: two manoeuvres into the same lane merge.
             exit_lane = (cur.road_id, cur.lane_id) if not cur.is_junction else (end.road_id, end.lane_id)
-            paths.append((source, exit_lane, line))
+            paths.append((source, exit_lane, line, cur if not cur.is_junction else None))
         mine = [p for p in paths if p[0] in own]
         roads = {road for road, _ in own}
         others = [p for p in paths if p[0] is not None and p[0][0] not in roads]
-        return any(o_exit == m_exit or crosses(m_line, o_line)
-                   for _, m_exit, m_line in mine for _, o_exit, o_line in others)
+        if any(o_exit == m_exit or crosses(m_line, o_line)
+               for _, m_exit, m_line, _ in mine for _, o_exit, o_line, _ in others):
+            return True
+        # An on-ramp often joins as a lane of its own that tapers away after the junction: a merge too.
+        for _, _, _, out in mine:
+            travelled = 0.0
+            while out is not None and travelled < MERGE_REACH:
+                if out.lane_width < MERGE_WIDTH:
+                    return True
+                if out.is_junction:
+                    break
+                nxt = out.next(1.0)
+                out, travelled = (nxt[0] if nxt else None), travelled + 1.0
+        return False
 
     def direction(self, x, y):
         """The unit travel direction, in UE axes, of the driving lane at a point, or None off them."""
@@ -581,6 +603,14 @@ class Planner:
         self.buried_stops = set()
         self.sign_maps = {}
         self.box_choices = {}
+        self.dropped_signals = set()
+        self.merged_lights = {}
+        self.markings_out = []
+        self.foreign_refs = []
+        self.added_signals = {}
+        if getattr(args, 'added_signals', None) and os.path.exists(args.added_signals):
+            with open(args.added_signals, encoding='utf-8') as manifest:
+                self.added_signals = {f"signal:{a['id']}": a['actor'] for a in json.load(manifest)['added']}
         self.roles = {a['name']: self.classify(a) for a in self.level['actors']}
 
     # -- helpers ---------------------------------------------------------------
@@ -775,6 +805,15 @@ class Planner:
                 junction |= bool(driving) and road.is_junction
         return count, junction
 
+    def gives_way_to_something(self, actor, f):
+        """Whether a stop or yield, moved the way its signal moved, still governs a lane that leads into a crossing
+        or merging manoeuvre, judged at its stop box (the box nearest the actor) or at the actor itself."""
+        boxes = [c for c in actor['components'] if c['class'] == 'BoxComponent' and 'loc' in c]
+        box = min(boxes, key=lambda c: math.hypot(c['loc'][0] - actor['loc'][0], c['loc'][1] - actor['loc'][1]),
+                  default=None)
+        x, y = (box['loc'][0], box['loc'][1]) if box else (actor['loc'][0], actor['loc'][1])
+        return self.lanes_dst.conflicts(*f(x, y))
+
     def landmark_of(self, key):
         """Where the server puts an element of the converted file, as a signal, or None. Its references are
         landmarks with the same id, on other roads."""
@@ -848,6 +887,96 @@ class Planner:
 
     # -- signals ---------------------------------------------------------------
 
+    def light_references(self, path, lanes, elements, types=('1000001',)):
+        """The references of an OpenDRIVE file's signals of some types (lights by default), each with the entry
+        lanes it starts on:
+        [(light key, junction road id, s text, {(junction, entry road, entry lane)}, [entry points])]."""
+        out = []
+        root = ET.parse(path).getroot()
+        for road in root.findall('road'):
+            if road.get('junction', '-1') == '-1':
+                continue
+            for ref in road.iter('signalReference'):
+                key = f"signal:{ref.get('id')}"
+                if elements.get(key, {}).get('type') not in types:
+                    continue
+                found, spots = set(), []
+                for v in ref.findall('validity'):
+                    for lane in range(int(v.get('fromLane')), int(v.get('toLane')) + 1):
+                        w = lane and lanes.map.get_waypoint_xodr(int(road.get('id')), lane, float(ref.get('s')))
+                        steps = 0
+                        while w and w.is_junction and steps < 400:
+                            prev = w.previous(0.5)
+                            w, steps = (prev[0] if prev else None), steps + 1
+                        if w and not w.is_junction:
+                            found.add((road.get('junction'), w.road_id, w.lane_id))
+                            spots.append((w.transform.location.x * 100.0, w.transform.location.y * 100.0))
+                out.append((key, road.get('id'), ref.get('s'), found, spots))
+        return out
+
+    def foreign_light_references(self):
+        """References the rebuild hung on entries a light did not govern in the source (an old exit that now
+        enters): the light keeps only those on its own entry roads. Returns [(junction road id, s, light id)]."""
+        own = defaultdict(set)
+        for key, _, _, found, _ in self.light_references(self.args.source_xodr, self.lanes_src, self.source.elements):
+            own[key] |= {road for _, road, _ in found}
+        refs = self.light_references(self.args.target_xodr, self.lanes_dst, self.target.elements)
+        keeps = {key for key, _, _, found, _ in refs if {r for _, r, _ in found} & own.get(key, set())}
+        # A light whose own entries all leave now (a merge turned into a split) keeps its references: the
+        # one-light-per-entry rule deals with it.
+        return [(road, s, key.split(':', 1)[1]) for key, road, s, found, _ in refs
+                if key in keeps and found and not {r for _, r, _ in found} & own[key]]
+
+    def unplaced_give_way_to_nothing(self):
+        """Stop and yield signals no actor of the level carries (the server spawns their signs, as in Town12)
+        whose junction references all start on lanes that lead to no crossing or merge: dropped from the file."""
+        carried = {e.get('signal') for e in self.edits.values()} | set(self.added_signals)
+        carried |= {self.tie(a, self.signal_types(a)) for a in self.level['actors'] if self.roles[a['name']] == 'sign'}
+        refs = defaultdict(list)
+        for key, _, _, found, spots in self.light_references(self.args.target_xodr, self.lanes_dst,
+                                                             self.target.elements, GIVE_WAY_TYPES):
+            refs[key] += spots
+        out = set()
+        for key, spots in refs.items():
+            if key in carried or not spots:
+                continue
+            if not any(self.lanes_dst.conflicts(x, y) for x, y in spots):
+                out.add(key)
+                self.report['removed'].append(f"{self.target.elements[key]['name']} ({key}): no actor, and after "
+                                              'the conversion its lanes lead to no crossing or merge')
+        return out
+
+    def lights_sharing_an_entry(self):
+        """Lights of a junction whose references now start on the same entry lanes (a merge turned into a
+        split): one light per entry is kept, the one standing nearest it, and takes the others' references.
+        Returns {dropped signal key: kept signal key}."""
+        foreign = {(road, s, sid) for road, s, sid in self.foreign_refs}
+        entries, spots = defaultdict(set), defaultdict(list)
+        for key, road, s, found, pts in self.light_references(self.args.target_xodr, self.lanes_dst,
+                                                              self.target.elements):
+            if (road, s, key.split(':', 1)[1]) in foreign:
+                continue
+            entries[key] |= found
+            spots[key] += pts
+        merged, seen = {}, set()
+        for key in sorted(entries):
+            if key in seen:
+                continue
+            # Same entry: one light's lanes all among the other's. A lane or two in common is not it: the reference
+            # rebuild can hang a new entry's lanes on several lights of an ordinary junction (Town03).
+            group = [k for k in entries if k not in seen and
+                     (entries[k] <= entries[key] or entries[key] <= entries[k])]
+            seen.update(group)
+            if len(group) < 2:
+                continue
+            ex, ey = np.mean([p for k in group for p in spots[k]], axis=0)
+            kept = min(group, key=lambda k: math.hypot(self.target.elements[k]['x'] - ex,
+                                                      self.target.elements[k]['y'] - ey))
+            for k in group:
+                if k != kept:
+                    merged[k] = kept
+        return merged
+
     def plan_signal_actors(self):
         """Moves each light and sign the way the conversion moved the OpenDRIVE signal it is tied to."""
         untied = []
@@ -868,6 +997,12 @@ class Planner:
                 self.deletes.append(actor['name'])
                 self.report['removed'].append(f'{label} (signal {key}): its signal was removed by the conversion')
                 continue
+            if key in self.merged_lights:
+                kept = self.merged_lights[key]
+                self.deletes.append(actor['name'])
+                self.report['removed'].append(f'{label} (signal {key}): after the conversion it governs the same '
+                                              f'entry as {kept}, which now governs all of it')
+                continue
             f = self.ops.mapper(key)
             x0, y0, yaw0 = actor['loc'][0], actor['loc'][1], actor['rot'][2]
             nx, ny = f(x0, y0)
@@ -877,6 +1012,13 @@ class Planner:
             if fix:
                 nx, ny = nx + fix[0], ny + fix[1]
             mirrored = is_light and self.ops.reflects(key)
+            if not is_light and self.source.elements[key]['type'] in GIVE_WAY_TYPES and \
+                    not self.gives_way_to_something(actor, f):
+                self.deletes.append(actor['name'])
+                self.dropped_signals.add(key)
+                self.report['removed'].append(f'{label} (signal {key}): after the conversion its lane leads to no '
+                                              'crossing or merge, nothing left to give way to')
+                continue
             # From the signal, the server builds the boxes and the hand-placed ones are switched off; mirrored,
             # the hand-placed ones go with the actor.
             built = self.box_choice(actor, key, is_light) == 'xodr'
@@ -1240,8 +1382,14 @@ class Planner:
             whole = box and min(box[3] - box[0], box[4] - box[1]) > self.recipes['stop_boxes']['junction_box']
             if shared and not whole and not self.lanes_dst.conflicts(*shared(anchor['loc'][0], anchor['loc'][1])):
                 shared = None
+            # A box with no street of its own (in a junction, on a roundabout ring) keeps its place relative to
+            # the stop, mirrored in the stop's lane frame: left becomes right and its angle to the lane flips.
+            with_stop = shared and anchor and self.stop_frame_mirror(anchor['loc'], shared(anchor['loc'][0],
+                                                                                         anchor['loc'][1]))
+            yaws = {}
             for c in boxes:
-                f = shared and (self.approach_mirror(c['loc'][0], c['loc'][1], near=True) or shared)
+                own = shared and c is not anchor and self.approach_mirror(c['loc'][0], c['loc'][1], near=True)
+                f = shared and (shared if c is anchor else own or (with_stop and with_stop[0]) or shared)
                 if f is None:
                     # Out of reach under the ground: blueprints restore a box's collision when they load.
                     off.append(c['name'])
@@ -1249,22 +1397,84 @@ class Planner:
                     continue
                 cx_, cy_ = f(c['loc'][0], c['loc'][1])
                 comps[c['name']] = [round(cx_, 3), round(cy_, 3), c['loc'][2]]
+                if with_stop and f is with_stop[0]:
+                    yaws[c['name']] = round(with_stop[1](c['rot'][2]), 3)
+                # A mirror assumes a symmetric junction; on a lopsided one the box can land where no lane runs.
+                if c is not anchor and not self.box_on_lanes(c, cx_, cy_, yaws.get(c['name'], c['rot'][2])):
+                    self.flags.append(f"WARNING {actor['label']}: its {c['name']} watches no driving lane after the "
+                                      'mirror (junction not symmetric); give the stop an OpenDRIVE signal')
             # The actor itself has no mesh; it goes with its boxes, or stays.
             f = shared
             nx, ny, yaw = x0, y0, yaw0
             if f is not None:
                 nx, ny = f(x0, y0)
                 yaw = mapped_yaw(f, x0, y0, yaw0, 'x')
-            self.set_pose(actor, nx, ny, yaw, **({'world_components': comps} if comps else {}))
             if anchor is not None and anchor['name'] in off:
+                # Nothing left to stop for: the whole trigger goes, so neither the level nor the API keeps it.
                 self.buried_stops.add(actor['name'])
-            gone = f', {len(off)} buried (nothing left to stop for)' if off else ''
+                self.deletes.append(actor['name'])
+                self.report['stop_boxes'].append(f"{actor['label']}: deleted (nothing left to stop for)")
+                continue
+            extra = {'world_components': comps, **({'world_yaws': yaws} if yaws else {})} if comps else {}
+            self.set_pose(actor, nx, ny, yaw, **extra)
+            gone = f', {len(off)} buried (they watched lanes that no longer cross)' if off else ''
             self.report['stop_boxes'].append(f"{actor['label']}: {len(comps) - len(off)} boxes reflected{gone}")
+
+    def box_on_lanes(self, comp, x, y, yaw):
+        """Whether a box component placed at a UE point and yaw covers some driving lane of the converted map,
+        sampled on a 5 x 5 grid over its footprint."""
+        carla = self.lanes_dst.carla
+        if not comp.get('extent') or not comp.get('rel_scale'):
+            return True
+        hx, hy = (comp['extent'][i] * abs(comp['rel_scale'][i]) for i in (0, 1))
+        a = math.radians(yaw)
+        for i in range(5):
+            for j in range(5):
+                u, v = hx * (i / 2.0 - 1.0), hy * (j / 2.0 - 1.0)
+                px, py = x + u * math.cos(a) - v * math.sin(a), y + u * math.sin(a) + v * math.cos(a)
+                if self.lanes_dst.map.get_waypoint(carla.Location(px / 100.0, py / 100.0, 0.0), project_to_road=False,
+                                                   lane_type=carla.LaneType.Driving) is not None:
+                    return True
+        return False
+
+    def lane_heading(self, lanes, x, y):
+        """Direction of travel, in radians, of the driving lane at a UE point, as the chord over the last few
+        metres before it: the lane at a stop can flare towards the junction."""
+        w = lanes.waypoint(x, y)
+        if w is None:
+            return None
+        back = self.recipes['stop_boxes']['heading_span'] / 100.0
+        here, prev = w.transform.location, w.previous(back)
+        if prev:
+            there = prev[0].transform.location
+            return math.atan2(here.y - there.y, here.x - there.x)
+        ahead = w.next(back)
+        if not ahead:
+            return None
+        there = ahead[0].transform.location
+        return math.atan2(there.y - here.y, there.x - here.x)
+
+    def stop_frame_mirror(self, src, dst):
+        """Point and yaw maps that keep a box's place relative to a stop moved from src to dst, mirrored in the
+        stop's lane frame (forward kept, left and right swapped); None when a lane heading is unknown."""
+        a = self.lane_heading(self.lanes_src, src[0], src[1])
+        b = self.lane_heading(self.lanes_dst, dst[0], dst[1])
+        if a is None or b is None:
+            return None
+
+        def point(x, y):
+            dx, dy = x - src[0], y - src[1]
+            fwd, side = dx * math.cos(a) + dy * math.sin(a), dx * math.sin(a) - dy * math.cos(a)
+            return dst[0] + fwd * math.cos(b) - side * math.sin(b), dst[1] + fwd * math.sin(b) + side * math.cos(b)
+
+        def yaw(deg):
+            return wrap(math.degrees(b) - (deg - math.degrees(a)))
+        return point, yaw
 
     def approach_mirror(self, x, y, near=False):
         """The reflection across the street a point approaches a junction on, or across its median for one
         carriageway of a divided street; None on a plain one-way street, whose traffic now leaves, and, with
-        near, when that street is farther than street_reach."""
+        near, when that street is farther than street_reach or is not two-way."""
         w = self.street_waypoint(x, y, upstream=True)
         if w is None:
             return None
@@ -1277,6 +1487,9 @@ class Planner:
             return None
         if self.two_way(w):
             return road_mirror(road)
+        # A box beside a one-way street (a roundabout ring) goes with its stop box, across the stop's approach.
+        if near:
+            return None
         # One carriageway of a divided approach: the traffic now enters on the other one.
         return self.divided_mirror(w)
 
@@ -1401,9 +1614,13 @@ class Planner:
                 if sel.any():
                     taken |= sel
                     pieces.setdefault(key, []).append((path, np.nonzero(sel)[0]))
+            meshes[path].update(islands=islands, taken=taken)
+        self.stray_stencils(objects, meshes, pieces, r)
         for key, e in objects.items():
             if key not in pieces and self.ops.kind(key) is not None:
                 self.flags.append(f"{e['name']} ({key}): no paint found under it in the marking meshes")
+                self.markings_out.append({'kind': 'paint_missing', 'object': key, 'name': e['name'],
+                                          'at': [round(e['x'], 1), round(e['y'], 1)]})
         # Arrow shapes by the turns they mark, to repaint an arrow whose lane turns differently now.
         arrows = self.arrow_turns()
         templates = {}
@@ -1440,7 +1657,7 @@ class Planner:
                 self.report['markings'].append(f"{e['name']} ({key}): not repainted, its stop "
                                                f"{self.actors[owner]['label']} was buried")
                 continue
-            src_key, how = key, 'mirrored'
+            src_key, how, marks = key, 'mirrored', None
             if kind == 'turn':
                 f, flip, how = rigid_mapper(e, new), False, 'moved'
             elif matches(e['name'], r['translated']):
@@ -1459,45 +1676,45 @@ class Planner:
                 src_key, f, flip, how = text_template, rigid_mapper(old, spot), False, 'repainted centred on its lane'
             else:
                 f, flip = self.ops.mapper(key), True
-            note = ''
             if e['name'].startswith('Stencil_Arrow'):
-                want, have = arrows.get(new['name']), self.lanes_dst.turns(new['x'], new['y'])
-                if want and have and not set(want) <= set(have):
-                    # The exact turns if some arrow marks them, else the arrow marking most of the lane's turns.
-                    fits = [t for t in templates if set(t) <= set(have)]
-                    template = templates.get(have) or (templates[max(fits, key=len)] if fits else None)
+                # What it marks: the turns its own lane allowed in the source, swapped by a mirror; the map-wide
+                # meaning of its shape only when that lane says nothing.
+                own = self.lanes_src.turns(e['x'], e['y'])
+                swap = {'left': 'right', 'right': 'left'}
+                want = (tuple(sorted(swap.get(x, x) for x in own)) if flip else own) if own \
+                    else arrows.get(new['name'])
+                have = self.lanes_dst.turns(new['x'], new['y'])
+                spot = self.lanes_dst.waypoint(new['x'], new['y'])
+                if spot is not None and spot.is_junction:
+                    # Mirrored into a junction, it no longer stands before one: nothing for it to mark.
+                    self.report['markings'].append(f"{e['name']} ({key}): removed, its new place is in a junction")
+                    continue
+                if not have:
+                    self.report['markings'].append(f"{e['name']} ({key}): removed, no junction ahead of its new place")
+                    continue
+                if want and set(want) != set(have):
+                    # An arrow must mark exactly what its lane allows: repaint with a shape that does, else remove.
+                    # A turn arrow is not turned into a straight one: on a lane that only goes on, it marks nothing.
+                    template = templates.get(have) if set(have) != {'straight'} else None
                     if template is None:
-                        self.flags.append(f"{new['name']} ({key}) at ({new['x'] / 100:.1f}, {new['y'] / 100:.1f}) m: "
-                                          f"marks {'+'.join(want)}, its lane allows {'+'.join(have)} and no arrow "
-                                          'of the map marks that; paint removed')
-                        self.report['markings'].append(f"{e['name']} ({key}): removed, its lane allows "
-                                                       f"{'+'.join(have)}")
+                        self.report['markings'].append(f"{e['name']} ({key}): removed, marks {'+'.join(want)} but "
+                                                       f"its lane allows {'+'.join(have)} and no arrow of the map "
+                                                       'marks exactly that')
                         continue
                     src_key, flip = template, False
                     how = f"repainted with {objects[template]['name']} (lane allows {'+'.join(have)})"
                     f = rigid_mapper(objects[template], new)
-                elif want and have and set(want) != set(have):
-                    note = f" (marks {'+'.join(want)}; its lane also allows {'+'.join(sorted(set(have) - set(want)))})"
-            # Each layer of paint goes back into the mesh it came from.
-            for src_path, src_tids in pieces[src_key]:
-                src = meshes[src_path]
-                verts = np.unique(src['tri'][src_tids].ravel())
-                positions = {}
-                for v in verts:
-                    x, y, z = src['world'][v]
-                    nx, ny = f(x, y)
-                    if ground is not None:
-                        z0, z1 = ground.height(x, y), ground.height(nx, ny)
-                        if z1 is None:
-                            z1 = ground.top(nx, ny, PAINT_REACH)
-                        if z0 is not None and z1 is not None:
-                            z = z1 + max(z - z0, 0.0) + PAINT_LIFT
-                    local = ((np.array([nx, ny, z]) - src['loc']) @ src['rot']) / src['scale']
-                    positions[int(v)] = local.round(4).tolist()
-                src['groups'].append({'from': src_path.split('.')[0], 'flip': flip,
-                                      'triangles': src_tids.tolist(), 'positions': positions})
+                    marks = have
+            if matches(e['name'], self.recipes['stop_boxes']['paint']) and not self.paint_needed(meshes, pieces[src_key], f):
+                # Mirrored onto lanes that cross nothing: no stop there, so no paint.
+                self.report['markings'].append(f"{e['name']} ({key}): removed, its new lanes give way to nothing")
+                continue
+            self.lay_paint(meshes, ground, pieces[src_key], f, flip)
+            if e['name'].startswith('Stencil_Arrow') and marks is None:
+                marks = want
+            self.record_paint(meshes, pieces[src_key], f, key, e['name'], marks)
             self.report['markings'].append(f"{e['name']} ({key}): {how} as {new['name']}, {count} triangles in "
-                                           f'{len(parts)} meshes{note}')
+                                           f'{len(parts)} meshes')
         # The road meshes have holes cut where the paint was; old paint stays to fill them, as asphalt.
         road_material = next((m for a in self.level['actors'] for c in a['components']
                               if self.level['meshes'].get(c.get('mesh') or '', {}).get('kind') == 'road'
@@ -1516,6 +1733,40 @@ class Planner:
                                 'patch_material': self.patch_material(mesh) or road_material,
                                 'patch': sorted(set(mesh['patch'])), 'groups': mesh['groups'],
                                 'patch_uvs': self.patch_uvs(mesh)})
+
+    @staticmethod
+    def lay_paint(meshes, ground, parts, f, flip):
+        """Lays a copy of some paint, moved by f, back into the meshes it came from, on the road under it."""
+        for src_path, src_tids in parts:
+            src = meshes[src_path]
+            positions = {}
+            for v in np.unique(src['tri'][src_tids].ravel()):
+                x, y, z = src['world'][v]
+                nx, ny = f(x, y)
+                if ground is not None:
+                    z0, z1 = ground.height(x, y), ground.height(nx, ny)
+                    if z1 is None:
+                        z1 = ground.top(nx, ny, PAINT_REACH)
+                    if z0 is not None and z1 is not None:
+                        z = z1 + max(z - z0, 0.0) + PAINT_LIFT
+                local = ((np.array([nx, ny, z]) - src['loc']) @ src['rot']) / src['scale']
+                positions[int(v)] = local.round(4).tolist()
+            src['groups'].append({'from': src_path.split('.')[0], 'flip': flip,
+                                  'triangles': src_tids.tolist(), 'positions': positions})
+
+    def paint_needed(self, meshes, parts, f):
+        """Whether stop paint moved by f covers a lane that gives way to someone: sampled along the paint,
+        some lane under it leads into a junction where it crosses or merges with another road."""
+        pts = np.concatenate([meshes[p]['world'][meshes[p]['tri'][tids].ravel()][:, :2] for p, tids in parts])
+        moved = np.array([f(x, y) for x, y in pts])
+        centre = moved.mean(0)
+        axis = np.linalg.svd(moved - centre)[2][0]
+        span = (moved - centre) @ axis
+        for k in np.linspace(span.min(), span.max(), 5):
+            x, y = centre + k * axis
+            if self.lanes_dst.waypoint(x, y) is not None and self.lanes_dst.conflicts(x, y):
+                return True
+        return False
 
     @staticmethod
     def paint_centre(meshes, parts):
@@ -1595,6 +1846,38 @@ class Planner:
         loc, right = w.transform.location, w.transform.get_right_vector()
         offset = abs((x / 100.0 - loc.x) * right.x + (y / 100.0 - loc.y) * right.y)
         return offset < w.lane_width / 2 - r['boundary_margin'] / 100.0
+
+    def stray_stencils(self, objects, meshes, pieces, r):
+        """Stencils with no paint under them: an unclaimed paint island of the object's size along its axis,
+        within stray_reach, is taken as theirs (the OpenDRIVE object can stand metres from its paint)."""
+        tol = r['stray_size_tolerance']
+        for key, e in objects.items():
+            if key in pieces or len(e['outline']) >= 2 or matches(e['name'], r['translated']) \
+                    or not e['length'] or not e['width']:
+                continue
+            h = math.radians(e['yaw'])
+            u, v = np.array([math.cos(h), math.sin(h)]), np.array([-math.sin(h), math.cos(h)])
+            best = None
+            for path, m in meshes.items():
+                cent = m['world'][m['tri']][:, :, :2].mean(1)
+                d = cent - np.array([e['x'], e['y']])
+                near = (np.abs(d @ u) < r['stray_reach']) & (np.abs(d @ v) < e['width']) & ~m['taken']
+                for island in np.unique(m['islands'][near]):
+                    members = (m['islands'] == island)
+                    if (members & m['taken']).any():
+                        continue
+                    pts = m['world'][np.unique(m['tri'][members].ravel())][:, :2] - np.array([e['x'], e['y']])
+                    along, across = np.ptp(pts @ u), np.ptp(pts @ v)
+                    if abs(along - e['length']) > tol * e['length'] or abs(across - e['width']) > tol * e['width']:
+                        continue
+                    gap = abs(float(((cent[members] - [e['x'], e['y']]) @ u).mean()))
+                    if best is None or gap < best[0]:
+                        best = (gap, path, members)
+            if best:
+                _, path, members = best
+                meshes[path]['taken'] |= members
+                pieces[key] = [(path, np.nonzero(members)[0])]
+                self.flags.append(f"{e['name']} ({key}): paint found {best[0] / 100:.1f} m along from the object")
 
     @staticmethod
     def footprint(e, cent, r):
@@ -1682,17 +1965,26 @@ class Planner:
             if w1 is None:
                 self.flags.append(f"{a['label']}: no driving lane at its new place ({nx / 100:.1f}, {ny / 100:.1f}) m")
                 continue
+            if w1.is_junction:
+                # Mirrored into a junction, it no longer stands before one: nothing for it to mark.
+                self.deletes.append(a['name'])
+                self.report['markings'].append(f"{a['label']}: removed, its new place is in a junction")
+                continue
             if dyaw is None:
                 dyaw = w1.transform.rotation.yaw - w0.transform.rotation.yaw
             yaw = yaw0 + dyaw
             neg ^= mirrored
             allows = self.lanes_dst.turns(nx, ny)
+            if not allows:
+                self.deletes.append(a['name'])
+                self.report['markings'].append(f"{a['label']}: removed, no junction ahead of its new place")
+                continue
             have = marks.get((mesh, neg))
             how = 'mirrored' if mirrored else 'turned around'
-            if allows and have and not set(have) <= set(allows):
-                exact = [v for v, m in marks.items() if set(m) == set(allows)]
-                part = sorted((v for v, m in marks.items() if set(m) < set(allows)), key=lambda v: -len(marks[v]))
-                pick = (exact or part or [None])[0]
+            if allows and have and set(have) != set(allows):
+                # An arrow must mark exactly what its lane allows: swap to a shape that does, else remove.
+                pick = next((v for v, m in marks.items() if set(m) == set(allows)), None) \
+                    if set(allows) != {'straight'} else None
                 if pick is None:
                     self.deletes.append(a['name'])
                     self.report['markings'].append(f"{a['label']}: removed, marks {have} but its lane allows {allows}")
@@ -1704,9 +1996,51 @@ class Planner:
             extra = {'scale': scale}
             if mesh != a['components'][0]['mesh']:
                 extra['mesh'] = mesh
+            nx, ny = self.centre_on_lane(a, mesh, scale, nx, ny, yaw)
             self.set_pose(a, nx, ny, yaw, **extra)
+            self.markings_out.append({'kind': 'arrow_actor', 'name': a['name'], 'label': a['label'],
+                                      'paint': self.actor_paint_centre(a, mesh, scale, nx, ny, yaw),
+                                      'marks': sorted(marks.get((mesh, neg)) or [])})
             self.report['markings'].append(f"{a['label']}: {how}")
         return used
+
+    def record_paint(self, meshes, parts, f, key, name, marks):
+        """Notes where a piece of paint now lies, for the evaluator: its centre, its long axis's ends and, for
+        an arrow, the turns it marks."""
+        pts = np.concatenate([meshes[p]['world'][meshes[p]['tri'][tids].ravel()][:, :2] for p, tids in parts])
+        moved = np.array([f(x, y) for x, y in pts])
+        centre = moved.mean(0)
+        axis = np.linalg.svd(moved - centre)[2][0]
+        span = (moved - centre) @ axis
+        ends = [(centre + span.min() * axis).round(1).tolist(), (centre + span.max() * axis).round(1).tolist()]
+        kind = 'arrow' if name.startswith('Stencil_Arrow') else 'stop_line' if matches(name, ['StopLine*']) \
+            else 'stop_text' if matches(name, ['Stencil_STOP*']) else 'other'
+        self.markings_out.append({'kind': kind, 'object': key, 'name': name, 'centre': centre.round(1).tolist(),
+                                  'ends': ends, 'marks': sorted(marks) if marks else None})
+
+    def actor_paint_centre(self, actor, mesh, scale, x, y, yaw):
+        """Where an arrow actor's paint centre lies in the world, from its mesh's local box."""
+        box, _ = self.footprint_of(mesh, actor['components'][0])
+        if not box:
+            return [round(x, 1), round(y, 1)]
+        a = math.radians(yaw)
+        lx, ly = (box[0] + box[3]) / 2.0 * scale[0], (box[1] + box[4]) / 2.0 * scale[1]
+        return [round(x + lx * math.cos(a) - ly * math.sin(a), 1), round(y + lx * math.sin(a) + ly * math.cos(a), 1)]
+
+    def centre_on_lane(self, actor, mesh, scale, x, y, yaw):
+        """Slides an arrow actor across its lane so its paint, not its pivot, sits on the lane's centre line:
+        arrow meshes are not centred on their pivots, and a flip or a swapped mesh moves the paint."""
+        box, _ = self.footprint_of(mesh, actor['components'][0])
+        w = self.lanes_dst.waypoint(x, y)
+        if not box or w is None:
+            return x, y
+        a = math.radians(yaw)
+        lx, ly = (box[0] + box[3]) / 2.0 * scale[0], (box[1] + box[4]) / 2.0 * scale[1]
+        px, py = x + lx * math.cos(a) - ly * math.sin(a), y + lx * math.sin(a) + ly * math.cos(a)
+        r = w.transform.get_right_vector()
+        loc = w.transform.location
+        off = (px - loc.x * 100.0) * r.x + (py - loc.y * 100.0) * r.y
+        return x - off * r.x, y - off * r.y
 
     @staticmethod
     def across(road, x, y):
@@ -1783,7 +2117,10 @@ class Planner:
 
     def run(self):
         """Plans every kind of actor and returns the plan."""
+        self.foreign_refs = self.foreign_light_references()
+        self.merged_lights = self.lights_sharing_an_entry()
         self.plan_signal_actors()
+        self.dropped_signals |= self.unplaced_give_way_to_nothing()
         self.plan_plates()
         self.plan_stop_boxes()
         self.plan_spawn_points()
@@ -1801,10 +2138,50 @@ class Planner:
             'world_partition': bool(self.level.get('world_partition')),
             'load': [a['name'] for a in self.level['actors']] if self.level.get('world_partition') else []}
 
+    def orphan_added_signals(self):
+        """Signals the preprocess added whose actor ends up without them: deleted, mirrored, or a legacy stop
+        trigger reflected or buried. Left in the file, the server would spawn a sign of its own at each."""
+        out = set()
+        for key, name in self.added_signals.items():
+            edit = self.edits.get(name, {})
+            if name in self.deletes or edit.get('signal') != key or OPENDRIVE_TRIGGERS not in (edit.get('tags') or []):
+                out.add(key)
+        return out
+
     def write_target_xodr(self, path):
-        """Writes the target OpenDRIVE file with the signals that moved with their light."""
+        """Writes the target OpenDRIVE file with the signals that moved with their light, without the signals
+        dropped by the plan."""
         with open(self.args.target_xodr, encoding='utf-8') as xodr:
             text = xodr.read()
+        dropped = self.dropped_signals | self.orphan_added_signals()
+        for road, s, sid in self.foreign_refs:
+            # A light's reference on an entry it did not govern in the source: dropped, inside its own road only.
+            block = re.search(rf'<road\b[^>]*\bid="{re.escape(road)}"[^>]*>.*?</road>', text, flags=re.S)
+            if block:
+                body = re.sub(rf'[ \t]*<signalReference\b(?=[^>]*\bid="{re.escape(sid)}")(?=[^>]*\bs="{re.escape(s)}")'
+                              rf'[^>]*?(/>|>.*?</signalReference>)[ \t]*\n?', '', block.group(0), count=1, flags=re.S)
+                text = text[:block.start()] + body + text[block.end():]
+        self.report['foreign_refs'] = [f'light {sid}: reference on junction road {road} dropped (an entry it did '
+                                       'not govern)' for road, s, sid in self.foreign_refs]
+        for key, kept in self.merged_lights.items():
+            sig_id, kept_id = re.escape(key.split(':', 1)[1]), kept.split(':', 1)[1]
+            # The kept light takes the dropped one's references; the dropped signal and its control entries go.
+            text = re.sub(rf'(<signalReference\b[^>]*\bid=")({sig_id})(")', rf'\g<1>{kept_id}\3', text)
+            text = re.sub(rf'[ \t]*<signal\b[^>]*\bid="{sig_id}"[^>]*?(/>|>.*?</signal>)[ \t]*\n?', '', text, flags=re.S)
+            text = re.sub(rf'[ \t]*<control\b[^>]*\bsignalId="{sig_id}"[^>]*/>[ \t]*\n?', '', text)
+        for key in sorted(dropped):
+            sig_id = re.escape(key.split(':', 1)[1])
+            # The signal and every reference to it, written either self-closing or with a body.
+            text = re.sub(rf'[ \t]*<(signal|signalReference)\b[^>]*\bid="{sig_id}"[^>]*?(/>|>.*?</\1>)[ \t]*\n?',
+                          '', text, flags=re.S)
+            # And the controller entries that name it: the server's parser does not survive a dangling one.
+            text = re.sub(rf'[ \t]*<control\b[^>]*\bsignalId="{sig_id}"[^>]*/>[ \t]*\n?', '', text)
+        # A controller left with no signal goes, with the junctions' references to it.
+        for empty in re.finditer(r'[ \t]*<controller\b[^>]*\bid="([^"]+)"[^>]*>\s*</controller>[ \t]*\n?', text):
+            ctrl = re.escape(empty.group(1))
+            text = text.replace(empty.group(0), '')
+            text = re.sub(rf'[ \t]*<controller\b[^>]*\bid="{ctrl}"[^>]*/>[ \t]*\n?', '', text)
+        self.report['dropped_signals'] = sorted(dropped)
         for key, (x, y) in self.signal_moves.items():
             sig_id = key.split(':', 1)[1]
             road = self.target.conv.roads[self.target.elements[key]['road']]
@@ -1833,6 +2210,11 @@ class Planner:
         lines.append(f"- marking meshes rebuilt: {len(self.meshes)}")
         lines += ['', '## Flags (check these)', ''] + [f'- {f}' for f in self.flags or ['none']]
         lines += ['', '## Lights fitted to the kerb', ''] + [f'- {f}' for f in rep['fitted'] or ['none']]
+        lines += ['', '## Light references dropped', ''] + [f'- {f}' for f in rep.get('foreign_refs') or ['none']]
+        lines += ['', '## Signals dropped from the converted file', '',
+                  'Signals whose rule no actor carries any more (an added signal whose actor was mirrored, reflected or '
+                  'buried, or a stop or yield left with nothing to give way to); left in the file, the server would '
+                  'spawn a sign of its own at each.', ''] + [f'- {k}' for k in rep['dropped_signals'] or ['none']]
         built = sorted(label for label, _, choice, _ in rep['boxes'] if choice == 'xodr')
         mirrored = sorted((label, reason) for label, _, choice, reason in rep['boxes'] if choice == 'mirror')
         lines += ['', f"## Trigger boxes ({getattr(self.args, 'boxes', 'auto')})", '',
@@ -1860,12 +2242,15 @@ def main():
     parser.add_argument('--suffix', default='LHT', help='suffix of the new marking meshes and their folder')
     parser.add_argument('--out', required=True)
     parser.add_argument('--recipes', help='recipes file (default: references/recipes.json)')
+    parser.add_argument('--added-signals', help='manifest of the signals the preprocess added (add_missing_signals.py)')
     parser.add_argument('--boxes', choices=('auto', 'xodr', 'mirror'), default='auto',
                         help='trigger boxes of lights, stops, yields and speed limits: built by the server from '
                              'their signal (xodr), the hand-placed ones mirrored (mirror), or per actor (auto)')
     parser.add_argument('--carla-root', default=os.environ.get('CARLA_UE58_ROOT', ''))
     args = parser.parse_args()
-    sys.path.insert(0, os.path.join(args.carla_root, 'PythonAPI', 'util'))
+    # LHT_CONVERTER points at another copy of the OpenDRIVE converter, to test a changed one.
+    converter = os.environ.get('LHT_CONVERTER')
+    sys.path.insert(0, os.path.dirname(converter) if converter else os.path.join(args.carla_root, 'PythonAPI', 'util'))
     import carla
     import convert_xodr_traffic_side as cx
     os.makedirs(args.out, exist_ok=True)
@@ -1873,10 +2258,15 @@ def main():
     plan = planner.run()
     with open(os.path.join(args.out, 'plan.json'), 'w', encoding='utf-8') as out:
         json.dump(plan, out)
-    planner.write_report(os.path.join(args.out, 'report.md'))
     planner.write_target_xodr(os.path.join(args.out, 'target.xodr'))
+    planner.write_report(os.path.join(args.out, 'report.md'))
+    with open(os.path.join(args.out, 'markings.json'), 'w', encoding='utf-8') as out:
+        json.dump(planner.markings_out, out, indent=1)
     print(f"plan: {len(plan['edits'])} actors to move, {len(plan['delete'])} to delete, "
           f"{len(plan['meshes'])} marking meshes; {len(planner.flags)} flags")
+    for flag in planner.flags:
+        if flag.startswith('WARNING'):
+            print(flag)
     print(f"written {os.path.join(args.out, 'plan.json')}, report.md and target.xodr")
 
 

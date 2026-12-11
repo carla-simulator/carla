@@ -5,6 +5,7 @@
 #
 #   bash convert_level.sh SOURCE_MAP TARGET_MAP [--dry-run] [--force] [--map-defaults] [--keep-signals]
 #                         [--boxes auto|xodr|mirror] [--suffix S] [--xodr EDITED.xodr --ops OPS.json] [--work DIR]
+#                         [--from STEP]
 #
 #   SOURCE_MAP / TARGET_MAP   map names under Content/Carla/Maps, e.g. Town10HD_Opt Town10HD_Opt_LHT; the new
 #                             level goes next to the source one (World Partition maps sit in a folder of their own)
@@ -12,11 +13,15 @@
 #   --force                   overwrite an existing TARGET_MAP and its marking meshes
 #   --map-defaults            also copy the source map's entry in Config/Weather/MapDefaults.json
 #   --keep-signals            convert the OpenDRIVE file as it is, without adding the signals its signs lack
+#   --add-signals TYPES       kinds of missing signal to add, comma-separated: stop, yield, speed (default all)
 #   --boxes MODE              trigger boxes of lights, stops, yields and speed limits: auto (default) lets the server
 #                             build each actor's from its signal when that signal governs a driving lane, else mirrors
 #                             the hand-placed ones; xodr builds them all; mirror mirrors them all and adds no signals
 #   --suffix S                name suffix of the new marking meshes, which go to Static/RoadLine/TARGET_MAP/
 #                             (default: the part of TARGET_MAP after SOURCE_MAP, without the leading underscore)
+#   --from STEP               start at a step and reuse the earlier steps' files in --work: signals, convert,
+#                             plan or apply (the dump is reused from signals on); LHT_CONVERTER in the environment
+#                             points at another copy of convert_xodr_traffic_side.py
 #   --xodr / --ops            use an already converted (and maybe hand-edited) OpenDRIVE file and its
 #                             --ops file instead of converting again; its source is taken to be WORK/source.xodr
 #                             when that exists, the map's own file otherwise
@@ -30,10 +35,10 @@ fi
 # shellcheck disable=SC1091
 source "${HERE}/env.sh" >/dev/null
 
-usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 2 ] || usage
 SOURCE="$1"; TARGET="$2"; shift 2
-DRY=0; FORCE=0; DEFAULTS=0; KEEP_SIGNALS=0; BOXES=auto; SUFFIX=""; XODR=""; OPS=""; WORK=""
+FROM=dump; DRY=0; FORCE=0; DEFAULTS=0; KEEP_SIGNALS=0; ADD_SIGNALS=stop,yield,speed; BOXES=auto; SUFFIX=""; XODR=""; OPS=""; WORK=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
@@ -41,19 +46,25 @@ while [ $# -gt 0 ]; do
     --map-defaults) DEFAULTS=1 ;;
     --keep-signals) KEEP_SIGNALS=1 ;;
     --boxes) BOXES="$2"; shift ;;
+    --add-signals) ADD_SIGNALS="$2"; shift ;;
     --suffix) SUFFIX="$2"; shift ;;
     --xodr) XODR="$2"; shift ;;
     --ops) OPS="$2"; shift ;;
     --work) WORK="$2"; shift ;;
+    --from) FROM="$2"; shift ;;
     *) usage ;;
   esac
   shift
 done
 case "${BOXES}" in auto|xodr|mirror) ;; *) echo "error: --boxes takes auto, xodr or mirror" >&2; exit 2 ;; esac
+case "${FROM}" in dump) STEP=1 ;; signals) STEP=2 ;; convert) STEP=3 ;; plan) STEP=4 ;; apply) STEP=5 ;;
+  *) echo "error: --from takes dump, signals, convert, plan or apply" >&2; exit 2 ;; esac
+[ "${STEP}" -eq 1 ] || [ -n "${WORK}" ] || { echo "error: --from needs the --work of an earlier run" >&2; exit 2; }
 [ -z "${SUFFIX}" ] && SUFFIX="${TARGET#"${SOURCE}"}" && SUFFIX="${SUFFIX#_}"
 [ -n "${SUFFIX}" ] || { echo "error: pass --suffix; TARGET_MAP does not extend SOURCE_MAP" >&2; exit 2; }
 
 ROOT="${CARLA_UE58_ROOT:?CARLA_UE58_ROOT is not set}"
+CONVERTER="${LHT_CONVERTER:-${ROOT}/PythonAPI/util/convert_xodr_traffic_side.py}"
 CONTENT="${ROOT}/Unreal/CarlaUnreal/Content/Carla"
 MAPS="${CONTENT}/Maps"
 EDITOR="${CARLA_UNREAL_ENGINE_PATH:?CARLA_UNREAL_ENGINE_PATH is not set}/Engine/Binaries/Linux/UnrealEditor"
@@ -93,12 +104,16 @@ run_editor() {
   fi
 }
 
+if [ "${STEP}" -le 1 ]; then
 echo "== 1/6 dump ${SOURCE} (headless editor)"
 printf '{"level": "%s", "out": "%s"}\n' "${SOURCE_LEVEL}" "${WORK}/source" > "${WORK}/dump_source.json"
 run_editor dump_level.py "${WORK}/dump_source.json" "${WORK}/source" "${WORK}/dump_source.log"
-[ -s "${WORK}/source/level.json" ] || { echo "error: the dump wrote nothing; see ${WORK}/dump_source.log" >&2; exit 1; }
+fi
+[ -s "${WORK}/source/level.json" ] || { echo "error: no dump in ${WORK}/source; see ${WORK}/dump_source.log" >&2; exit 1; }
 
+if [ "${STEP}" -le 2 ]; then
 echo "== 2/6 add the signals the level's signs lack"
+rm -f "${WORK}/signals.json"
 if [ -n "${XODR}" ]; then
   [ -f "${WORK}/source.xodr" ] || cp "${SRC_XODR}" "${WORK}/source.xodr"
   echo "kept: --xodr was converted from ${WORK}/source.xodr"
@@ -106,23 +121,30 @@ elif [ "${KEEP_SIGNALS}" -eq 1 ] || [ "${BOXES}" = mirror ]; then
   cp "${SRC_XODR}" "${WORK}/source.xodr"; echo "kept: $([ "${BOXES}" = mirror ] && echo '--boxes mirror' || echo '--keep-signals')"
 else
   "${PYTHON}" -B "${HERE}/add_missing_signals.py" --dump "${WORK}/source" --xodr "${SRC_XODR}" \
-    --out "${WORK}/source.xodr" --report "${WORK}/signals.md" --carla-root "${ROOT}"
+    --out "${WORK}/source.xodr" --report "${WORK}/signals.md" --manifest "${WORK}/signals.json" \
+    --types "${ADD_SIGNALS}" --carla-root "${ROOT}"
 fi
 
+fi
+
+if [ "${STEP}" -le 3 ]; then
 echo "== 3/6 convert the OpenDRIVE file"
 if [ -n "${XODR}" ]; then
   [ -n "${OPS}" ] || { echo "error: --xodr needs the --ops file of its conversion" >&2; exit 2; }
   cp "${XODR}" "${WORK}/target.xodr"; cp "${OPS}" "${WORK}/ops.json"
 else
-  "${PYTHON}" "${ROOT}/PythonAPI/util/convert_xodr_traffic_side.py" "${WORK}/source.xodr" "${WORK}/target.xodr" \
-    --ops "${WORK}/ops.json"
+  "${PYTHON}" "${CONVERTER}" "${WORK}/source.xodr" "${WORK}/target.xodr" --ops "${WORK}/ops.json"
+fi
 fi
 
+if [ "${STEP}" -le 4 ]; then
 echo "== 4/6 plan"
 "${PYTHON}" -B "${HERE}/plan_level.py" --dump "${WORK}/source" --source-xodr "${WORK}/source.xodr" \
   --target-xodr "${WORK}/target.xodr" --ops "${WORK}/ops.json" --target-level "${TARGET_LEVEL}" \
-  --suffix "${SUFFIX}" --boxes "${BOXES}" --out "${WORK}/plan" --carla-root "${ROOT}"
+  --suffix "${SUFFIX}" --boxes "${BOXES}" --added-signals "${WORK}/signals.json" --out "${WORK}/plan" \
+  --carla-root "${ROOT}"
 echo "report: ${WORK}/plan/report.md"
+fi
 if [ "${DRY}" -eq 1 ]; then
   echo "dry run: nothing in the project changed"; exit 0
 fi

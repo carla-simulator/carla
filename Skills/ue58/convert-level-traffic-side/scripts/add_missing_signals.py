@@ -226,10 +226,15 @@ def main():
     parser.add_argument('--xodr', required=True, help='the level\'s OpenDRIVE file')
     parser.add_argument('--out', required=True, help='file to write; may be --xodr itself to replace it')
     parser.add_argument('--report', help='Markdown list of what was added and flagged')
+    parser.add_argument('--manifest', help='JSON list of the signals added, for the converter')
+    parser.add_argument('--types', default='stop,yield,speed',
+                        help='comma-separated kinds of signal to add: stop, yield, speed (default all)')
     parser.add_argument('--recipes', default=RECIPES)
     parser.add_argument('--carla-root', default=os.environ.get('CARLA_UE58_ROOT', ''))
     args = parser.parse_args()
-    sys.path.insert(0, os.path.join(args.carla_root, 'PythonAPI', 'util'))
+    # LHT_CONVERTER points at another copy of the OpenDRIVE converter, to test a changed one.
+    converter = os.environ.get('LHT_CONVERTER')
+    sys.path.insert(0, os.path.dirname(converter) if converter else os.path.join(args.carla_root, 'PythonAPI', 'util'))
     import convert_xodr_traffic_side as cx  # pylint: disable=import-outside-toplevel
 
     with open(args.recipes, encoding='utf-8') as f:
@@ -239,12 +244,15 @@ def main():
     with open(args.xodr, encoding='utf-8') as f:
         text = f.read()
     odr = Map(cx, text)
-    added, flags = [], []
+    added, flags, manifest = [], [], []
+    wanted = {{'stop': '206', 'yield': '205', 'speed': '274'}[t.strip()] for t in args.types.split(',') if t.strip()}
     for actor in sorted(level['actors'], key=lambda a: a['name']):
         kind_value = signal_of((actor.get('sign_state') or '').split(':')[0], recipes)
         if actor.get('kind') != 'sign' or kind_value is None:
             continue
         kind, value = kind_value
+        if kind not in wanted:
+            continue
         ax, ay = ue_to_od(actor['loc'][0], actor['loc'][1])
         if odr.signal_near(kind, ax, ay):
             continue
@@ -288,6 +296,7 @@ def main():
             where = f'road {road.id} lanes {present}'
         odr.signals.append((kind, ax, ay))
         added.append(f'{label}: signal {sid} ({TYPES[kind]}{f" {value}" if kind == "274" else ""}) on {where}')
+        manifest.append({'id': sid, 'type': kind, 'value': value, 'actor': actor['name'], 'label': label})
     with open(args.out, 'w', encoding='utf-8') as f:
         f.write(text)
     if args.report:
@@ -295,6 +304,9 @@ def main():
             f.write(f'# Signals added to {os.path.basename(args.xodr)}\n\n')
             f.write(''.join(f'- {line}\n' for line in added) or 'None.\n')
             f.write('\n## Flags\n\n' + (''.join(f'- {line}\n' for line in flags) or 'None.\n'))
+    if args.manifest:
+        with open(args.manifest, 'w', encoding='utf-8') as f:
+            json.dump({'added': manifest}, f, indent=1)
     print(f'added {len(added)} signals, {len(flags)} flags; written {args.out}')
 
 

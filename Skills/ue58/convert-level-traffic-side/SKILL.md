@@ -12,6 +12,8 @@ metadata:
 
 # Convert a level between right-hand and left-hand traffic
 
+> **Beta.** CARLA maps differ too much in how their levels are built (actor types, paint meshes, junction layouts, World Partition or not) for one set of rules to convert every one right. Use the converted level as a baseline, review it in the editor (lights, stops, yields and road paint at each junction) and fix what the report and that review find.
+
 > **Paths.** `scripts/…` and `references/…` below are relative to the directory holding this SKILL.md. Your working directory is the user's project, not that directory, so prefix them with its absolute path or the command is not found.
 
 ## Overview
@@ -142,7 +144,9 @@ Solution: list them with `carla.Map.generate_waypoints` (a driving waypoint whos
 - Road paint in meshes outside `Static/RoadLine/` (Town15 keeps it in `Static/Ground/`) is not found and stays unchanged; the report flags each marking object over it.
 - Actors whose meshes are stored outside CARLA's labelled folders (`Static/TrafficSign/`, `Static/RoadLine/`, `Static/Car/`, …) are not recognised and stay where they are. Lights and signs that do not derive from CARLA's `TrafficLightBase` and `TrafficSignBase` are not moved.
 - The painted arrows and stop lines are found under the OpenDRIVE objects RoadRunner exports (`Stencil_*`, `StopLine*`); a map that names them otherwise needs `markings.objects` in `references/recipes.json`.
-- Arrows can only be repainted with arrow shapes the map already has. When none marks exactly the turns a lane allows, the plan uses the one marking most of them, and the report says so.
+- Only paint that an OpenDRIVE object points at is converted. Paint the file does not list (no `Stencil_*` or `StopLine*` object near it), or paint fused with a lane line into one island, is not found and stays exactly where it was in the source level, even when it is now wrong for the new traffic side; the report cannot flag it. Town06 has a turn arrow fused with a lane edge line at about (300, 39) m that stays as in the right-hand level. Review the converted level in the editor for such paint.
+- Arrows can only be repainted with arrow shapes the map already has. An arrow is kept only if it marks exactly the turns its new lane allows; else it is repainted with a shape of the map that does, or removed. Arrows that land in a junction or with no junction ahead are removed, and a turn arrow is never repainted as a straight-only one (on a lane that only goes on, it marks nothing).
+- Stop lines and STOP text whose new lanes give way to nothing are removed, and no new ones are painted at new entries: a stop line is cut out of a lane-marking mesh with stubs of the lines it touches, so a copy looks wrong.
 
 ## Outputs
 

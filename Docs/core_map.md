@@ -409,6 +409,8 @@ With `--ops FILE`, the script also writes, as JSON, what it did to each signal a
 
 The script converts only the OpenDRIVE file. The signs, lights and road paint placed in a map's level stay where they are, so a level built for RHT needs an LHT copy of the level. The `convert-level-traffic-side` skill builds that copy in a headless editor from the `--ops` file: it moves and mirrors the lights, signs and the plates on them, mirrors or repaints the road arrows, stop lines and STOP text, turns spawn points and parked vehicles around, and regenerates the route planners. The server ties each sign or light actor in the level to the nearest OpenDRIVE signal of its type within 5 m, measured in 3D from the signal's position including its `zOffset`. A signal that ends up more than 5 m from its actor in the copy has to be moved in the `.xodr` to match it. The skill's `reapply_edits.py` carries such hand edits over to a later conversion.
 
+The skill is a beta. Maps differ too much in how their levels are built for its rules to convert every one right, so use the converted level as a baseline and review it in the editor before relying on it.
+
 A small town takes about 3 minutes to convert. A large World Partition map takes from half an hour to two hours: the copy of the level takes most of that time, and it grows with the number of actors in the level.
 
 !!! Note
