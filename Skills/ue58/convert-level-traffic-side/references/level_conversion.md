@@ -170,6 +170,35 @@ Town15's road paint lives in `Static/Ground/Town15/` and is labelled `Ground` by
 | Loading a second level and exporting it in the same process can crash. | One level per editor process. |
 | `OpenDriveActor.generate_routes` builds routes from the level's OpenDRIVE file and, with `add_spawners`, adds spawn points. | The new OpenDRIVE file is written first; `add_spawners` is off while the routes regenerate. |
 
+## Signs from the OpenDRIVE file (`--signs xodr`)
+
+Moving sign actors and their boxes by mirror needs a symmetric junction: on a lopsided one (Town04's interchanges, Town06's T-junctions) the planner has to guess each sign's street and side. With `--signs xodr`, `preconvert_signs.py` first writes every stop, yield and speed-limit sign into a copy of the OpenDRIVE file, and the conversion then moves signals and references the way it moves the map's own:
+
+| Sign | Written as |
+| --- | --- |
+| Sign with a mesh, legacy stop trigger (`BP_Stop`, no mesh) | A `<signal>` on the road its box covers, at the actor's s, on the kerb side of the lanes it governs and valid on none; `<signalReference>`s that make the server build its box again. The server puts a stop box 3 m and a speed box 0.35 lane widths before its reference, so each reference stands that far past the hand-placed box. A stop or yield within 15 m of a junction is referenced on the junction lanes its lanes feed, as CARLA's own maps are, so the server also builds its check boxes and the converter rebuilds the references per approach. |
+| All-way stop (`BP_TurnBasedStop`, a box over the junction) | One stop per junction, referenced on every junction lane. Vehicles stop, then go: the turn-based logic of the Blueprint is lost. |
+| Sign tied to a signal already | Kept: the server spawns it from the file. |
+| Two signs of one type and value within 6 m (a post seen from two roads) | One signal. The server gives a signal any sign actor of its type within 5 m, so two signals there would leave one without boxes. |
+
+Speed limits keep the value vehicles get in the source level. Since #9957 a vehicle takes the map's limit where there is one: the road's `<speed>`, lowered by the 274 signals passed on the road; a junction road without `<speed>` keeps the limit of the road the vehicle came from. Only elsewhere does the last speed box crossed decide. So a speed sign tied to a `Speed_N` object keeps the object (CARLA reads it as a 274 signal in mph and spawns its sign) and only the actor is deleted, and any other speed sign gets references only on roads without `<speed>` and on junction roads entered from them. Elsewhere its signal is written with no reference: the sign shows and, as today, sets no limit; `diagnose.py` flags its box `no_lane`.
+
+The plan deletes each sign actor the preconverter listed, its MUTCD overlay and the plates hanging on it, and plans everything else as without the option. A stop or yield referenced on an ordinary road is dropped from the converted file when its lanes led to a crossing or merge in the source and lead to none after the conversion, like the legacy stops the mirror buries.
+
+Checks in `scripts/regression/`, each run on a server: `compare_boxes.py` (the boxes the server builds on a same-rule copy, `signs_level.sh`, against the hand-placed ones), `traffic.py` (seeded Traffic Manager runs, recording each vehicle's speed limit per lane) and `speed_limits.py` (the limit per lane of two sets of runs; `--mirror SOURCE.xodr` compares a converted level with its source, lane by mirrored lane). On Town01–07 and Town10HD, 50 vehicles for 75 s, seeds 1–3:
+
+| Town | Speed-limit lanes that differ from the source, mirror / `--signs xodr` | Wrong-way samples, mirror / xodr | Notes |
+| --- | --- | --- | --- |
+| Town01, Town02 | 0 / 0 | 0 / 0 | Same traffic on both. |
+| Town03 | 1 / 1 | 0 / 0 | The same lane, which takes both limits depending on the road a vehicle came from. |
+| Town04 | 4 / 3 | 23 / 0 | No vehicle stuck at the end of any seed on xodr (12 over the three seeds on mirror). |
+| Town05 | 1 / 0 | 1 / 0 | |
+| Town06 | 13 / 0 | 0 / 0 | |
+| Town07 | 7 / 2 | 0 / 0 | Mirror lowered five lanes from 64 or 56 km/h to 40 or 30; the two left take both limits, as on mirror. |
+| Town10HD | 0 / 0 | 0 / 0 | Mirror leaves 6 stops and yields with no box; xodr none. |
+
+Known limits: the spawned signs are CARLA's stock models, so the classic towns' MUTCD look is lost; a `Speed_N` object on a junction road is moved across its approach like other junction objects, and on Town04's interchanges some of their boxes then cover no lane (the measured limits do not change, as the roads' `<speed>` governs there).
+
 ## Checked on Town10HD_Opt
 
 Against the hand-made `Town10HD_Opt_LHT` (content branch `marcos/ue58_Town10LHT`):
