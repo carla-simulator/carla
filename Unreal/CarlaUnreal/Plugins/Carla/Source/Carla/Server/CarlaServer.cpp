@@ -1252,7 +1252,6 @@ void FCarlaServer::FPimpl::BindActions()
 
     if (Result.Key != EActorSpawnResultStatus::Success)
     {
-      UE_LOG(LogCarla, Error, TEXT("Actor not Spawned"));
       RESPOND_ERROR_FSTRING(FActorSpawnResult::StatusToString(Result.Key));
     }
 
