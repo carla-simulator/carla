@@ -222,6 +222,7 @@
 
 #### Simulation and content
 
+* Fixed the landscape mesh filter keeping static meshes whose height variance met or exceeded `MaxZVariance`.
 * Fixed **procedural buildings skipping Blueprint pieces** when both static meshes and Blueprints are configured. Door and wall slots use the main geometry when their own lists are empty.
 * Fixed `LogCarla: Error: ... has no SM assigned to the ISM` being logged on every map load (#10411). An instanced static mesh component without a mesh has nothing to bound, and maps ship such components, so the bounding-box pass now skips it with a Verbose message instead of an error, before looking up the missing mesh.
 * Fixed **traffic lights and signs placed with `<positionInertial>` spawning underground**, sunk by their OpenDRIVE `zOffset`, their mounting height above the road. Spawning at road level took the `zOffset` off every signal's transform, but only the transform of a signal placed by `s` and `t` has it added in; an inertial transform is the position the file gives. The `zOffset` now comes off only where it was added (`carla::road::Signal::IsUsingInertialPosition()`).
