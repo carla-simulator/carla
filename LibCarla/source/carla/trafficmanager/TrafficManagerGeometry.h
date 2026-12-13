@@ -113,5 +113,20 @@ using Buffer = std::deque<SimpleWaypointPtr>;
     float longitudinal_window,
     const std::vector<std::pair<cg::Location, float>> &neighbours);
 
+/// Returns true when a neighbour reaches into the box a reverse phase would
+/// sweep. The box starts at the rear bumper, `rear_offset` behind
+/// `ego_location` along `ego_forward`, extends `clearance` further back and
+/// `half_width` to each side. A neighbour is a {location, radius} pair and
+/// counts when its circle touches the box and its height differs from the
+/// ego height by at most `vertical_range`.
+[[nodiscard]] bool IsReverseBlocked(
+    cg::Location ego_location,
+    cg::Vector3D ego_forward,
+    float rear_offset,
+    float half_width,
+    float clearance,
+    float vertical_range,
+    const std::vector<std::pair<cg::Location, float>> &neighbours);
+
 }  // namespace traffic_manager
 }  // namespace carla

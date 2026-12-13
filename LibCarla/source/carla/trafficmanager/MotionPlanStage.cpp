@@ -256,10 +256,16 @@ void MotionPlanStage::Update(const unsigned long index) {
           pid_state_map[actor_id] = StateEntry{current_timestamp, angular_deviation, 0.0f, 0.0f};
         } else {
           recovering = true;
-          if (now >= rec_it->second.phase_until) {
-            rec_it->second.reversing = !rec_it->second.reversing;
-            rec_it->second.phase_until = now + PHASE_DURATION;
-          }
+          // A phase ends by time, or early when something enters the space
+          // behind a reversing vehicle. The vehicle brakes to a stop before
+          // the next phase drives the other way.
+          RecoveryState &rs = rec_it->second;
+          const KTurnPhase phase = AdvanceKTurnPhase(
+              KTurnPhase{rs.phase_until, rs.reversing, rs.braking}, now, vehicle_speed,
+              IsSpaceBehindBlocked(actor_id, vehicle_location, vehicle_heading));
+          rs.phase_until = phase.phase_until;
+          rs.reversing = phase.reversing;
+          rs.braking = phase.braking;
           // Refresh the latched direction only once the deviation sign is
           // unambiguous (target no longer near dead-astern).
           if (abs_deviation < 0.5f) {
@@ -280,7 +286,8 @@ void MotionPlanStage::Update(const unsigned long index) {
                                 vehicle_speed < MISALIGN_MAX_SPEED;
         if (stuck_trigger || misaligned) {
           recovery_state[actor_id] = RecoveryState{
-              now + PHASE_DURATION, true,
+              now + PHASE_DURATION,
+              !IsSpaceBehindBlocked(actor_id, vehicle_location, vehicle_heading),
               (angular_deviation > 0.0f) ? 1.0f : -1.0f};
           recovering = true;
         }
@@ -289,8 +296,8 @@ void MotionPlanStage::Update(const unsigned long index) {
         const RecoveryState &rs = recovery_state.at(actor_id);
         carla::rpc::VehicleControl recovery_control;
         recovery_control.reverse = rs.reversing;
-        recovery_control.throttle = rs.reversing ? REVERSE_THROTTLE : FORWARD_THROTTLE;
-        recovery_control.brake = 0.0f;
+        recovery_control.throttle = rs.braking ? 0.0f : (rs.reversing ? REVERSE_THROTTLE : FORWARD_THROTTLE);
+        recovery_control.brake = rs.braking ? 1.0f : 0.0f;
         recovery_control.steer =
             (rs.reversing ? -rs.steer_direction : rs.steer_direction) * RECOVERY_STEER;
         output_array.at(index) = carla::rpc::Command::ApplyVehicleControl(actor_id, recovery_control);
@@ -581,6 +588,39 @@ bool MotionPlanStage::IsWideTurnSideOccupied(
       offset_magnitude,
       LARGE_VEHICLES_JUNCTION_CLEARANCE,
       longitudinal_window,
+      neighbours);
+}
+
+bool MotionPlanStage::IsSpaceBehindBlocked(
+    const ActorId actor_id,
+    const cg::Location vehicle_location,
+    const cg::Vector3D vehicle_heading) const {
+
+  using namespace constants::StuckRecovery;
+  std::vector<std::pair<cg::Location, float>> neighbours;
+  for (const ActorId other_id : simulation_state.GetActorSet()) {
+    if (other_id == actor_id) {
+      continue;
+    }
+    const cg::Vector3D other_dimensions{simulation_state.GetDimensions(other_id)};
+    const float radius{std::max(other_dimensions.x, other_dimensions.y)};
+    const cg::Location other_location{simulation_state.GetLocation(other_id)};
+    const float reach{REVERSE_NEIGHBOUR_RANGE + radius};
+    const float dx{other_location.x - vehicle_location.x};
+    const float dy{other_location.y - vehicle_location.y};
+    if (dx * dx + dy * dy <= reach * reach) {
+      neighbours.emplace_back(other_location, radius);
+    }
+  }
+
+  const cg::Vector3D dimensions{simulation_state.GetDimensions(actor_id)};
+  return IsReverseBlocked(
+      vehicle_location,
+      vehicle_heading,
+      dimensions.x,
+      dimensions.y + REVERSE_LATERAL_MARGIN,
+      REVERSE_CLEARANCE,
+      REVERSE_VERTICAL_RANGE,
       neighbours);
 }
 

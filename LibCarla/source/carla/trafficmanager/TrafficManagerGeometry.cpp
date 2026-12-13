@@ -249,5 +249,43 @@ bool IsOffsetSideOccupied(
   return false;
 }
 
+bool IsReverseBlocked(
+    cg::Location ego_location,
+    cg::Vector3D ego_forward,
+    float rear_offset,
+    float half_width,
+    float clearance,
+    float vertical_range,
+    const std::vector<std::pair<cg::Location, float>> &neighbours) {
+
+  const float norm{std::sqrt(ego_forward.x * ego_forward.x + ego_forward.y * ego_forward.y)};
+  if (norm < EPSILON) {
+    return false;
+  }
+  const float forward_x{ego_forward.x / norm};
+  const float forward_y{ego_forward.y / norm};
+
+  for (const auto &[location, radius] : neighbours) {
+    if (std::abs(location.z - ego_location.z) > vertical_range) {
+      continue;
+    }
+    const float dx{location.x - ego_location.x};
+    const float dy{location.y - ego_location.y};
+    const float longitudinal{dx * forward_x + dy * forward_y};
+    const float lateral{dy * forward_x - dx * forward_y};
+
+    // Nearest point of the box to the neighbour's centre.
+    const float box_longitudinal{std::clamp(longitudinal, -rear_offset - clearance, -rear_offset)};
+    const float box_lateral{std::clamp(lateral, -half_width, half_width)};
+    const float gap_longitudinal{longitudinal - box_longitudinal};
+    const float gap_lateral{lateral - box_lateral};
+
+    if (gap_longitudinal * gap_longitudinal + gap_lateral * gap_lateral <= radius * radius) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace traffic_manager
 }  // namespace carla

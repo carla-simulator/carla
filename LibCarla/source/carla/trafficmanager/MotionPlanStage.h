@@ -50,6 +50,8 @@ private:
     // itself when the target sits near dead-astern: each rock past 180 deg
     // flips the sign and the phases undo each other.
     float steer_direction;
+    // Braking to a stop before the next phase changes direction.
+    bool braking = false;
   };
   std::unordered_map<ActorId, double> stuck_since;
   std::unordered_map<ActorId, RecoveryState> recovery_state;
@@ -81,6 +83,15 @@ private:
       const ActorId actor_id,
       const cg::Vector3D offset_direction,
       const float offset_magnitude);
+
+  /// Returns true when another actor occupies the space a reverse phase of
+  /// `actor_id` would sweep. Gathers the actors near the vehicle from
+  /// simulation_state and delegates the geometric decision to the pure
+  /// IsReverseBlocked helper.
+  [[nodiscard]] bool IsSpaceBehindBlocked(
+      const ActorId actor_id,
+      const cg::Location vehicle_location,
+      const cg::Vector3D vehicle_heading) const;
 
   float GetLandmarkTargetVelocity(const SimpleWaypoint& waypoint,
                                   const cg::Location vehicle_location,
