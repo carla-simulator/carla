@@ -249,5 +249,23 @@ bool IsOffsetSideOccupied(
   return false;
 }
 
+std::vector<cg::Location> GetOccupancyProbes(
+    const cg::Location location,
+    const cg::Vector3D heading,
+    const cg::Vector3D extent) {
+  const float norm = std::sqrt(heading.x * heading.x + heading.y * heading.y);
+  if (norm < EPSILON) {
+    return {location};
+  }
+  const cg::Vector3D forward(heading.x / norm, heading.y / norm, 0.0f);
+  const cg::Vector3D front = forward * extent.x;
+  const cg::Vector3D side = cg::Vector3D(-forward.y, forward.x, 0.0f) * extent.y;
+  return {location + cg::Location(front + side),
+          location + cg::Location(front - side),
+          location,
+          location + cg::Location(-1.0f * front + side),
+          location + cg::Location(-1.0f * front - side)};
+}
+
 }  // namespace traffic_manager
 }  // namespace carla
