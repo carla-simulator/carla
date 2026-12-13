@@ -268,15 +268,22 @@ void MotionPlanStage::Update(const unsigned long index) {
           }
         }
       }
-      if (!recovering && !emergency_stop) {
-        bool stuck_trigger = false;
-        if (dynamic_target_velocity > STUCK_SPEED && vehicle_speed < STUCK_SPEED) {
-          auto stuck_it = stuck_since.insert({actor_id, now}).first;
-          stuck_trigger = (now - stuck_it->second > STUCK_TIME);
-        } else {
+      if (!recovering) {
+        // The stuck timer advances on every tick outside a K-turn, so an
+        // emergency stop restarts it. A timer that kept running through a
+        // red light fired the K-turn on the first tick of green.
+        const auto stuck_it = stuck_since.find(actor_id);
+        const double since = UpdateStuckSince(
+            stuck_it != stuck_since.end() ? stuck_it->second : -1.0, now,
+            emergency_stop, dynamic_target_velocity, vehicle_speed);
+        if (since < 0.0) {
           stuck_since.erase(actor_id);
+        } else {
+          stuck_since[actor_id] = since;
         }
-        const bool misaligned = abs_deviation > ALIGN_ENTER_DEVIATION &&
+        const bool stuck_trigger = IsStuck(since, now);
+        const bool misaligned = !emergency_stop &&
+                                abs_deviation > ALIGN_ENTER_DEVIATION &&
                                 vehicle_speed < MISALIGN_MAX_SPEED;
         if (stuck_trigger || misaligned) {
           recovery_state[actor_id] = RecoveryState{
