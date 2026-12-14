@@ -118,6 +118,7 @@ void AWheeledVehicleAIController::OnPossess(APawn *aPawn)
   }
   Vehicle = Cast<ACarlaWheeledVehicle>(aPawn);
   check(Vehicle != nullptr);
+  bHasSpeedLimitLocation = false;
   MaximumSteerAngle = Vehicle->GetMaximumSteerAngle();
   if (MaximumSteerAngle <= 0.0f) {
     UE_LOG(LogCarla, Error, TEXT("MaximumSteerAngle > 0.0f")); 
@@ -196,11 +197,22 @@ void AWheeledVehicleAIController::UpdateMapSpeedLimit()
   if (GameMode == nullptr || !GameMode->GetMap().has_value())
   {
     bHasMapSpeedLimit = false;
+    bHasSpeedLimitLocation = false;
     return;
   }
   const carla::road::Map &Map = *GameMode->GetMap();
 
   const FVector Location = Vehicle->GetActorLocation();
+
+  // The result depends only on the map and the location, so an unmoved vehicle keeps it (compared bitwise: -0 against 0 is a move).
+  if (bHasSpeedLimitLocation && SpeedLimitMap == &Map &&
+      FMemory::Memcmp(&SpeedLimitLocation, &Location, sizeof(FVector)) == 0)
+  {
+    return;
+  }
+  SpeedLimitLocation = Location;
+  SpeedLimitMap = &Map;
+  bHasSpeedLimitLocation = true;
 
   const auto Waypoint = Map.GetWaypoint(carla::geom::Location(Location));
   if (!Waypoint.has_value())
