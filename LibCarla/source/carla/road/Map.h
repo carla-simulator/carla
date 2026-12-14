@@ -19,6 +19,7 @@
 #include "carla/geom/Vector3D.h"
 #include "carla/rpc/OpendriveGenerationParameters.h"
 
+#include <unordered_map>
 #include <optional>
 
 #include <vector>
@@ -37,6 +38,7 @@ namespace road {
 
     Map(MapData m) : _data(std::move(m)) {
       CreateRtree();
+      CreateLaneTypeTable();
     }
 
     /// ========================================================================
@@ -252,6 +254,20 @@ private:
 
     using Rtree = geom::SegmentCloudRtree<Waypoint>;
     Rtree _rtree;
+
+    /// Lane type per LaneTypeKey; empty if an id does not fit the key, and lookups then resolve the lane.
+    std::unordered_map<uint64_t, int32_t> _lane_types;
+
+    void CreateLaneTypeTable();
+
+    static uint64_t LaneTypeKey(RoadId road_id, SectionId section_id, LaneId lane_id) {
+      return (static_cast<uint64_t>(road_id) << 32) |
+          (static_cast<uint64_t>(section_id) << 16) |
+          static_cast<uint64_t>(static_cast<uint16_t>(lane_id));
+    }
+
+    /// Lane type of @a waypoint's lane as a bit mask of Lane::LaneType.
+    int32_t GetLaneTypeMask(const Waypoint &waypoint) const;
 
     void CreateRtree();
 
