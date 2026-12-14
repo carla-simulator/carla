@@ -60,12 +60,12 @@ def act(observation: Observation) -> PolicyAction:
     return carla.VehicleControl(brake=1.0)
 ```
 
-Run it with the example directory and your policy module on `PYTHONPATH`:
+Save the example as `my_policy.py` in the repository root. This five-second check demonstrates braking before the lead car stops.
 
 ```bash
 PYTHONPATH="PythonAPI/examples/flying_vehicle:$PWD" \
   python PythonAPI/examples/flying_vehicle/run.py \
-  --policy my_policy:act --max-seconds 5 --output runs/policy-test
+  --map Town10HD_Opt --policy my_policy:act --max-seconds 5 --output runs/policy-test
 ```
 
 The policy is called on every tick. It may return `Maneuver.FLY_OVER` or
