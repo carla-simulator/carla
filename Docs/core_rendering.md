@@ -156,7 +156,7 @@ Inside the editor, scalability follows the editor's own __Settings / Engine Scal
 
 ### Tier comparison
 
-Each tier selects the matching bucket, `Low` 0 through `Epic` 3, in every [scalability group](https://dev.epicgames.com/documentation/en-us/unreal-engine/scalability-reference-for-unreal-engine) of `Config/DefaultScalability.ini`. The CARLA device profile selector then lowers the few CVars that a project setting pins above scalability priority. The values below are those two sources; *project* is the value set in `Config/DefaultEngine.ini`, and *off* means the setting does not apply at that tier.
+Each tier selects the matching bucket, `Low` 0 through `Epic` 3, in every [scalability group](https://dev.epicgames.com/documentation/en-us/unreal-engine/scalability-reference-for-unreal-engine) of `Config/DefaultScalability.ini`. The CARLA device profile selector then lowers the few CVars that `Config/DefaultEngine.ini` pins above scalability priority. The values below are those two sources; *project* is the value set in `Config/DefaultEngine.ini`, and *off* means the setting does not apply at that tier.
 
 | Setting | Low | Medium | High | Epic |
 |---|---|---|---|---|
