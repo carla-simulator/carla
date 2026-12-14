@@ -22,6 +22,8 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "TimerManager.h"
+#include "EngineUtils.h"
+#include "PhysicsEngine/BodyInstance.h"
 #include <util/ue-header-guard-end.h>
 
 AWalkerBase::AWalkerBase(const FObjectInitializer &ObjectInitializer)
@@ -279,6 +281,67 @@ void AWalkerBase::TryKillFromVehicle(AActor *OtherActor)
   }
 }
 
+namespace
+{
+  /// A vehicle as every walker's proximity poll of one frame sees it.
+  struct FPolledVehicle
+  {
+    FBox Bounds;
+    FVector Location;
+    FVector Velocity;
+    float Speed;
+  };
+
+  struct FPolledVehicles
+  {
+    TWeakObjectPtr<const UWorld> World;
+    uint64 Frame = MAX_uint64;
+    TArray<FPolledVehicle> Vehicles;
+  };
+
+  FPolledVehicles GPolledVehicles;
+
+  // The physics bounds of every body the walker's vehicle query can return, gathered once per frame for all walkers.
+  const TArray<FPolledVehicle> &GetPolledVehicles(UWorld *World)
+  {
+    if (GPolledVehicles.Frame == GFrameCounter && GPolledVehicles.World.Get() == World)
+    {
+      return GPolledVehicles.Vehicles;
+    }
+    GPolledVehicles.World = World;
+    GPolledVehicles.Frame = GFrameCounter;
+    GPolledVehicles.Vehicles.Reset();
+    for (TActorIterator<ACarlaWheeledVehicle> It(World); It; ++It)
+    {
+      FBox Bounds(ForceInit);
+      It->ForEachComponent<UPrimitiveComponent>(false, [&Bounds](UPrimitiveComponent *Primitive)
+      {
+        if (!Primitive->IsQueryCollisionEnabled() || Primitive->GetCollisionObjectType() != ECC_Vehicle)
+        {
+          return;
+        }
+        if (const USkeletalMeshComponent *Skeletal = Cast<USkeletalMeshComponent>(Primitive))
+        {
+          for (const FBodyInstance *Body : Skeletal->Bodies)
+          {
+            if (Body != nullptr && Body->IsValidBodyInstance())
+            {
+              Bounds += Body->GetBodyBounds();
+            }
+          }
+        }
+        else if (const FBodyInstance *Body = Primitive->GetBodyInstance(); Body != nullptr && Body->IsValidBodyInstance())
+        {
+          Bounds += Body->GetBodyBounds();
+        }
+      });
+      const FVector Velocity = It->GetVelocity();
+      GPolledVehicles.Vehicles.Add({Bounds, It->GetActorLocation(), Velocity, static_cast<float>(Velocity.Size())});
+    }
+    return GPolledVehicles.Vehicles;
+  }
+}
+
 void AWalkerBase::CheckVehicleImpact()
 {
   if (!bAlive)
@@ -317,6 +380,33 @@ void AWalkerBase::CheckVehicleImpact()
   const float Dt = FMath::Max(VehicleSensorPeriod, GetWorld()->GetDeltaSeconds());
   const float QueryRadius =
       ContactRadius + VehicleBodyAllowance + VehicleSensorSpeedBound * Dt * 1.25f;
+
+  // Most polls have no moving vehicle in reach: skip the overlap query when none can pass either test below (50 cm of slack).
+  {
+    constexpr float Slack = 50.0f;
+    const FVector Location = GetActorLocation();
+    bool bAnyInReach = false;
+    for (const FPolledVehicle &Polled : GetPolledVehicles(GetWorld()))
+    {
+      if (Polled.Speed < VehicleKillSpeed)
+      {
+        continue;
+      }
+      const FVector PathEnd = Polled.Location + Polled.Velocity * Dt * 1.25f;
+      const FVector Closest = FMath::ClosestPointOnSegment(Location, Polled.Location, PathEnd);
+      if ((Polled.Bounds.IsValid && Polled.Bounds.ExpandBy(ContactRadius + Slack).IsInsideOrOn(Location)) ||
+          (FVector::Dist2D(Closest, Location) <= ContactRadius + VehicleBodyAllowance + Slack &&
+           FMath::Abs(Closest.Z - Location.Z) <= HalfHeight + 200.0f + Slack))
+      {
+        bAnyInReach = true;
+        break;
+      }
+    }
+    if (!bAnyInReach)
+    {
+      return;
+    }
+  }
 
   TArray<FOverlapResult> Overlaps;
   FCollisionObjectQueryParams ObjectParams;
