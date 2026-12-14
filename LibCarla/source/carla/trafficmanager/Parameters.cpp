@@ -70,16 +70,17 @@ void Parameters::SetCollisionDetection(const ActorPtr &reference_actor, const Ac
   const ActorId reference_id = reference_actor->GetId();
   const ActorId other_id = other_actor->GetId();
 
+  const auto ignored = ignore_collision.TryGet(reference_id);
   if (detect_collision) {
-    if (ignore_collision.Contains(reference_id)) {
-      std::shared_ptr<AtomicActorSet> actor_set = ignore_collision.GetValue(reference_id);
+    if (ignored.has_value()) {
+      const std::shared_ptr<AtomicActorSet> &actor_set = *ignored;
       if (actor_set->Contains(other_id)) {
         actor_set->Remove({other_id});
       }
     }
   } else {
-    if (ignore_collision.Contains(reference_id)) {
-      std::shared_ptr<AtomicActorSet> actor_set = ignore_collision.GetValue(reference_id);
+    if (ignored.has_value()) {
+      const std::shared_ptr<AtomicActorSet> &actor_set = *ignored;
       if (!actor_set->Contains(other_id)) {
         actor_set->Insert({other_actor});
       }
@@ -247,170 +248,83 @@ double Parameters::GetSynchronousModeTimeOutInMiliSecond() const {
 
 float Parameters::GetVehicleTargetVelocity(const ActorId &actor_id, const float speed_limit) const {
 
-  float percentage_difference = global_percentage_difference_from_limit;
+  float percentage_difference = global_percentage_difference_from_limit.load();
 
-  if (percentage_difference_from_speed_limit.Contains(actor_id)) {
-    percentage_difference = percentage_difference_from_speed_limit.GetValue(actor_id);
-  } else if (exact_desired_speed.Contains(actor_id)) {
-    return exact_desired_speed.GetValue(actor_id);
+  if (const auto percentage = percentage_difference_from_speed_limit.TryGet(actor_id)) {
+    percentage_difference = *percentage;
+  } else if (const auto desired_speed = exact_desired_speed.TryGet(actor_id)) {
+    return *desired_speed;
   }
 
   return speed_limit * (1.0f - percentage_difference / 100.0f);
 }
 
 float Parameters::GetLaneOffset(const ActorId &actor_id) const {
-  float offset = global_lane_offset;
-
-  if (lane_offset.Contains(actor_id)) {
-    offset = lane_offset.GetValue(actor_id);
-  }
-
-  return offset;
+  return lane_offset.TryGet(actor_id).value_or(global_lane_offset.load());
 }
 
 bool Parameters::GetLargeVehicleWideTurn(const ActorId &actor_id) const {
-  bool enable = global_large_vehicle_wide_turn;
-
-  if (large_vehicle_wide_turn.Contains(actor_id)) {
-    enable = large_vehicle_wide_turn.GetValue(actor_id);
-  }
-
-  return enable;
+  return large_vehicle_wide_turn.TryGet(actor_id).value_or(global_large_vehicle_wide_turn.load());
 }
 
 bool Parameters::GetCollisionDetection(const ActorId &reference_actor_id, const ActorId &other_actor_id) const {
 
-  bool avoid_collision = true;
-
-  if (ignore_collision.Contains(reference_actor_id) &&
-    ignore_collision.GetValue(reference_actor_id)->Contains(other_actor_id)) {
-    avoid_collision = false;
-  }
-
-  return avoid_collision;
+  const auto ignored = ignore_collision.TryGet(reference_actor_id);
+  return !(ignored.has_value() && (*ignored)->Contains(other_actor_id));
 }
 
 ChangeLaneInfo Parameters::GetForceLaneChange(const ActorId &actor_id) {
 
-  ChangeLaneInfo change_lane_info {false, false};
-
-  if (force_lane_change.Contains(actor_id)) {
-    change_lane_info = force_lane_change.GetValue(actor_id);
-  }
-
-  force_lane_change.RemoveEntry(actor_id);
-
-  return change_lane_info;
+  return force_lane_change.Take(actor_id).value_or(ChangeLaneInfo{false, false});
 }
 
 float Parameters::GetKeepSlowLanePercentage(const ActorId &actor_id) {
 
-  float percentage = -1.0f;
-
-  if (perc_keep_slow_lane.Contains(actor_id)) {
-    percentage = perc_keep_slow_lane.GetValue(actor_id);
-  }
-
-  return percentage;
+  return perc_keep_slow_lane.TryGet(actor_id).value_or(-1.0f);
 }
 
 float Parameters::GetRandomLeftLaneChangePercentage(const ActorId &actor_id) {
 
-  float percentage = -1.0f;
-
-  if (perc_random_left.Contains(actor_id)) {
-    percentage = perc_random_left.GetValue(actor_id);
-  }
-
-  return percentage;
+  return perc_random_left.TryGet(actor_id).value_or(-1.0f);
 }
 
 float Parameters::GetRandomRightLaneChangePercentage(const ActorId &actor_id) {
 
-  float percentage = -1.0f;
-
-  if (perc_random_right.Contains(actor_id)) {
-    percentage = perc_random_right.GetValue(actor_id);
-  }
-
-  return percentage;
+  return perc_random_right.TryGet(actor_id).value_or(-1.0f);
 }
 
 bool Parameters::GetAutoLaneChange(const ActorId &actor_id) const {
 
-  bool auto_lane_change_policy = true;
-
-  if (auto_lane_change.Contains(actor_id)) {
-    auto_lane_change_policy = auto_lane_change.GetValue(actor_id);
-  }
-
-  return auto_lane_change_policy;
+  return auto_lane_change.TryGet(actor_id).value_or(true);
 }
 
 float Parameters::GetDistanceToLeadingVehicle(const ActorId &actor_id) const {
 
-  float specific_distance_margin = 0.0f;
-  if (distance_to_leading_vehicle.Contains(actor_id)) {
-    specific_distance_margin = distance_to_leading_vehicle.GetValue(actor_id);
-  } else {
-    specific_distance_margin = distance_margin;
-  }
-
-  return specific_distance_margin;
+  return distance_to_leading_vehicle.TryGet(actor_id).value_or(distance_margin.load());
 }
 
 float Parameters::GetPercentageRunningLight(const ActorId &actor_id) const {
 
-  float percentage = 0.0f;
-
-  if (perc_run_traffic_light.Contains(actor_id)) {
-    percentage = perc_run_traffic_light.GetValue(actor_id);
-  }
-
-  return percentage;
+  return perc_run_traffic_light.TryGet(actor_id).value_or(0.0f);
 }
 
 float Parameters::GetPercentageRunningSign(const ActorId &actor_id) const {
 
-  float percentage = 0.0f;
-
-  if (perc_run_traffic_sign.Contains(actor_id)) {
-    percentage = perc_run_traffic_sign.GetValue(actor_id);
-  }
-
-  return percentage;
+  return perc_run_traffic_sign.TryGet(actor_id).value_or(0.0f);
 }
 
 float Parameters::GetPercentageIgnoreWalkers(const ActorId &actor_id) const {
 
-  float percentage = 0.0f;
-
-  if (perc_ignore_walkers.Contains(actor_id)) {
-    percentage = perc_ignore_walkers.GetValue(actor_id);
-  }
-
-  return percentage;
+  return perc_ignore_walkers.TryGet(actor_id).value_or(0.0f);
 }
 
 bool Parameters::GetUpdateVehicleLights(const ActorId &actor_id) const {
-  bool do_update = false;
-
-  if (auto_update_vehicle_lights.Contains(actor_id)) {
-    do_update = auto_update_vehicle_lights.GetValue(actor_id);
-  }
-
-  return do_update;
+  return auto_update_vehicle_lights.TryGet(actor_id).value_or(false);
 }
 
 float Parameters::GetPercentageIgnoreVehicles(const ActorId &actor_id) const {
 
-  float percentage = 0.0f;
-
-  if (perc_ignore_vehicles.Contains(actor_id)) {
-    percentage = perc_ignore_vehicles.GetValue(actor_id);
-  }
-
-  return percentage;
+  return perc_ignore_vehicles.TryGet(actor_id).value_or(0.0f);
 }
 
 bool Parameters::GetHybridPhysicsMode() const {
@@ -426,47 +340,23 @@ bool Parameters::GetOSMMode() const {
 
 bool Parameters::GetUploadPath(const ActorId &actor_id) const {
 
-  bool custom_path_bool = false;
-
-  if (upload_path.Contains(actor_id)) {
-    custom_path_bool = upload_path.GetValue(actor_id);
-  }
-
-  return custom_path_bool;
+  return upload_path.TryGet(actor_id).value_or(false);
 }
 
 Path Parameters::GetCustomPath(const ActorId &actor_id) const {
 
-  Path custom_path_import;
-
-  if (custom_path.Contains(actor_id)) {
-    custom_path_import = custom_path.GetValue(actor_id);
-  }
-
-  return custom_path_import;
+  return custom_path.TryGet(actor_id).value_or(Path{});
 }
 
 
 bool Parameters::GetUploadRoute(const ActorId &actor_id) const {
 
-  bool custom_route_bool = false;
-
-  if (upload_route.Contains(actor_id)) {
-    custom_route_bool = upload_route.GetValue(actor_id);
-  }
-
-  return custom_route_bool;
+  return upload_route.TryGet(actor_id).value_or(false);
 }
 
 Route Parameters::GetImportedRoute(const ActorId &actor_id) const {
 
-  Route custom_route_import;
-
-  if (custom_route.Contains(actor_id)) {
-    custom_route_import = custom_route.GetValue(actor_id);
-  }
-
-  return custom_route_import;
+  return custom_route.TryGet(actor_id).value_or(Route{});
 }
 
 

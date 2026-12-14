@@ -37,16 +37,23 @@ void ACarlaHUD::DrawHUD()
   int i = 0;
   while (i < StringList.Num())
   {
+    const HUDString& Entry = StringList[i];
     // project position from camera
     FVector2D Screen;
-    if (Player->ProjectWorldLocationToScreen(StringList[i].Location, Screen, true))
+    if (Player->ProjectWorldLocationToScreen(Entry.Location, Screen, true) &&
+        IsCanvasValid_WarnIfNot())
     {
-      // draw text
-      DrawText(StringList[i].Str, StringList[i].Color, Screen.X, Screen.Y);
+      FCanvasTextItem TextItem(Screen, FText::FromString(Entry.Str),
+          GEngine->GetMediumFont(), Entry.Color);
+      if (Entry.bDrawShadow)
+      {
+        TextItem.EnableShadow(FLinearColor::Black, FVector2D(1.0, 1.0));
+      }
+      Canvas->DrawItem(TextItem);
     }
 
     // check to remove the string
-    if (Now >= StringList[i].TimeToDie)
+    if (Now >= Entry.TimeToDie)
     {
       StringList.RemoveAt(i);
     }
@@ -55,12 +62,13 @@ void ACarlaHUD::DrawHUD()
   }
 }
 
-void ACarlaHUD::AddHUDString(const FString Str, const FVector Location, const FColor Color, double LifeTime)
+void ACarlaHUD::AddHUDString(const FString Str, const FVector Location,
+    const FColor Color, double LifeTime, bool bDrawShadow)
 {
   const double TimeToDie = LifeTime == 0.0
       ? std::numeric_limits<double>::infinity()
       : FPlatformTime::Seconds() + LifeTime;
-  HUDString Obj { Str, Location, Color, TimeToDie };
+  HUDString Obj { Str, Location, Color, TimeToDie, bDrawShadow };
   StringList.Add(std::move(Obj));
 }
 

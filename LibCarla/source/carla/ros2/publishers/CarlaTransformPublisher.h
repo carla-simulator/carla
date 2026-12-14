@@ -34,8 +34,6 @@ public:
 
   CarlaTransformPublisher(const CarlaTransformPublisher &) = delete;
   CarlaTransformPublisher &operator=(const CarlaTransformPublisher &) = delete;
-  CarlaTransformPublisher(CarlaTransformPublisher &&) noexcept = default;
-  CarlaTransformPublisher &operator=(CarlaTransformPublisher &&) noexcept = default;
 
   bool Publish() override;
 

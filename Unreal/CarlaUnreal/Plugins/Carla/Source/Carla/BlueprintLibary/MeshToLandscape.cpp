@@ -399,8 +399,8 @@ ALandscape* UMeshToLandscapeUtil::ConvertMeshesToLandscape(
 				}
 				else
 				{
-					int32 Index = PRNG.RandRange(0, (int32)RingSampleCount - 1);
-					FVector3d Offset = FVector3d(OffsetRing[Index], 0.0);
+					int32 RingIndex = PRNG.RandRange(0, (int32)RingSampleCount - 1);
+					FVector3d Offset = FVector3d(OffsetRing[RingIndex], 0.0);
 					Offset *= PRNG.FRandRange(0.0, MaxOffsetRadius);
 					Begin = Begin0 + Offset;
 					End = End0 + Offset;

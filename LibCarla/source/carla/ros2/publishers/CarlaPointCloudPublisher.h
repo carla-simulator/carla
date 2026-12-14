@@ -48,8 +48,6 @@ public:
 
   CarlaPointCloudPublisher(const CarlaPointCloudPublisher &) = delete;
   CarlaPointCloudPublisher &operator=(const CarlaPointCloudPublisher &) = delete;
-  CarlaPointCloudPublisher(CarlaPointCloudPublisher &&) noexcept = default;
-  CarlaPointCloudPublisher &operator=(CarlaPointCloudPublisher &&) noexcept = default;
 
   bool Publish() override;
 

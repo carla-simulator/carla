@@ -644,6 +644,12 @@ public:
   static bool ApplyPostProcessVolumeToSensor(APostProcessVolume *Origin, ASceneCaptureSensor *Dest, bool bOverrideCurrentCamera = false);
 
 protected:
+  /// False for sensors whose output never reads scene colour; without the G-buffer API they skip volumetric clouds while SkyLighting is off.
+  virtual bool ReadsSceneColor() const
+  {
+    return true;
+  }
+
   /// True for sensors that cannot render without hardware ray tracing
   /// (path-traced lens cameras); the tier policy never switches them off.
   virtual bool RequiresRayTracing() const
