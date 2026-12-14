@@ -790,6 +790,7 @@ public:
     return bMirroredSimulatingPhysics;
   }
 
+  /// World-space transforms of the mesh's bones, computed on each call.
   UFUNCTION()
   FPoseSnapshot GetWorldTransformedPose();
 
@@ -912,7 +913,6 @@ private:
 public:
   float SpeedAnim { 0.0f };
   float RotationAnim { 0.0f };
-  FPoseSnapshot WorldTransformedPose;
 
   UFUNCTION(Category = "CARLA Wheeled Vehicle", BlueprintCallable)
   float GetSpeedAnim() const { return SpeedAnim; }

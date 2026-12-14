@@ -561,13 +561,6 @@ void ACarlaWheeledVehicle::TickActor(float DeltaTime, enum ELevelTick TickType, 
   {
     FlushVehicleControl();
   }
-
-  FPoseSnapshot pose;
-  GetMesh()->SnapshotPose(pose);
-  MakePoseWorldSpace(GetMesh(), pose);
-
-  WorldTransformedPose = pose;
-
 }
 
 bool ACarlaWheeledVehicle::IsInVehicleRange(const FVector& Location) const
@@ -1914,11 +1907,8 @@ void ACarlaWheeledVehicle::SetPhysicsConstraintAngle(
 
 FPoseSnapshot ACarlaWheeledVehicle::GetWorldTransformedPose()
 {
-  if(WorldTransformedPose.bIsValid == false)
-  {
-    SetActorTickEnabled(true);
-    GetMesh()->SnapshotPose(WorldTransformedPose);
-    MakePoseWorldSpace(GetMesh(), WorldTransformedPose);
-  }
-  return WorldTransformedPose;
+  FPoseSnapshot Pose;
+  GetMesh()->SnapshotPose(Pose);
+  MakePoseWorldSpace(GetMesh(), Pose);
+  return Pose;
 }
