@@ -329,6 +329,7 @@
 * Fixed `Util/Docker/build.sh` failing to build the development image: the PythonAPI requirements are copied into the build context with their relative layout, so `-r ../carla/requirements.txt` resolves (#10177). The image also installs `libusb-1.0-0`, without which `open3d` cannot be imported.
 * Fixed compiler warnings in LibCarla and the Unreal plugins, and added the missing `PCG` plugin dependency to `Carla.uplugin` (#10467).
 * Fixed `CarlaSetup.sh` to use the CMake 3.28.3 installed by its prerequisite step during the same setup invocation when the parent shell's CMake is too old (#9843).
+* Fixed the build failing whenever `download.osgeo.org` is down: libtiff now falls back to the GitLab archive of the same tag.
 
 #### Examples and tests
 
