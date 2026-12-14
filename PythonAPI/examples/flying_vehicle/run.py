@@ -664,11 +664,14 @@ def main():
     args, policy = parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     client = carla.Client(args.host, args.port)
-    client.set_timeout(45.0)
+    client.set_timeout(120.0)
     town = args.map or TOWN
-    world = client.load_world_if_different(town)
-    if world.get_map().name.rsplit('/', 1)[-1] != town:
-        raise RuntimeError(f'Failed to load {town}')
+    world = client.get_world()
+    # Content packs can nest a map below several directories.
+    if Path(world.get_map().name).name != town:
+        world = client.load_world(town)
+        if Path(world.get_map().name).name != town:
+            raise RuntimeError(f'Failed to load {town}')
     original, settings = world.get_settings(), world.get_settings()
     settings.synchronous_mode = True
     settings.fixed_delta_seconds = DT

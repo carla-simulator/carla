@@ -158,13 +158,18 @@ class FlightController:
         self.base_z = base_z
         self.mass = mass
         self.phase = 'IDLE'
-        self._targets = (0.0, 0.0, 0.0)  # (start_s, target_s, cruise_height)
+        self._targets = (0.0, 0.0, 0.0, base_z)
         self.stop_wait_s = None
 
     def begin(self, start_s, target_s, roof_z, wait_s):
         """Start the fly-over from the current station to ``target_s``."""
+        # Preserve the settled ride height even when the road rises slightly.
+        road_map = self.ego.get_world().get_map()
+        origin = road_map.get_waypoint(self.road.origin)
+        landing = road_map.get_waypoint(self.road.place(target_s))
+        landing_z = self.base_z + landing.transform.location.z - origin.transform.location.z
         self.stop_wait_s = wait_s
-        self._targets = (start_s, target_s, max(2.30, roof_z - self.base_z + 0.9))
+        self._targets = (start_s, target_s, max(2.30, roof_z - self.base_z + 0.9), landing_z)
         self.phase = 'LIFT'
 
     def _flight_force(self, pose, velocity, height):
@@ -192,7 +197,7 @@ class FlightController:
 
     def step(self, pose, velocity, angular):
         """Advance one flight tick and return simulator commands and phase."""
-        _, target_s, cruise_height = self._targets
+        _, target_s, cruise_height, landing_z = self._targets
         s, y = self.road.project(pose.location)
         speed = dot(velocity, self.road.forward)
         height = pose.location.z - self.base_z
@@ -201,10 +206,12 @@ class FlightController:
             self.phase = 'FLY_OVER'
         if self.phase == 'FLY_OVER' and abs(s - target_s) < 0.28 and abs(speed) < 0.38:
             self.phase = 'LAND'
-        if self.phase == 'LAND' and height < 0.075 and abs(velocity.z) < 0.38:
-            self.phase = 'DONE'
-            drive = ground_control(self.road.rotation.yaw, pose, y, speed, 3.0)
-            return [carla.command.ApplyVehicleControl(self.ego.id, drive)], self.phase
+        if self.phase == 'LAND':
+            height = pose.location.z - landing_z
+            if height < 0.075 and abs(velocity.z) < 0.38:
+                self.phase = 'DONE'
+                drive = ground_control(self.road.rotation.yaw, pose, y, speed, 3.0)
+                return [carla.command.ApplyVehicleControl(self.ego.id, drive)], self.phase
 
         force = self._flight_force(pose, velocity, height)
         torque = self._flight_torque(pose, angular)
