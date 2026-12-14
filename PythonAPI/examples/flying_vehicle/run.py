@@ -3,7 +3,7 @@
 # This work is licensed under the terms of the MIT license.
 # For a copy, see <https://opensource.org/licenses/MIT>.
 
-"""Run a continuous driving, fly-over, and wall-pass policy episode."""
+"""Run a fly-over on a selected map or the full Town03 driving and wall-pass episode."""
 
 import argparse
 import csv
@@ -24,8 +24,8 @@ from policy import Maneuver, Observation, Policy, PolicyAction, RoadObject
 
 
 RIGHT_LANE, START_OFFSET, WALL_S, END_S, LANDING_MARGIN_M = 3.5, -6.0, 74.0, 125.0, 1.35
-LEAD_START, LEAD_SPEED, BRAKE_AT, BRAKE_TIME = 10.8, 2.25, 18.4, 1.5
-STOP_S = LEAD_START + LEAD_SPEED * (BRAKE_AT + BRAKE_TIME / 2.0)
+FLY_OVER_END_S = 44
+LEAD_START, LEAD_SPEED, BRAKE_TIME = 10.8, 2.25, 1.5
 
 QUEUE_SPEC = (
     (24.0, 47.0, 2.35, '217,219,224'), (33.0, 54.0, 2.50, '59,92,124'),
@@ -43,8 +43,8 @@ CLOSURE_CONES = ((58.8, 1.50), (62.2, 1.35), (66.8, 1.40), (71.5, 1.40), (75.6, 
 class ReferencePolicy:  # pylint: disable=too-few-public-methods
     """Built-in reference policy implementing the public Observation contract."""
 
-    def __init__(self):
-        self.phase = 'AVOID_DEBRIS'
+    def __init__(self, fly_over_only=False):
+        self.phase = 'FOLLOW' if fly_over_only else 'AVOID_DEBRIS'
         self.yield_frames = 0
         self._active = None
         self._marks = {}
@@ -125,7 +125,8 @@ class ReferencePolicy:  # pylint: disable=too-few-public-methods
             return carla.VehicleControl()
         if self._active is Maneuver.FLY_OVER:
             self._marks.update(link_s=obs.s_m, landed_at=obs.time_s)
-            self.phase, self._active = 'TOUCHDOWN', None
+            self.phase = 'CRUISE' if obs.wall_blocker_gap_m is None else 'TOUCHDOWN'
+            self._active = None
         elif self._active is Maneuver.WALL_PASS:
             self._marks['depart_s'] = obs.s_m
             self.phase, self._active = 'DEPART', None
@@ -134,6 +135,9 @@ class ReferencePolicy:  # pylint: disable=too-few-public-methods
             return self._avoid_and_merge(obs)
         if self.phase == 'FOLLOW':
             return self._follow(obs)
+        if obs.wall_blocker_gap_m is None:
+            return ground_control(obs.route_yaw_deg, obs.ego, obs.y_m - obs.right_lane_y_m,
+                                  obs.forward_speed_mps, 3.0)
         if self.phase in ('TOUCHDOWN', 'WALL_APPROACH', 'CHECK_GAP'):
             return self._wall_approach(obs)
         return self._depart(obs)
@@ -142,10 +146,12 @@ class ReferencePolicy:  # pylint: disable=too-few-public-methods
 class _Traffic:  # pylint: disable=too-many-instance-attributes
     """Manage scripted vehicles, work-zone props, and opposing traffic."""
 
-    def __init__(self, world, road, warning_enabled):
+    def __init__(self, world, road, warning_enabled, brake_at):
         self.world = world
         self.road = road
         self.warning_enabled = warning_enabled
+        self.brake_at = brake_at
+        self.stop_s = LEAD_START + LEAD_SPEED * (brake_at + BRAKE_TIME / 2.0)
         self.actors = []
         self.lifts = {}
         self.oncoming_route = []
@@ -165,9 +171,13 @@ class _Traffic:  # pylint: disable=too-many-instance-attributes
 
     def setup_vehicles(self, wall):
         """Spawn ego, blockers, queued cars, and opposing traffic."""
-        self.ego = self.spawn(EGO_MODEL, self.road.place(0.0, 0.29), color='230,15,208')
-        self.obstacle = self.spawn('vehicle.sprinter.mercedes', self.road.place(17.0, 0.0), color='211,167,98')
+        start_y = 0.29 if wall else RIGHT_LANE
+        self.ego = self.spawn(EGO_MODEL, self.road.place(0.0, start_y), color='230,15,208')
         self.lead = self.spawn(CAR_MODEL, self.road.place(LEAD_START, RIGHT_LANE), color='230,145,30')
+        self.case_blockers = [self.lead]
+        if not wall:
+            return self.ego
+        self.obstacle = self.spawn('vehicle.sprinter.mercedes', self.road.place(17.0, 0.0), color='211,167,98')
         self.passing = self.spawn('vehicle.nissan.patrol', self.road.place(-6.9, RIGHT_LANE), color='28,95,176')
         wall.measure_corridor(WALL_S, WALL_S - 12.0, WALL_S + 7.0)
         self.wall_van = self.spawn('vehicle.sprinter.mercedes', self.road.place(WALL_S, 5.0),
@@ -176,7 +186,6 @@ class _Traffic:  # pylint: disable=too-many-instance-attributes
         self.wall_van.set_light_state(lights(lights.LeftBlinker | lights.RightBlinker))
         self.queue = [(self.spawn(CAR_MODEL, self.road.place(s, 0.0), color=c), s, stop, v)
                       for s, stop, v, c in QUEUE_SPEC]
-        self.case_blockers = [self.lead]
         self.oncoming = self._setup_oncoming()
         return self.ego
 
@@ -209,6 +218,8 @@ class _Traffic:  # pylint: disable=too-many-instance-attributes
         for actor in self.actors:
             if actor.id != self.ego.id and isinstance(actor, carla.Vehicle):
                 actor.set_simulate_physics(False)
+        if self.wall_van is None:
+            return
         for s, y in DEBRIS_CONES:
             self.spawn('static.prop.trafficcone01', self.road.place(s, y, -0.245))
         across = carla.Rotation(yaw=self.road.rotation.yaw + 90.0)
@@ -235,10 +246,10 @@ class _Traffic:  # pylint: disable=too-many-instance-attributes
             self.hazards = True
             lights = carla.VehicleLightState
             self.lead.set_light_state(lights(lights.LeftBlinker | lights.RightBlinker))
-        if ratio >= 1.0 and self.warning_enabled and self.warning_actor is None and now >= BRAKE_AT + BRAKE_TIME + 1.1:
+        if self.warning_enabled and self.warning_actor is None and now >= self.brake_at + BRAKE_TIME + 1.1:
             self.warning_actor = self.spawn(
                 'static.prop.warningaccident',
-                self.road.place(STOP_S - 3.35, RIGHT_LANE + 0.35, -0.23),
+                self.road.place(self.stop_s - 3.35, RIGHT_LANE + 0.35, -0.23),
                 rotation=carla.Rotation(yaw=self.road.rotation.yaw + 180.0),
             )
             self.case_blockers.append(self.warning_actor)
@@ -261,17 +272,23 @@ class _Traffic:  # pylint: disable=too-many-instance-attributes
                 actor.id, carla.Transform(carla.Location(loc.x, loc.y, loc.z), rot)))
         return commands
 
-    def step(self, now):
-        """Build ApplyTransform commands for scripted traffic at ``now``."""
-        ratio = limit((now - BRAKE_AT) / BRAKE_TIME, 0.0, 1.0)
-        lead_s = LEAD_START + LEAD_SPEED * (min(now, BRAKE_AT) + BRAKE_TIME * (ratio - 0.5 * ratio * ratio))
-        self._update_lead_events(now, ratio)
+    def _adjacent_traffic(self, now, lead_s):
         merge_done_at = (30.0 + 6.7 - LEAD_START) / LEAD_SPEED
         passing_s = (min(-6.9 + 6.8 * now, lead_s - 6.7) if now < merge_done_at
                      else self._queue_position(now - merge_done_at, 30.0, 40.0, LEAD_SPEED))
         passing_y = RIGHT_LANE * (1.0 - smoothstep((passing_s - 22.4) / 7.3))
-        same_dir = [(self.lead, lead_s, RIGHT_LANE), (self.passing, passing_s, passing_y)]
-        same_dir.extend((a, self._queue_position(now, s, stop, v), 0.0) for a, s, stop, v in self.queue)
+        yield self.passing, passing_s, passing_y
+        for actor, start, stop, speed in self.queue:
+            yield actor, self._queue_position(now, start, stop, speed), 0.0
+
+    def step(self, now):
+        """Build ApplyTransform commands for scripted traffic at ``now``."""
+        ratio = limit((now - self.brake_at) / BRAKE_TIME, 0.0, 1.0)
+        lead_s = LEAD_START + LEAD_SPEED * (min(now, self.brake_at) + BRAKE_TIME * (ratio - 0.5 * ratio * ratio))
+        self._update_lead_events(now, ratio)
+        same_dir = [(self.lead, lead_s, RIGHT_LANE)]
+        if self.passing:
+            same_dir.extend(self._adjacent_traffic(now, lead_s))
         commands = [
             carla.command.ApplyTransform(
                 actor.id, carla.Transform(self.road.place(s, y, self.lifts[actor.id]), self.road.rotation))
@@ -282,21 +299,26 @@ class _Traffic:  # pylint: disable=too-many-instance-attributes
 
 
 class JourneyScenario:  # pylint: disable=too-many-instance-attributes
-    """Orchestrate the Town03 route, policy loop, checks, and cleanup."""
+    """Orchestrate the route, policy loop, checks, and cleanup."""
 
-    def __init__(self, client, world, warning_enabled, policy: Optional[Policy] = None):
+    def __init__(self, client, world, warning_enabled, policy: Optional[Policy] = None, fly_over_only=False):
         self.client = client
         self.world = world
-        self.road = Road.from_world(world, start_offset=START_OFFSET)
+        if fly_over_only:
+            # Both routes track the lead vehicle at y = RIGHT_LANE.
+            self.road = Road.find_straight_lane(world.get_map(), FLY_OVER_END_S).shifted(y=-RIGHT_LANE)
+            self.wall = None
+        else:
+            self.road = Road.from_world(world, start_offset=START_OFFSET)
+            self.wall = WallPassController(world, self.road)
         self.is_reference = policy is None
-        self.policy = ReferencePolicy() if self.is_reference else policy
-        self.traffic = _Traffic(world, self.road, warning_enabled)
-        self.wall = WallPassController(world, self.road)
+        self.policy = ReferencePolicy(fly_over_only) if self.is_reference else policy
+        self.traffic = _Traffic(world, self.road, warning_enabled, brake_at=9.0 if fly_over_only else 18.4)
         self.ego = self.flight = self.obstacle_box = None
         self.base_z = self.half_length = 0.0
         self.sensors, self.collisions = [], []
         self.last_lead_s = self.parked_since = self.active_maneuver = None
-        self.phase = 'AVOID_DEBRIS' if self.is_reference else 'ROAD'
+        self.phase = self.policy.phase if self.is_reference else 'ROAD'
         self.transitions = [(0.0, self.phase)]
         self.rejected = {m.value: 0 for m in Maneuver}
         self.completed = []
@@ -318,6 +340,23 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
         for _ in range(32):
             self.world.tick()
 
+        if self.wall:
+            self._setup_wall()
+        self.base_z = self.ego.get_location().z
+        self.half_length = self.ego.bounding_box.extent.x
+        self.flight = FlightController(
+            self.road.shifted(y=RIGHT_LANE), self.ego, self.base_z, self.ego.get_physics_control().mass
+        )
+        self.traffic.freeze_and_add_props()
+        self.world.tick()
+        bp = self.world.get_blueprint_library().find('sensor.other.collision')
+        sensor = self.world.spawn_actor(bp, carla.Transform(), attach_to=self.ego)
+        self.traffic.actors.append(sensor)
+        self.sensors.append(sensor)
+        sensor.listen(lambda e: self.collisions.append((e.frame, e.other_actor.id, e.other_actor.type_id)))
+        print(f'Route: lead stop {self.traffic.stop_s:.1f} m', flush=True)
+
+    def _setup_wall(self):
         # Position the settled van so its outer corner leaves exactly GAP_M.
         van = self.traffic.wall_van
         pose = van.get_transform()
@@ -326,25 +365,13 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
         van.set_transform(carla.Transform(carla.Location(loc.x, loc.y, loc.z), pose.rotation))
         self.world.tick()
 
-        self.base_z = self.ego.get_location().z
-        self.half_length = self.ego.bounding_box.extent.x
         self.obstacle_box = self.road.box(self.traffic.obstacle)
-        self.flight = FlightController(
-            self.road.shifted(y=RIGHT_LANE), self.ego, self.base_z, self.ego.get_physics_control().mass
-        )
         self.wall.fit_ego(self.ego, van, WALL_S)
         travel_lane = self.world.get_map().get_waypoint(self.road.place(WALL_S, RIGHT_LANE), False)
         if travel_lane is None or not self.wall.blocker[2] < RIGHT_LANE < self.wall.blocker[3]:
             raise RuntimeError('The diagonal van must block the actual driving lane')
 
-        self.traffic.freeze_and_add_props()
-        self.world.tick()
-        bp = self.world.get_blueprint_library().find('sensor.other.collision')
-        sensor = self.world.spawn_actor(bp, carla.Transform(), attach_to=self.ego)
-        self.traffic.actors.append(sensor)
-        self.sensors.append(sensor)
-        sensor.listen(lambda e: self.collisions.append((e.frame, e.other_actor.id, e.other_actor.type_id)))
-        print(f'Route: lead stop {STOP_S:.1f} m, wall van {WALL_S:.1f} m, '
+        print(f'Wall van {WALL_S:.1f} m, '
               f'wall gap {self.wall.gap:.2f} m, lean {self.wall.angle} deg', flush=True)
 
     def _available_maneuvers(self, now, ego_snap, gaps, objects):
@@ -358,14 +385,16 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
 
         ready = []
         if (waiting and now - self.parked_since >= WAIT_S
-                and any(o.type_id.startswith('vehicle.') and o.left_y_m < 1.15 and o.right_y_m > -1.15
-                        and o.front_s_m >= s - 5.0 and o.rear_s_m <= gaps[3] for o in objects)
+                and (self.wall is None or any(
+                    o.type_id.startswith('vehicle.') and o.left_y_m < 1.15 and o.right_y_m > -1.15
+                    and o.front_s_m >= s - 5.0 and o.rear_s_m <= gaps[3] for o in objects))
                 and not any(o.type_id.startswith('vehicle.') and o.left_y_m < RIGHT_LANE + 1.15
                             and o.right_y_m > RIGHT_LANE - 1.15 and o.rear_s_m < gaps[3] + self.half_length + 0.25
                             and o.front_s_m > gaps[3] - self.half_length - 0.25 for o in objects)):
             ready.append(Maneuver.FLY_OVER)
-        if upright and heading_err < 30.0 and velocity.length() < 0.18 and 3.0 < gaps[2] < 4.6 and 5.3 < y < 7.5:
-            ready.append(Maneuver.WALL_PASS)
+        if self.wall and upright and heading_err < 30.0 and velocity.length() < 0.18:
+            if 3.0 < gaps[2] < 4.6 and 5.3 < y < 7.5:
+                ready.append(Maneuver.WALL_PASS)
         return tuple(ready)
 
     def _lead_speed(self):
@@ -381,7 +410,7 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
         blockers = [self.road.box(a) for a in self.traffic.case_blockers]
         target = max(b[1] for b in blockers) + self.half_length + LANDING_MARGIN_M
         lead_gap = self.road.box(self.traffic.lead)[0] - s - self.half_length
-        wall_gap = self.wall.blocker[0] - s - self.half_length
+        wall_gap = self.wall.blocker[0] - s - self.half_length if self.wall else None
         objects = tuple(
             RoadObject(a.id, a.type_id, *self.road.box(a)[:4])
             for a in self.traffic.actors
@@ -396,8 +425,8 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
         return Observation(
             snapshot.frame, now, DT, pose, velocity, ego_snap.get_angular_velocity(),
             s, y, dot(velocity, self.road.forward), self.road.rotation.yaw, RIGHT_LANE,
-            lead_gap, lead_speed, wall_gap, self.wall.lane_y, self.wall.gap,
-            ready, self.active_maneuver, objects,
+            lead_gap, lead_speed, wall_gap, self.wall.lane_y if self.wall else None,
+            self.wall.gap if self.wall else None, ready, self.active_maneuver, objects,
         ), target, max(b[-1] for b in blockers)
 
     def _policy_step(self, now, snapshot, ego_snap):
@@ -436,12 +465,13 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
         angle = abs(pose.rotation.roll)
         self.max_roll = max(self.max_roll, angle)
         self.max_height = max(self.max_height, pose.location.z - self.base_z)
-        if self.obstacle_box[0] < s + self.half_length and s - self.half_length < self.obstacle_box[1]:
+        if (self.obstacle_box and self.obstacle_box[0] < s + self.half_length
+                and s - self.half_length < self.obstacle_box[1]):
             self.lane_clearance = min(self.lane_clearance, self.road.box(self.ego)[2] - self.obstacle_box[3])
         if self.phase == 'WALL_PASS':
             self.wall.verify_split_contact(s, y, pose.location.z, angle)
-        wbox = self.wall.blocker
-        if ((self.is_reference or self.active_maneuver is Maneuver.WALL_PASS)
+        wbox = self.wall.blocker if self.wall else None
+        if (wbox and (self.is_reference or self.active_maneuver is Maneuver.WALL_PASS)
                 and wbox[0] < s + self.half_length and s - self.half_length < wbox[1]):
             low, high, bottom = self.wall.envelope(y, pose.location.z, angle)
             self.wall_clearance = min(self.wall_clearance, low - wbox[3])
@@ -490,27 +520,30 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
             'stopped_lead_wait_s': None if self.flight.stop_wait_s is None else round(self.flight.stop_wait_s, 2),
             'peak_height_m': round(self.max_height, 3),
             'max_roll_deg': round(self.max_roll, 2),
-            'wall_contact_frames': len(self.wall.contact_samples),
+            'wall_contact_frames': len(self.wall.contact_samples) if self.wall else 0,
             'lane_clearance_m': round(self.lane_clearance, 3) if math.isfinite(self.lane_clearance) else None,
             'wall_clearance_m': round(self.wall_clearance, 3) if math.isfinite(self.wall_clearance) else None,
             'flight_roof_clearance_m': {k: round(g, 3) for k, g in self.roof_clearance.items()},
             'warning_prop': self.traffic.warning_actor.type_id if self.traffic.warning_actor else None,
             'opposing_traffic_vehicles': len(self.traffic.oncoming),
             'opposing_moving_samples': moving_samples,
-            'queued_vehicles': len(self.traffic.queue) + 1,
-            'wall_blocker_y_range': [round(v, 3) for v in self.wall.blocker[2:4]],
-            'wall_gap_m': round(self.wall.gap, 3),
+            'queued_vehicles': len(self.traffic.queue) + 1 if self.wall else 0,
+            'wall_blocker_y_range': [round(v, 3) for v in self.wall.blocker[2:4]] if self.wall else None,
+            'wall_gap_m': round(self.wall.gap, 3) if self.wall else None,
             'collisions': len(episode_collisions),
         }
         if self.is_reference:
-            report['reference_validated'] = bool(
-                report['status'] == 'route_complete' and self.followed_seconds >= 6.0
-                and self.policy.yield_frames >= 13 and (self.flight.stop_wait_s or 0.0) >= WAIT_S
-                and self.max_height > 2.0 and self.max_roll > 70.0
-                and 0.18 < self.lane_clearance < math.inf and 0.045 <= self.wall_clearance < math.inf
-                and moving_samples > 0.90 * len(self.traffic.oncoming) * round(now / DT)
-                and self.wall.contact_samples and min(self.roof_clearance.values(), default=0.0) > 0.25
-            )
+            valid = (status == 'route_complete' and self.followed_seconds >= 6.0
+                     and (self.flight.stop_wait_s or 0.0) >= WAIT_S and self.max_height > 2.0
+                     and min(self.roof_clearance.values(), default=0.0) > 0.25)
+            if self.wall:
+                valid = (valid and self.policy.yield_frames >= 13 and self.max_roll > 70.0
+                         and 0.18 < self.lane_clearance < math.inf and 0.045 <= self.wall_clearance < math.inf
+                         and moving_samples > 0.90 * len(self.traffic.oncoming) * round(now / DT)
+                         and bool(self.wall.contact_samples))
+            else:
+                valid = valid and self.completed == [Maneuver.FLY_OVER.value] and CAR_MODEL in self.roof_clearance
+            report['reference_validated'] = valid
         else:
             report.update(completed_maneuvers=self.completed, rejected_requests=self.rejected)
         return report
@@ -568,7 +601,7 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
             if error is not None:
                 status, detail = error
                 break
-            if (tracker['s'] >= END_S and abs(y - RIGHT_LANE) < 0.35
+            if (tracker['s'] >= (END_S if self.wall else FLY_OVER_END_S) and abs(y - RIGHT_LANE) < 0.35
                     and self.phase in ('CRUISE', 'ROAD') and self.active_maneuver is None):
                 status = 'route_complete'
                 break
@@ -606,11 +639,15 @@ def parse_args():
                         help='Unused output directory for trajectory.csv and summary.json')
     parser.add_argument('--host', default='127.0.0.1', help='CARLA server host (default: 127.0.0.1)')
     parser.add_argument('--port', type=int, default=2000, help='CARLA RPC port (default: 2000)')
+    parser.add_argument('--map', metavar='NAME',
+                        help='Fly over a stopped car on this map (e.g. Town10HD_Opt). Omit for the Town03_Opt journey')
     parser.add_argument('--policy', metavar='MODULE:CALLABLE', help='Evaluate a Python policy on this route')
     parser.add_argument('--max-seconds', type=float, default=85.0, help='Simulation time limit (default: 85)')
     parser.add_argument('--no-warning', action='store_true', help='Disable the accident warning prop')
     parser.add_argument('--render', action='store_true', help='Enable rendering and follow ego with spectator')
     args = parser.parse_args()
+    if args.map is not None and (not args.map.strip() or '/' in args.map):
+        parser.error('--map requires a map name such as Town10HD_Opt')
     if not math.isfinite(args.max_seconds) or args.max_seconds < DT:
         parser.error(f'--max-seconds must be finite and at least {DT}')
     try:
@@ -623,14 +660,15 @@ def parse_args():
 
 
 def main():
-    """Run the continuous Town03 flying-vehicle policy example."""
+    """Run the selected flying-vehicle policy episode."""
     args, policy = parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     client = carla.Client(args.host, args.port)
     client.set_timeout(45.0)
-    world = client.get_world()
-    if world.get_map().name.rsplit('/', 1)[-1] != TOWN:
-        world = client.load_world(TOWN)
+    town = args.map or TOWN
+    world = client.load_world_if_different(town)
+    if world.get_map().name.rsplit('/', 1)[-1] != town:
+        raise RuntimeError(f'Failed to load {town}')
     original, settings = world.get_settings(), world.get_settings()
     settings.synchronous_mode = True
     settings.fixed_delta_seconds = DT
@@ -639,7 +677,7 @@ def main():
     settings.max_substeps = 4
     settings.no_rendering_mode = not args.render
 
-    scene = JourneyScenario(client, world, not args.no_warning, policy)
+    scene = JourneyScenario(client, world, not args.no_warning, policy, fly_over_only=args.map is not None)
     try:
         world.apply_settings(settings)
         scene.setup()
@@ -648,6 +686,8 @@ def main():
             writer.writerow('frame time_s actor_id phase s_m y_m z_m roll_deg speed_m_s'.split())
             report = scene.run(writer, args.max_seconds, render=args.render)
         report['policy'] = args.policy or 'reference'
+        report['map'] = town
+        report['scenario'] = 'fly_over' if args.map else 'journey'
         (args.output / 'summary.json').write_text(
             json.dumps(report, indent=2, allow_nan=False) + '\n', encoding='utf-8'
         )

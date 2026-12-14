@@ -86,7 +86,7 @@ def steer_control(route_yaw_deg, pose, lateral_error, speed, target_speed):
 
 
 class Road:
-    """Road-aligned coordinate frame anchored to a Town03 spawn point."""
+    """Local coordinates along and across a straight road."""
 
     def __init__(self, origin, rotation):
         self.origin = origin
@@ -103,6 +103,29 @@ class Road:
             raise RuntimeError('The Town03 route spawn is unavailable')
         road = cls(spawn.location, carla.Rotation(yaw=spawn.rotation.yaw))
         return road.shifted(s=start_offset) if start_offset else road
+
+    @classmethod
+    def find_straight_lane(cls, road_map, length):
+        """Find a level driving lane with room for the car at both ends."""
+        margin = 4
+        waypoints = sorted(road_map.generate_waypoints(5.0), key=lambda w: (w.road_id, w.lane_id, w.s))
+        for start in waypoints:
+            if start.is_junction or start.lane_width < 3.0:
+                continue
+            pose = start.transform
+            road = cls(pose.location, carla.Rotation(yaw=pose.rotation.yaw))
+            # The controller tracks a horizontal line, including during landing.
+            for distance in range(2, length + 2 * margin + 1, 2):
+                choices = start.next(distance)
+                if len(choices) != 1:
+                    break
+                point = choices[0]
+                if (point.is_junction or point.lane_type != carla.LaneType.Driving or point.lane_width < 3.0
+                        or point.transform.location.distance(road.place(distance)) > 0.10):
+                    break
+            else:
+                return cls(road.place(margin, z=0.3), road.rotation)
+        raise RuntimeError(f'No straight, level {length + 2 * margin} m driving lane found on {road_map.name}')
 
     def shifted(self, s=0.0, y=0.0):
         """Return a parallel Road frame with a shifted origin."""
