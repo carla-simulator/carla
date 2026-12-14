@@ -224,6 +224,7 @@
 
 #### Simulation and content
 
+* Fixed the landscape mesh filter keeping static meshes whose height variance met or exceeded `MaxZVariance`.
 * Fixed **procedural buildings skipping Blueprint pieces** when both static meshes and Blueprints are configured. Door and wall slots use the main geometry when their own lists are empty.
 * Fixed `LogCarla: Error: ... has no SM assigned to the ISM` being logged on every map load (#10411). An instanced static mesh component without a mesh has nothing to bound, and maps ship such components, so the bounding-box pass now skips it with a Verbose message instead of an error, before looking up the missing mesh.
 * Fixed **expected events being logged as errors and warnings**. A failed spawn, such as `try_spawn_actor` on an occupied spawn point, logged `LogCarla: Error: Actor not Spawned` besides the `Responding error: <reason>` line; only the latter is left, at `Log` level, and the client still gets the error. A map without its optional `Vehicles.json` catalog is logged at `Log` level instead of as a warning. `r.Streaming.PoolSize` and `r.Streaming.LimitPoolSizeToVRAM` moved from `[/Script/Engine.RendererSettings]` to `[SystemSettings]` in `DefaultEngine.ini`, with the same values, so the scalability groups' ignored attempts to change them are no longer logged as warnings at start-up. Removed `r.Vulkan.EnableDefragmentation=1`, which is not an engine setting (`r.Vulkan.EnableDefrag` is, and defaults to on).
