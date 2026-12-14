@@ -44,13 +44,13 @@ private:
   /// Target velocity map for individual vehicles, based on a desired velocity.
   AtomicMap<ActorId, float> exact_desired_speed;
   /// Global target velocity limit % difference.
-  float global_percentage_difference_from_limit = 0;
+  std::atomic<float> global_percentage_difference_from_limit{0.0f};
   /// Global lane offset
-  float global_lane_offset = 0;
+  std::atomic<float> global_lane_offset{0.0f};
   /// Per-vehicle enable flag for the large-vehicle wide-turn manoeuvre.
   AtomicMap<ActorId, bool> large_vehicle_wide_turn;
   /// Global enable flag for the large-vehicle wide-turn manoeuvre.
-  bool global_large_vehicle_wide_turn = true;
+  std::atomic<bool> global_large_vehicle_wide_turn{true};
   /// Map containing a set of actors to be ignored during collision detection.
   AtomicMap<ActorId, std::shared_ptr<AtomicActorSet>> ignore_collision;
   /// Map containing distance to leading vehicle command.
