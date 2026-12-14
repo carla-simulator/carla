@@ -316,7 +316,7 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
         self.traffic = _Traffic(world, self.road, warning_enabled, brake_at=9.0 if fly_over_only else 18.4)
         self.ego = self.flight = self.obstacle_box = None
         self.base_z = self.half_length = 0.0
-        self.sensors, self.collisions = [], []
+        self.collision_sensor, self.collisions = None, []
         self.last_lead_s = self.parked_since = self.active_maneuver = None
         self.phase = self.policy.phase if self.is_reference else 'ROAD'
         self.transitions = [(0.0, self.phase)]
@@ -350,10 +350,10 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
         self.traffic.freeze_and_add_props()
         self.world.tick()
         bp = self.world.get_blueprint_library().find('sensor.other.collision')
-        sensor = self.world.spawn_actor(bp, carla.Transform(), attach_to=self.ego)
-        self.traffic.actors.append(sensor)
-        self.sensors.append(sensor)
-        sensor.listen(lambda e: self.collisions.append((e.frame, e.other_actor.id, e.other_actor.type_id)))
+        self.collision_sensor = self.world.spawn_actor(bp, carla.Transform(), attach_to=self.ego)
+        self.traffic.actors.append(self.collision_sensor)
+        self.collision_sensor.listen(
+            lambda e: self.collisions.append((e.frame, e.other_actor.id, e.other_actor.type_id)))
         print(f'Route: lead stop {self.traffic.stop_s:.1f} m', flush=True)
 
     def _setup_wall(self):
@@ -374,26 +374,30 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
         print(f'Wall van {WALL_S:.1f} m, '
               f'wall gap {self.wall.gap:.2f} m, lean {self.wall.angle} deg', flush=True)
 
-    def _available_maneuvers(self, now, ego_snap, gaps, objects):
-        pose, velocity = ego_snap.get_transform(), ego_snap.get_velocity()
-        s, y = self.road.project(pose.location)
-        heading_err = abs(wrapped_degrees(pose.rotation.yaw - self.road.rotation.yaw))
-        upright = abs(pose.rotation.roll) < 8.0 and abs(pose.location.z - self.base_z) < 0.25
-        waiting = (upright and heading_err < 10.0 and abs(y - RIGHT_LANE) < 0.45
-                   and velocity.length() < 0.26 and abs(gaps[1]) < 0.15 and 3.1 < gaps[0] < 5.5)
-        self.parked_since = (self.parked_since if self.parked_since is not None else now) if waiting else None
+    def _available_maneuvers(self, obs, target):
+        heading_err = abs(wrapped_degrees(obs.ego.rotation.yaw - obs.route_yaw_deg))
+        upright = abs(obs.ego.rotation.roll) < 8.0 and abs(obs.ego.location.z - self.base_z) < 0.25
+        speed = obs.velocity.length()
+        waiting = (upright and heading_err < 10.0 and abs(obs.y_m - RIGHT_LANE) < 0.45
+                   and speed < 0.26 and abs(obs.lead_speed_mps) < 0.15 and 3.1 < obs.lead_gap_m < 5.5)
+        if not waiting:
+            self.parked_since = None
+        elif self.parked_since is None:
+            self.parked_since = obs.time_s
 
         ready = []
-        if (waiting and now - self.parked_since >= WAIT_S
-                and (self.wall is None or any(
-                    o.type_id.startswith('vehicle.') and o.left_y_m < 1.15 and o.right_y_m > -1.15
-                    and o.front_s_m >= s - 5.0 and o.rear_s_m <= gaps[3] for o in objects))
-                and not any(o.type_id.startswith('vehicle.') and o.left_y_m < RIGHT_LANE + 1.15
-                            and o.right_y_m > RIGHT_LANE - 1.15 and o.rear_s_m < gaps[3] + self.half_length + 0.25
-                            and o.front_s_m > gaps[3] - self.half_length - 0.25 for o in objects)):
-            ready.append(Maneuver.FLY_OVER)
-        if self.wall and upright and heading_err < 30.0 and velocity.length() < 0.18:
-            if 3.0 < gaps[2] < 4.6 and 5.3 < y < 7.5:
+        if waiting and obs.time_s - self.parked_since >= WAIT_S:
+            vehicles = [o for o in obs.objects if o.type_id.startswith('vehicle.')]
+            adjacent_blocked = any(o.left_y_m < 1.15 and o.right_y_m > -1.15
+                                   and o.front_s_m >= obs.s_m - 5.0 and o.rear_s_m <= target for o in vehicles)
+            margin = self.half_length + 0.25
+            landing_clear = not any(o.left_y_m < RIGHT_LANE + 1.15 and o.right_y_m > RIGHT_LANE - 1.15
+                                    and o.rear_s_m < target + margin and o.front_s_m > target - margin
+                                    for o in vehicles)
+            if (self.wall is None or adjacent_blocked) and landing_clear:
+                ready.append(Maneuver.FLY_OVER)
+        if self.wall and upright and heading_err < 30.0 and speed < 0.18:
+            if 3.0 < obs.wall_blocker_gap_m < 4.6 and 5.3 < obs.y_m < 7.5:
                 ready.append(Maneuver.WALL_PASS)
         return tuple(ready)
 
@@ -403,31 +407,33 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
         self.last_lead_s = lead_s
         return speed
 
+    def _traffic_geometry(self, s):
+        actors = [a for a in self.traffic.actors
+                  if a.id != self.ego.id and a.type_id.startswith(('vehicle.', 'static.prop.'))]
+        boxes = {a.id: self.road.box(a) for a in actors}
+        blockers = [boxes[a.id] for a in self.traffic.case_blockers]
+        target = max(b[1] for b in blockers) + self.half_length + LANDING_MARGIN_M
+        lead_gap = boxes[self.traffic.lead.id][0] - s - self.half_length
+        objects = tuple(RoadObject(a.id, a.type_id, *boxes[a.id][:4]) for a in actors)
+        return objects, lead_gap, target, max(b[-1] for b in blockers)
+
     def _observe(self, now, snapshot, ego_snap):
         pose, velocity = ego_snap.get_transform(), ego_snap.get_velocity()
         s, y = self.road.project(pose.location)
-        lead_speed = self._lead_speed()
-        blockers = [self.road.box(a) for a in self.traffic.case_blockers]
-        target = max(b[1] for b in blockers) + self.half_length + LANDING_MARGIN_M
-        lead_gap = self.road.box(self.traffic.lead)[0] - s - self.half_length
+        speed = dot(velocity, self.road.forward)
+        objects, lead_gap, target, roof = self._traffic_geometry(s)
         wall_gap = self.wall.blocker[0] - s - self.half_length if self.wall else None
-        objects = tuple(
-            RoadObject(a.id, a.type_id, *self.road.box(a)[:4])
-            for a in self.traffic.actors
-            if a.id != self.ego.id and a.type_id.startswith(('vehicle.', 'static.prop.'))
-        )
-        ready = ()
-        if self.active_maneuver is None:
-            ready = self._available_maneuvers(now, ego_snap, (lead_gap, lead_speed, wall_gap, target), objects)
-            if (0.0 < lead_gap < 16.0 and lead_speed > 0.5
-                    and dot(velocity, self.road.forward) > 0.7 and abs(y - RIGHT_LANE) < 0.45):
-                self.followed_seconds += DT
-        return Observation(
+        obs = Observation(
             snapshot.frame, now, DT, pose, velocity, ego_snap.get_angular_velocity(),
-            s, y, dot(velocity, self.road.forward), self.road.rotation.yaw, RIGHT_LANE,
-            lead_gap, lead_speed, wall_gap, self.wall.lane_y if self.wall else None,
-            self.wall.gap if self.wall else None, ready, self.active_maneuver, objects,
-        ), target, max(b[-1] for b in blockers)
+            s, y, speed, self.road.rotation.yaw, RIGHT_LANE,
+            lead_gap, self._lead_speed(), wall_gap, self.wall.lane_y if self.wall else None,
+            self.wall.gap if self.wall else None, (), self.active_maneuver, objects,
+        )
+        if self.active_maneuver is None:
+            obs = obs._replace(available_maneuvers=self._available_maneuvers(obs, target))
+            if 0.0 < lead_gap < 16.0 and obs.lead_speed_mps > 0.5 and speed > 0.7 and abs(y - RIGHT_LANE) < 0.45:
+                self.followed_seconds += DT
+        return obs, target, roof
 
     def _policy_step(self, now, snapshot, ego_snap):
         obs, target, roof = self._observe(now, snapshot, ego_snap)
@@ -520,7 +526,7 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
             'stopped_lead_wait_s': None if self.flight.stop_wait_s is None else round(self.flight.stop_wait_s, 2),
             'peak_height_m': round(self.max_height, 3),
             'max_roll_deg': round(self.max_roll, 2),
-            'wall_contact_frames': len(self.wall.contact_samples) if self.wall else 0,
+            'wall_contact_frames': self.wall.contact_frames if self.wall else 0,
             'lane_clearance_m': round(self.lane_clearance, 3) if math.isfinite(self.lane_clearance) else None,
             'wall_clearance_m': round(self.wall_clearance, 3) if math.isfinite(self.wall_clearance) else None,
             'flight_roof_clearance_m': {k: round(g, 3) for k, g in self.roof_clearance.items()},
@@ -540,7 +546,7 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
                 valid = (valid and self.policy.yield_frames >= 13 and self.max_roll > 70.0
                          and 0.18 < self.lane_clearance < math.inf and 0.045 <= self.wall_clearance < math.inf
                          and moving_samples > 0.90 * len(self.traffic.oncoming) * round(now / DT)
-                         and bool(self.wall.contact_samples))
+                         and self.wall.contact_frames > 0)
             else:
                 valid = valid and self.completed == [Maneuver.FLY_OVER.value] and CAR_MODEL in self.roof_clearance
             report['reference_validated'] = valid
@@ -548,15 +554,17 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
             report.update(completed_maneuvers=self.completed, rejected_requests=self.rejected)
         return report
 
+    def _apply_batch(self, commands):
+        for response in self.client.apply_batch_sync(commands, False):
+            if response.error:
+                raise RuntimeError(response.error)
+
     def _step_tick(self, now, tracker, render):
         snapshot = self.world.get_snapshot()
-        if snapshot.find(self.ego.id) is None:
+        actor = snapshot.find(self.ego.id)
+        if actor is None:
             raise RuntimeError('Ego disappeared mid-episode')
-        batch = self.client.apply_batch_sync(
-            self._policy_step(now, snapshot, snapshot.find(self.ego.id)) + self.traffic.step(now), False
-        )
-        if any(r.error for r in batch):
-            raise RuntimeError(next(r.error for r in batch if r.error))
+        self._apply_batch(self._policy_step(now, snapshot, actor) + self.traffic.step(now))
 
         frame = self.world.tick()
         snapshot = self.world.get_snapshot()
@@ -591,7 +599,8 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
         status, detail = 'timeout', None
         logged, now, frame = 0, 0.0, 0
 
-        for _ in range(math.ceil(max_seconds / DT)):
+        # Avoid an extra tick when division rounds just above an integer.
+        for _ in range(math.ceil(math.nextafter(max_seconds / DT, 0.0))):
             now = self.world.get_snapshot().timestamp.elapsed_seconds - start
             frame, y, error, row = self._step_tick(now, tracker, render)
             writer.writerow(row)
@@ -612,13 +621,14 @@ class JourneyScenario:  # pylint: disable=too-many-instance-attributes
 
     def close(self):
         """Stop sensors and destroy every actor spawned by the scenario."""
-        for sensor in self.sensors:
-            sensor.stop()
-        if self.traffic.actors:
-            destroy = [carla.command.DestroyActor(a.id) for a in reversed(self.traffic.actors)]
-            self.client.apply_batch_sync(destroy, False)
-            if self.world.get_settings().synchronous_mode:
-                self.world.tick()
+        try:
+            if self.collision_sensor is not None:
+                self.collision_sensor.stop()
+        finally:
+            if self.traffic.actors:
+                self._apply_batch([carla.command.DestroyActor(a.id) for a in reversed(self.traffic.actors)])
+                if self.world.get_settings().synchronous_mode:
+                    self.world.tick()
 
 
 def load_policy(spec):
@@ -651,7 +661,7 @@ def parse_args():
     if not math.isfinite(args.max_seconds) or args.max_seconds < DT:
         parser.error(f'--max-seconds must be finite and at least {DT}')
     try:
-        policy = load_policy(args.policy) if args.policy else None
+        policy = load_policy(args.policy) if args.policy is not None else None
     except (ValueError, ImportError, AttributeError) as error:
         parser.error(f'cannot load policy {args.policy}: {error}')
     if any((args.output / f).exists() for f in ('trajectory.csv', 'summary.json')):

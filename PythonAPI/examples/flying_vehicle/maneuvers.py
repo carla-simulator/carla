@@ -237,7 +237,7 @@ class WallPassController:  # pylint: disable=too-many-instance-attributes
         self.gap = 0.0
         self.angle = 0
         self.phase = 'IDLE'
-        self.contact_samples = []
+        self.contact_frames = 0
         self._fit = {}
         self._lean = {}
 
@@ -330,7 +330,7 @@ class WallPassController:  # pylint: disable=too-many-instance-attributes
         road_gaps = [z + self._wheel_edges(w, angle)[2] - self.edge_z for w in self._fit['left']]
         if not all(-0.02 <= gap <= 0.04 for gap in wall_gaps + road_gaps):
             raise WallContactError(f'Split tire contact lost: wall={wall_gaps} ground={road_gaps}')
-        self.contact_samples.append((max(wall_gaps), max(road_gaps)))
+        self.contact_frames += 1
 
     def begin(self, now, pose):
         """Pause wheel physics and begin leaning the vehicle toward the wall."""
