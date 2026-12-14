@@ -136,7 +136,7 @@ void UCarlaLargeMapConvertCommandlet::PerformAdditionalWorldCleanup(UWorld* Worl
       ToDiscard.Add(Object);
     }
     return true;
-  }, false);
+  }, EGetObjectsFlags::None);
 
   for (UObject* Object : ToDiscard)
   {

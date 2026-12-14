@@ -935,7 +935,7 @@ void UCustomTerrainPhysicsComponent::UpdateTexture()
     region.Height = Texture->GetSizeY();
 
     FTexture2DResource* resource = (FTexture2DResource*)Texture->GetResource();
-    RHIUpdateTexture2D(
+    InRHICmdList.UpdateTexture2D(
         resource->GetTexture2DRHI(), 0, region, region.Width * sizeof(uint8_t), &NewData[0]); 
   });
 }
@@ -1029,7 +1029,7 @@ void UCustomTerrainPhysicsComponent::UpdateLargeTexture()
     region.Height = Texture->GetSizeY();
 
     FTexture2DResource* resource = (FTexture2DResource*)Texture->GetResource();
-    RHIUpdateTexture2D(
+    InRHICmdList.UpdateTexture2D(
         resource->GetTexture2DRHI(), 0, region, region.Width * sizeof(uint8_t), &NewData[0]); 
   });
 }

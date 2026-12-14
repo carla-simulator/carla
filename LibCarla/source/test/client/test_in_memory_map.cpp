@@ -14,13 +14,20 @@
 
 #include <carla/Memory.h>
 #include <carla/client/Map.h>
+#include <carla/trafficmanager/CachedSimpleWaypoint.h>
 #include <carla/trafficmanager/InMemoryMap.h>
 #include <carla/trafficmanager/SimpleWaypoint.h>
 
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <vector>
 
+using carla::traffic_manager::CachedSimpleWaypoint;
 using carla::traffic_manager::InMemoryMap;
 using carla::traffic_manager::SimpleWaypoint;
 
@@ -89,4 +96,51 @@ TEST(InMemoryMap, frees_its_waypoints_when_destroyed) {
   }
   EXPECT_EQ(alive, 0u) << alive << " of " << waypoints.size()
                        << " waypoints outlived their InMemoryMap";
+}
+
+TEST(InMemoryMap, frees_the_waypoints_of_a_rejected_cache) {
+  auto world_map = carla::MakeShared<carla::client::Map>("two_lanes", TwoLaneRoad());
+
+  // Cook a cache and point its last previous-waypoint link at a missing waypoint, so Load() rejects it midway.
+  const auto path = std::filesystem::temp_directory_path() /
+      ("carla_test_rejected_cache_" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".bin");
+  InMemoryMap::Cook(world_map, path.string());
+  std::vector<uint8_t> content;
+  {
+    std::ifstream file(path, std::ios::binary);
+    content.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+  }
+  std::filesystem::remove(path);
+  ASSERT_GE(content.size(), sizeof(uint32_t));
+
+  uint32_t total = 0u;
+  std::memcpy(&total, content.data(), sizeof(total));
+  unsigned long pos = sizeof(total);
+  unsigned long dangling_link = 0u;
+  for (uint32_t i = 0u; i < total; ++i) {
+    const unsigned long start = pos;
+    CachedSimpleWaypoint record;
+    record.Read(content, pos);
+    ASSERT_LE(pos, content.size());
+    if (!record.previous_waypoints.empty()) {
+      // id, road, section, lane and s; the next list; the previous list.
+      dangling_link = start + 24u + 2u + 8u * record.next_waypoints.size() +
+          2u + 8u * (record.previous_waypoints.size() - 1u);
+    }
+  }
+  ASSERT_GT(dangling_link, 0u);
+  const uint64_t missing_id = 0xDEADBEEFDEADBEEFull;
+  std::memcpy(&content[dangling_link], &missing_id, sizeof(missing_id));
+
+  std::weak_ptr<const carla::client::Map> map_alive = world_map;
+  {
+    InMemoryMap local_map(world_map);
+    ASSERT_FALSE(local_map.Load(content));
+    EXPECT_TRUE(local_map.GetDenseTopology().empty());
+  }
+
+  // Waypoints hold the map, so it is freed only if none outlived the rejected load.
+  world_map.reset();
+  EXPECT_TRUE(map_alive.expired())
+      << "waypoints of the rejected cache outlived their InMemoryMap";
 }

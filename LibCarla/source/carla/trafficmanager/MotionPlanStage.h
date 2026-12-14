@@ -55,8 +55,6 @@ private:
   std::unordered_map<ActorId, RecoveryState> recovery_state;
   ControlFrame &output_array;
   cc::Timestamp current_timestamp;
-  UniformPRNG &random_device;
-  const LocalMapPtr &local_map;
   std::unordered_map<ActorId, std::pair<float, bool>> &large_vehicles;
 
   std::pair<bool, float> CollisionHandling(const CollisionHazardData &collision_hazard,
@@ -107,8 +105,6 @@ public:
                   const CollisionFrame &collision_frame,
                   const TLFrame &tl_frame,
                   ControlFrame &output_array,
-                  UniformPRNG &random_device,
-                  const LocalMapPtr &local_map,
                   std::unordered_map<ActorId, std::pair<float, bool>> &large_vehicles);
 
   /// Pins one frame for the whole cycle; reading it per vehicle lets a frame

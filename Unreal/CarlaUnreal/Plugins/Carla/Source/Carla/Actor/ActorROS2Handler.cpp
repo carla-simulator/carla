@@ -54,7 +54,7 @@ void ActorROS2Handler::operator()(carla::ros2::VehicleAccelerationControl &Sourc
   if (!IsValid(Vehicle)) return;
 
   // /control/command/control_cmd: use acceleration [m/s^2] + steering for acceleration control
-  Vehicle->ApplyVehicleAccelerationControl(Source.acceleration, Source.steer, Source.steer_speed);
+  Vehicle->ApplyVehicleAccelerationControl(Source.acceleration, Source.steer, Source.steer_speed, EVehicleInputPriority::User);
 }
 
 void ActorROS2Handler::operator()(carla::ros2::MessageControl Message)

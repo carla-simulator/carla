@@ -150,15 +150,20 @@ void UMeshToLandscapeUtil::FilterStaticMeshComponentsByVariance(
 			continue;
 		}
 		const FStaticMeshLODResources& LOD = SM->GetLODForExport(0);
+		const int32 VertexCount = LOD.GetNumVertices();
+		if (VertexCount < 2)
+		{
+			++i;
+			continue;
+		}
 		FStaticMeshLODResourcesMeshAdapter Adapter(&LOD);
-		int32 VertexCount = LOD.GetNumVertices();
 		double M, M2;
 		M = M2 = 0.0;
 		for (int32 j = 0; j != VertexCount; ++j)
 		{
 			double Z = Adapter.GetVertex(j).Z;
 			double D = Z - M;
-			M = std::fma(D, 1.0 / (double)j, M);
+			M = std::fma(D, 1.0 / (j + 1), M);
 			double D2 = Z - M;
 			M2 = std::fma(D, D2, M2);
 		}
@@ -399,8 +404,8 @@ ALandscape* UMeshToLandscapeUtil::ConvertMeshesToLandscape(
 				}
 				else
 				{
-					int32 Index = PRNG.RandRange(0, (int32)RingSampleCount - 1);
-					FVector3d Offset = FVector3d(OffsetRing[Index], 0.0);
+					int32 RingIndex = PRNG.RandRange(0, (int32)RingSampleCount - 1);
+					FVector3d Offset = FVector3d(OffsetRing[RingIndex], 0.0);
 					Offset *= PRNG.FRandRange(0.0, MaxOffsetRadius);
 					Begin = Begin0 + Offset;
 					End = End0 + Offset;

@@ -70,8 +70,6 @@ public:
 
   CarlaDVSCameraPublisher(const CarlaDVSCameraPublisher &) = delete;
   CarlaDVSCameraPublisher &operator=(const CarlaDVSCameraPublisher &) = delete;
-  CarlaDVSCameraPublisher(CarlaDVSCameraPublisher &&) noexcept = default;
-  CarlaDVSCameraPublisher &operator=(CarlaDVSCameraPublisher &&) noexcept = default;
 
   bool Publish() override;
 

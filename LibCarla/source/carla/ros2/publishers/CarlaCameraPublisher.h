@@ -32,8 +32,6 @@ public:
 
   CarlaCameraPublisher(const CarlaCameraPublisher &) = delete;
   CarlaCameraPublisher &operator=(const CarlaCameraPublisher &) = delete;
-  CarlaCameraPublisher(CarlaCameraPublisher &&) noexcept = default;
-  CarlaCameraPublisher &operator=(CarlaCameraPublisher &&) noexcept = default;
 
   bool Publish() override;
 

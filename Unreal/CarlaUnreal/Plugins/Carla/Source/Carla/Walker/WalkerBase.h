@@ -138,4 +138,6 @@ private:
   void TryKillFromVehicle(AActor *OtherActor);
 
   FTimerHandle VehicleSensorTimer;
+
+  uint64 LastVehicleSensorFrame = MAX_uint64;
 };

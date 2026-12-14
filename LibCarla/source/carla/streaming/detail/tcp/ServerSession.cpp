@@ -52,7 +52,7 @@ namespace tcp {
 
     StartTimer();
     auto self = shared_from_this(); // To keep myself alive.
-    boost::asio::post(_strand, [=]() {
+    boost::asio::post(_strand, [=, this]() {
 
       auto handle_query = [this, self, callback=std::move(on_opened)](
           const boost::system::error_code &ec,
