@@ -13,6 +13,7 @@
 #include "carla/trafficmanager/Constants.h"
 #include "carla/trafficmanager/LocalizationUtils.h"
 #include "carla/trafficmanager/SimpleWaypoint.h"
+#include "carla/trafficmanager/TrafficManagerGeometry.h"
 
 #include "carla/trafficmanager/ALSM.h"
 
@@ -358,9 +359,9 @@ void ALSM::UpdateUnregisteredActorsData() {
       // Identify occupied waypoints.
       cg::Vector3D extent = vehicle_ptr->GetBoundingBox().extent;
       cg::Vector3D heading_vector = vehicle_ptr->GetTransform().GetForwardVector();
-      std::vector<cg::Location> corners = {actor_location + cg::Location(extent.x * heading_vector),
-                                           actor_location,
-                                           actor_location + cg::Location(-extent.x * heading_vector)};
+      // The centre and the box corners: a vehicle whose side reaches into the
+      // next lane is a collision candidate there too.
+      std::vector<cg::Location> corners = GetOccupancyProbes(actor_location, heading_vector, extent);
       for (cg::Location &vertex: corners) {
         SimpleWaypointPtr nearest_waypoint = local_map->GetWaypoint(vertex);
         if (nearest_waypoint != nullptr) {

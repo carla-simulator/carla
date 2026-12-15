@@ -113,5 +113,14 @@ using Buffer = std::deque<SimpleWaypointPtr>;
     float longitudinal_window,
     const std::vector<std::pair<cg::Location, float>> &neighbours);
 
+/// Points whose nearest waypoints place a vehicle that Traffic Manager does
+/// not control in the geodesic grids: its centre and the four corners of its
+/// bounding box (half sizes `extent`). A vehicle whose side reaches into the
+/// next lane then is a collision candidate in both lanes.
+[[nodiscard]] std::vector<cg::Location> GetOccupancyProbes(
+    cg::Location location,
+    cg::Vector3D heading,
+    cg::Vector3D extent);
+
 }  // namespace traffic_manager
 }  // namespace carla
