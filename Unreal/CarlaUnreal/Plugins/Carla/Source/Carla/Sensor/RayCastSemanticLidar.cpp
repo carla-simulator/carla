@@ -308,7 +308,7 @@ void ARayCastSemanticLidar::ComputeRawDetection(const FHitResult& HitInfo, const
 }
 
 
-void ARayCastSemanticLidar::ApplyChannelFiringPattern(uint32 Channels, uint32 PointsPerChannel)
+void ARayCastSemanticLidar::ApplyChannelFiringPattern(uint32 Channels, uint32 MaxPointsPerChannel)
 {
   if (Description.ChannelAzimuthDivisors.IsEmpty())
   {
@@ -322,7 +322,7 @@ void ARayCastSemanticLidar::ApplyChannelFiringPattern(uint32 Channels, uint32 Po
       continue;
     }
     std::vector<bool> &Condition = RayPreprocessCondition[Channel];
-    for (uint32 Point = 0u; Point < PointsPerChannel; ++Point)
+    for (uint32 Point = 0u; Point < MaxPointsPerChannel; ++Point)
     {
       if (Point % Divisor != 0u)
       {

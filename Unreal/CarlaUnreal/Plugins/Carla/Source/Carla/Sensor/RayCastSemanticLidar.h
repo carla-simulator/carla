@@ -90,7 +90,7 @@ protected:
   }
 
   /// Drops the rays of channels that fire only at every N-th scan azimuth.
-  void ApplyChannelFiringPattern(uint32 Channels, uint32 PointsPerChannel);
+  void ApplyChannelFiringPattern(uint32 Channels, uint32 MaxPointsPerChannel);
 
   /// End point of one laser: ShootLaser's direction, at Range (cm).
   FVector ComputeLaserEnd(const float VerticalAngle, const float HorizontalAngle,
