@@ -4,7 +4,7 @@
 # This work is licensed under the terms of the MIT license.
 # For a copy, see <https://opensource.org/licenses/MIT>.
 
-from . import SyncSmokeTest
+"""Smoke tests of the GNSS satellite model and the World GNSS API."""
 
 import datetime
 import math
@@ -12,6 +12,8 @@ import os
 import queue
 
 import carla
+
+from . import SyncSmokeTest
 
 NAV = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), '..', '..', 'examples', 'gnss', 'data',
@@ -27,6 +29,7 @@ class TestGnssSatellites(SyncSmokeTest):
         self.actors = []
 
     def tearDown(self):
+        """Destroys the sensors and clears the episode's satellites."""
         for actor in self.actors:
             actor.stop()
             actor.destroy()
@@ -35,6 +38,7 @@ class TestGnssSatellites(SyncSmokeTest):
         super().tearDown()
 
     def spawn_gnss(self, location, **attributes):
+        """Spawns a GNSS sensor at `location` and returns the queue of its measurements."""
         blueprint = self.world.get_blueprint_library().find('sensor.other.gnss')
         for key, value in attributes.items():
             blueprint.set_attribute(key, str(value))
@@ -45,6 +49,7 @@ class TestGnssSatellites(SyncSmokeTest):
         return measurements
 
     def measure(self, measurements, ticks=5):
+        """Ticks `ticks` times and returns the measurement of the last frame."""
         frame = None
         for _ in range(ticks):
             frame = self.world.tick()
@@ -59,6 +64,7 @@ class TestGnssSatellites(SyncSmokeTest):
         return location + carla.Location(z=300.0)
 
     def test_world_api(self):
+        """Loads, lists and dates the satellites; a missing file raises."""
         records = self.world.load_gnss_ephemeris(NAV)
         self.assertEqual(records, 130)
         self.world.set_gnss_epoch(EPOCH)
@@ -70,6 +76,7 @@ class TestGnssSatellites(SyncSmokeTest):
             self.world.load_gnss_ephemeris('/nonexistent/navigation.rnx')
 
     def test_open_sky_fix(self):
+        """In the open sky every satellite is in sight and the fix is within 10 m."""
         self.world.load_gnss_ephemeris(NAV)
         self.world.set_gnss_epoch(EPOCH)
         location = self.sky_location()
@@ -90,6 +97,7 @@ class TestGnssSatellites(SyncSmokeTest):
         self.assertGreater(data.position_covariance[0], 0.0)
 
     def test_too_few_satellites_no_fix(self):
+        """Two satellites give no fix and a NaN position."""
         self.world.set_gnss_satellites([
             carla.GnssSatellite('X01', azimuth=90.0, elevation=60.0),
             carla.GnssSatellite('X02', azimuth=0.0, elevation=70.0)])
@@ -99,6 +107,7 @@ class TestGnssSatellites(SyncSmokeTest):
         self.assertEqual(sorted(s.id for s in data.satellites), ['X01', 'X02'])
 
     def test_noise_model_unchanged(self):
+        """The noise model ignores the satellites and reports the true position."""
         self.world.load_gnss_ephemeris(NAV)
         location = self.sky_location()
         data = self.measure(self.spawn_gnss(location))

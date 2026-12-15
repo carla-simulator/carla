@@ -76,14 +76,18 @@ def local_axes(world_map, location):
     return east, north
 
 
+def satellite_direction(sat, axes):
+    """CARLA world direction towards `sat`, from its azimuth and elevation."""
+    east, north = axes
+    az, el = math.radians(sat.azimuth), math.radians(sat.elevation)
+    e, n, u = math.cos(el) * math.sin(az), math.cos(el) * math.cos(az), math.sin(el)
+    return carla.Location(x=e * east[0] + n * north[0], y=e * east[1] + n * north[1], z=u)
+
+
 def draw_satellites(world, location, measurement, axes, life):
     """One line per satellite, coloured by signal status."""
-    east, north = axes
     for sat in measurement.satellites:
-        az, el = math.radians(sat.azimuth), math.radians(sat.elevation)
-        e, n, u = math.cos(el) * math.sin(az), math.cos(el) * math.cos(az), math.sin(el)
-        direction = carla.Location(x=e * east[0] + n * north[0],
-                                   y=e * east[1] + n * north[1], z=u)
+        direction = satellite_direction(sat, axes)
         length = 40.0 / max(math.hypot(direction.x, direction.y, direction.z), 1e-6)
         tip = location + direction * length
         color = STATUS_COLORS[sat.status]
@@ -116,6 +120,7 @@ def find_or_spawn_vehicle(world, client, args, cleanup):
 
 
 def load_direct_satellites(path):
+    """Satellites placed directly, from a JSON file (see satellites_example.json)."""
     with open(path, 'r', encoding='utf-8') as stream:
         entries = json.load(stream)['satellites']
     satellites = []
@@ -129,6 +134,7 @@ def load_direct_satellites(path):
 
 
 def build_parser():
+    """The command line options."""
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n', maxsplit=1)[0])
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=2000)
@@ -150,13 +156,87 @@ def build_parser():
     return parser
 
 
+def set_up_satellites(world, args):
+    """Loads the ephemeris and the direct satellites, and dates the simulation time 0."""
+    if not args.no_nav:
+        records = world.load_gnss_ephemeris(args.nav)
+        print(f'loaded {records} broadcast ephemerides')
+    world.set_gnss_satellites(load_direct_satellites(args.satellites) if args.satellites else [])
+    # UTC now = epoch + elapsed simulation time.
+    now = datetime.datetime.fromisoformat(args.time.rstrip('Zz'))
+    elapsed = world.get_snapshot().timestamp.elapsed_seconds
+    world.set_gnss_epoch(now - datetime.timedelta(seconds=elapsed))
+    print('GNSS epoch', world.get_gnss_epoch(), 'UTC')
+
+
+def spawn_receiver(world, vehicle, args):
+    """A satellite-model GNSS sensor on the roof of `vehicle`."""
+    box = vehicle.bounding_box
+    blueprint = world.get_blueprint_library().find('sensor.other.gnss')
+    blueprint.set_attribute('gnss_model', 'satellites')
+    blueprint.set_attribute('nlos_model', args.nlos_model)
+    blueprint.set_attribute('elevation_mask', str(args.elevation_mask))
+    blueprint.set_attribute('noise_seed', str(args.seed))
+    mount = carla.Transform(carla.Location(
+        x=box.location.x, z=box.location.z + box.extent.z + 0.1))
+    return world.spawn_actor(blueprint, mount, attach_to=vehicle)
+
+
+CSV_HEADER = ['frame', 'time', 'fix', 'latitude', 'longitude', 'altitude',
+              'east_error', 'north_error', 'hdop', 'sigma_east', 'sigma_north',
+              'los', 'attenuated', 'reflected', 'blocked', 'used']
+
+
+def report(measurement, truth, writer):
+    """Prints one line for `measurement` and, with a `writer`, writes its CSV row."""
+    counts = {status: 0 for status in STATUS_COLORS}
+    for sat in measurement.satellites:
+        counts[sat.status] += 1
+    used = sum(1 for sat in measurement.satellites if sat.used)
+    fix = measurement.fix_status == carla.GnssFixStatus.Fix
+    east, north = horizontal_error(measurement, truth) if fix else (math.nan, math.nan)
+    print(f'frame {measurement.frame:6d}  {"FIX  " if fix else "NOFIX"}  '
+          f'LOS {counts[carla.GnssSignalStatus.LineOfSight]:2d}  '
+          f'att {counts[carla.GnssSignalStatus.Attenuated]:2d}  '
+          f'refl {counts[carla.GnssSignalStatus.Reflected]:2d}  '
+          f'blk {counts[carla.GnssSignalStatus.Blocked]:2d}  used {used:2d}  '
+          f'err E {east:6.2f} N {north:6.2f} m  hdop {measurement.hdop:5.2f}')
+    if writer:
+        cov = measurement.position_covariance
+        writer.writerow([
+            measurement.frame, f'{measurement.timestamp:.3f}', int(fix),
+            measurement.latitude, measurement.longitude, measurement.altitude,
+            east, north, measurement.hdop, math.sqrt(cov[0]), math.sqrt(cov[4]),
+            counts[carla.GnssSignalStatus.LineOfSight],
+            counts[carla.GnssSignalStatus.Attenuated],
+            counts[carla.GnssSignalStatus.Reflected],
+            counts[carla.GnssSignalStatus.Blocked], used])
+
+
+def run(world, sensor, args, writer):
+    """Ticks `args.frames` times and reports every measurement of `sensor`."""
+    world_map = world.get_map()
+    latest = {}
+    sensor.listen(lambda data: latest.__setitem__(data.frame, data))
+    for _ in range(args.frames):
+        frame = world.tick()
+        measurement = latest.pop(frame, None)
+        if measurement is None:
+            continue
+        location = measurement.transform.location
+        report(measurement, world_map.transform_to_geolocation(location), writer)
+        if args.draw_rays:
+            draw_satellites(world, location, measurement, local_axes(world_map, location),
+                            life=args.delta * 1.5)
+
+
 def main():
+    """Runs the receiver, then restores the world's settings."""
     args = build_parser().parse_args()
     random.seed(args.seed)
     client = carla.Client(args.host, args.port)
     client.set_timeout(args.timeout)
     world = client.get_world()
-    world_map = world.get_map()
 
     original = world.get_settings()
     settings = world.get_settings()
@@ -167,76 +247,19 @@ def main():
     traffic_manager.set_synchronous_mode(True)
 
     cleanup = []
-    writer = None
-    stream = None
     try:
-        if not args.no_nav:
-            records = world.load_gnss_ephemeris(args.nav)
-            print(f'loaded {records} broadcast ephemerides')
-        world.set_gnss_satellites(load_direct_satellites(args.satellites) if args.satellites else [])
-        # UTC now = epoch + elapsed simulation time.
-        now = datetime.datetime.fromisoformat(args.time.rstrip('Zz'))
-        elapsed = world.get_snapshot().timestamp.elapsed_seconds
-        world.set_gnss_epoch(now - datetime.timedelta(seconds=elapsed))
-        print('GNSS epoch', world.get_gnss_epoch(), 'UTC')
-
+        set_up_satellites(world, args)
         vehicle = find_or_spawn_vehicle(world, client, args, cleanup)
-        box = vehicle.bounding_box
-        blueprint = world.get_blueprint_library().find('sensor.other.gnss')
-        blueprint.set_attribute('gnss_model', 'satellites')
-        blueprint.set_attribute('nlos_model', args.nlos_model)
-        blueprint.set_attribute('elevation_mask', str(args.elevation_mask))
-        blueprint.set_attribute('noise_seed', str(args.seed))
-        mount = carla.Transform(carla.Location(
-            x=box.location.x, z=box.location.z + box.extent.z + 0.1))
-        sensor = world.spawn_actor(blueprint, mount, attach_to=vehicle)
+        sensor = spawn_receiver(world, vehicle, args)
         cleanup.append(sensor)
-
-        latest = {}
-        sensor.listen(lambda data: latest.__setitem__(data.frame, data))
-
         if args.csv:
-            stream = open(args.csv, 'w', newline='', encoding='utf-8')
-            writer = csv.writer(stream)
-            writer.writerow(['frame', 'time', 'fix', 'latitude', 'longitude', 'altitude',
-                             'east_error', 'north_error', 'hdop', 'sigma_east', 'sigma_north',
-                             'los', 'attenuated', 'reflected', 'blocked', 'used'])
-
-        for _ in range(args.frames):
-            frame = world.tick()
-            measurement = latest.pop(frame, None)
-            if measurement is None:
-                continue
-            truth = world_map.transform_to_geolocation(measurement.transform.location)
-            counts = {status: 0 for status in STATUS_COLORS}
-            for sat in measurement.satellites:
-                counts[sat.status] += 1
-            used = sum(1 for sat in measurement.satellites if sat.used)
-            fix = measurement.fix_status == carla.GnssFixStatus.Fix
-            east, north = horizontal_error(measurement, truth) if fix else (math.nan, math.nan)
-            cov = measurement.position_covariance
-            print(f'frame {frame:6d}  {"FIX  " if fix else "NOFIX"}  '
-                  f'LOS {counts[carla.GnssSignalStatus.LineOfSight]:2d}  '
-                  f'att {counts[carla.GnssSignalStatus.Attenuated]:2d}  '
-                  f'refl {counts[carla.GnssSignalStatus.Reflected]:2d}  '
-                  f'blk {counts[carla.GnssSignalStatus.Blocked]:2d}  used {used:2d}  '
-                  f'err E {east:6.2f} N {north:6.2f} m  hdop {measurement.hdop:5.2f}')
-            if writer:
-                writer.writerow([
-                    frame, f'{measurement.timestamp:.3f}', int(fix),
-                    measurement.latitude, measurement.longitude, measurement.altitude,
-                    east, north, measurement.hdop, math.sqrt(cov[0]), math.sqrt(cov[4]),
-                    counts[carla.GnssSignalStatus.LineOfSight],
-                    counts[carla.GnssSignalStatus.Attenuated],
-                    counts[carla.GnssSignalStatus.Reflected],
-                    counts[carla.GnssSignalStatus.Blocked], used])
-            if args.draw_rays:
-                location = measurement.transform.location
-                draw_satellites(world, location, measurement, local_axes(world_map, location),
-                                life=args.delta * 1.5)
+            with open(args.csv, 'w', newline='', encoding='utf-8') as stream:
+                writer = csv.writer(stream)
+                writer.writerow(CSV_HEADER)
+                run(world, sensor, args, writer)
+        else:
+            run(world, sensor, args, None)
     finally:
-        if stream:
-            stream.close()
         for actor in reversed(cleanup):
             if isinstance(actor, carla.Sensor):
                 actor.stop()
