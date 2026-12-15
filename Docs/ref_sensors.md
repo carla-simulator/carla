@@ -338,6 +338,7 @@ The rotation of the LIDAR can be tuned to cover a specific angle on every simula
 | `azimuth_direction` | str   | counterclockwise | Direction, seen from above, in which the `azimuth` field of the ROS 2 extended (Autoware XYZIRCAEDT) point cloud grows: `counterclockwise` or `clockwise`. Zero is the sensor's forward axis. All LiDAR blueprints accept these three attributes. |
 | `azimuth_range_start` | float | -180.0 | Start, in degrees, of the interval that `azimuth` is reported in. |
 | `azimuth_range_end` | float | 180.0 | End, in degrees, of that interval. It must be 360 degrees after `azimuth_range_start`, otherwise both keep their defaults. The defaults give `atan2(y, x)` in the ROS frame. Autoware's LiDAR drivers report `clockwise` in [0, 360). |
+| `ray_backend` | str | chaos | Engine that traces the rays: `chaos` (one physics scene query per ray) or `embree` (an Intel Embree copy of the same collision geometry, several times faster with the same points; experimental). The Embree copy is built when the first LiDAR asks for it, which takes about half a second on Town10HD, and is kept up to date every tick while a LiDAR uses it. Builds without Embree use `chaos`. |
 
 
 
@@ -428,6 +429,7 @@ delivers the same data as one listened to from the start.
 | `azimuth_direction` | str | counterclockwise | Same as for `sensor.lidar.ray_cast`. Applies to ROS 2 layouts with an `azimuth` field; this sensor's current ROS 2 layout has none, so it is accepted for consistency and has no effect yet. |
 | `azimuth_range_start` | float | -180.0 | Same as for `sensor.lidar.ray_cast` (see `azimuth_direction`). |
 | `azimuth_range_end` | float | 180.0 | Same as for `sensor.lidar.ray_cast` (see `azimuth_direction`). |
+| `ray_backend` | str | chaos | Same as for `sensor.lidar.ray_cast`. |
 
 #### Output attributes
 
@@ -925,6 +927,7 @@ __2.__ Run the simulation using `python3 PythonAPI/util/config.py --fps 10`.
 | `azimuth_direction` | str | counterclockwise | Same as for `sensor.lidar.ray_cast`. Applies to ROS 2 layouts with an `azimuth` field; this sensor's current ROS 2 layout has none, so it is accepted for consistency and has no effect yet. |
 | `azimuth_range_start` | float | -180.0 | Same as for `sensor.lidar.ray_cast` (see `azimuth_direction`). |
 | `azimuth_range_end` | float | 180.0 | Same as for `sensor.lidar.ray_cast` (see `azimuth_direction`). |
+| `ray_backend` | str | chaos | Same as for `sensor.lidar.ray_cast`. |
 
 
 
