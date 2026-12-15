@@ -437,8 +437,8 @@ carla_string_option (
 
 carla_string_option (
   CARLA_RECAST_TAG
-  "Target recastnavigation git tag."
-  carla
+  "Target recastnavigation branch (carla-ue58: walkers die only on contact, see the guard in Dependencies.cmake)."
+  carla-ue58
 )
 
 # ==== RPCLIB ====

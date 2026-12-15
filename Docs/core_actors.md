@@ -388,6 +388,8 @@ ai_controller.stop()
 
 A walker driven by an AI controller keeps its collision, so ray-cast sensors (LiDAR, radar) and `world.cast_ray()` detect it. `stop()` gives the walker its movement back, so it obeys `apply_control()` again.
 
+A walker dies when a vehicle moving at 0.5 m/s or more reaches it; the vehicle's collision sensor reports the walker. On maps where the client runs the navigation, a vehicle slower than 2 m/s, or a parked one, pushes the walker out of its way instead. Once a walker is dead its controller no longer moves it; `stop()` and `destroy()` the controller as usual.
+
 When a walker reaches the target location, they will automatically walk to another random point. If the target point is not reachable, walkers will go to the closest point from their current location.
 
 `PythonAPI/examples/generate_traffic.py` uses batches to spawn a crowd of walkers and set them wandering.

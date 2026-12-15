@@ -50,6 +50,7 @@ namespace nav {
     carla::rpc::ActorId id;
     carla::geom::Transform transform;
     carla::geom::BoundingBox bounding;
+    float speed = 0.0f;
   };
 
   /// Manage the pedestrians navigation, using the Recast & Detour library for low level calculations.

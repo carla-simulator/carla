@@ -428,3 +428,16 @@ if (BUILD_LIBCARLA_TESTS)
 endif ()
 
 carla_dependencies_make_available ()
+
+# An old build directory keeps CARLA_RECAST_TAG=carla in its cache, or an older carla-ue58 download.
+if (DEFINED recastnavigation_SOURCE_DIR)
+  file (READ "${recastnavigation_SOURCE_DIR}/DetourCrowd/Source/DetourCrowd.cpp" CARLA_DETOUR_CROWD_SOURCE)
+  string (FIND "${CARLA_DETOUR_CROWD_SOURCE}" "ag->dead = true;" CARLA_DETOUR_CROWD_KILLS)
+  string (FIND "${CARLA_DETOUR_CROWD_SOURCE}" "pushWeight" CARLA_DETOUR_CROWD_PUSH)
+  if (NOT CARLA_DETOUR_CROWD_KILLS EQUAL -1 OR CARLA_DETOUR_CROWD_PUSH EQUAL -1)
+    message (FATAL_ERROR
+      "recastnavigation at ${recastnavigation_SOURCE_DIR} is not the current carla-ue58 branch (its crowd kills walkers or lacks pushWeight). "
+      "Reconfigure with -DCARLA_RECAST_TAG=carla-ue58 (cached: ${CARLA_RECAST_TAG}), and without "
+      "FETCHCONTENT_SOURCE_DIR_RECASTNAVIGATION unless it points at a carla-ue58 checkout.")
+  endif ()
+endif ()
