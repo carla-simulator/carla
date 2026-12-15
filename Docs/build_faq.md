@@ -211,6 +211,22 @@ GitHub Discussions</a>
 
 <!-- ======================================================================= -->
 
+###### CARLA server SIGABRTs at startup on Linux with an AMD GPU (RADV).
+
+> The server aborts within seconds of launch, before port 2000 opens, with an error like:
+>
+>      ACO ERROR:
+>          In file ../src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp
+>          Unimplemented intrinsic instr: @store_deref (...)
+>      Signal 6 caught.
+>
+> UE 5.8 compiles the shader of its ShaderPrint debug facility into SPIR-V that stores to an image object, which the Vulkan specification forbids. RADV (the Vulkan driver for AMD) rejects the invalid module, so the pipeline creation fails and the server aborts. NVIDIA's SPIR-V compiler tolerates the invalid module, which is why NVIDIA machines are unaffected. See [issue #10348](https://github.com/carla-simulator/carla/issues/10348) and the engine fix [CarlaUnreal/UnrealEngine#70](https://github.com/CarlaUnreal/UnrealEngine/pull/70), merged into `ue58-dev-carla` on 2026-12-01 (commit `30a95581f`).
+>
+> * From a source build: pull `ue58-dev-carla` in the engine directory and rebuild the engine, then rebuild CARLA. The fix changes engine shaders, and those are compiled when the engine builds, so pulling without rebuilding does not help.
+> * From a package: the shaders are compiled when the package is built, so a package built before the fix cannot be patched locally. Use a source build until a package built with the fixed engine is released.
+
+<!-- ======================================================================= -->
+
 ###### ImportError: DLL load failed while importing libcarla: %1 is not a valid Win32 app.
 
 > A 32-bit Python version is creating conflicts when trying to run a script. Uninstall it and leave only the 64-bit Python 3.

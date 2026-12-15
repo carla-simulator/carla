@@ -94,7 +94,7 @@ on every re-configure or they revert to the default.**
 | `CARLA_LAUNCH_ARGS` | `-log` | semicolon-separated, passed to the editor by `launch` |
 | `CARLA_MAPS_TO_COOK` | *(empty = all)* | **`+`-separated package paths** |
 | `CARLA_DLSS_SDK_PATH` | `$DLSS_SDK` → `~/SDKs/DLSS` | `disabled` builds without DLSS |
-| `LIBCARLA_IMAGE_SUPPORTED_FORMATS` | `"png"` | `png;jpeg;tiff` |
+| `LIBCARLA_IMAGE_SUPPORTED_FORMATS` | `"png;jpeg;tiff;bmp;tga;pnm"` | the formats `Image.save_to_disk` can write; `jpeg` and `tiff` fetch libjpeg-turbo and libtiff |
 | `PREFER_CLONE` | OFF | clone dependencies instead of downloading archives |
 | `CARLA_UNREAL_CONTENT_PREFER_CLONE` | OFF | "extremely discouraged" per the option's own doc |
 | `VERBOSE_CONFIGURE` | OFF | |

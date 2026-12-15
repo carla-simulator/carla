@@ -35,7 +35,7 @@ namespace ImageUtil
 
 
 
-  // Callback for the FColor async image reading functions below.
+  // Callback for the FColor async image reading functions below; the view is only valid during the call.
   using ReadImageDataAsyncCallbackFColor = std::function<
     bool(
       TArrayView<const FColor>, // Source image data as FColor array.

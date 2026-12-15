@@ -81,6 +81,12 @@ python3 ../query-recording/scripts/query.py info --file /tmp/run.log
 A valid log shows a frame count and a duration. Zero frames means nothing ran
 between start and stop, or the path was wrong.
 
+### Then: sensors on a replayed car
+
+To replay the clip with cameras or a sensor rig on a replayed car, go
+straight to replay-recording `capture` (its Example 3):
+`python3 ../replay-recording/scripts/replay.py capture --file /tmp/run.log --follow <id> --type camera.rgb,camera.semantic_segmentation --seconds 5 --out ./capture`.
+
 ## Examples
 
 **Example 1: capture a traffic run**

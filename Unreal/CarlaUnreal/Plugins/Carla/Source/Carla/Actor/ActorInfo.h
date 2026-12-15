@@ -26,7 +26,7 @@ public:
 
   carla::rpc::Actor SerializedData;
 
-  /// @todo To be used solely by the FWorldObserver.
+  /// @todo To be used solely by the FWholeSnapshotBuilder.
   mutable FVector Velocity = FVector::ZeroVector;
 
 };

@@ -8,6 +8,7 @@
 
 #include <carla/MsgPackAdaptors.h>
 #include <carla/rpc/Actor.h>
+#include <carla/rpc/EpisodeSettings.h>
 #include <carla/rpc/Response.h>
 
 #include <thread>
@@ -146,4 +147,20 @@ TEST(msgpack, optional) {
   result = mp::UnPack<decltype(var)>(mp::Pack(var));
   ASSERT_TRUE(result.has_value());
   ASSERT_EQ(*result, 42.0f);
+}
+
+TEST(msgpack, episode_settings_snapshot_builder) {
+  using mp = carla::MsgPack;
+  ASSERT_EQ(EpisodeSettings{}.snapshot_builder, SnapshotBuilderType::Delta);
+  ASSERT_EQ(EpisodeSettings(true, false).snapshot_builder, SnapshotBuilderType::Delta);
+  for (const auto type : {SnapshotBuilderType::Whole, SnapshotBuilderType::Delta}) {
+    EpisodeSettings settings(true, false, 0.05);
+    settings.snapshot_builder = type;
+    const auto copy = mp::UnPack<EpisodeSettings>(mp::Pack(settings));
+    ASSERT_EQ(copy.snapshot_builder, type);
+    ASSERT_TRUE(copy == settings);
+  }
+  EpisodeSettings whole;
+  whole.snapshot_builder = SnapshotBuilderType::Whole;
+  ASSERT_TRUE(whole != EpisodeSettings{});
 }

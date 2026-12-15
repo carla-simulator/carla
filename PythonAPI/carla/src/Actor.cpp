@@ -73,6 +73,22 @@ static void ApplyTexture(
     "Invalid texture passed to apply_texture. Expected either a TextureColor or TextureFloatColor.");
 }
 
+static auto GetTriggerVolumes(const cc::TrafficSign &self) {
+  boost::python::list result;
+  for (const auto &bb : self.GetTriggerVolumes()) {
+    result.append(bb);
+  }
+  return result;
+}
+
+static auto GetCheckVolumes(const cc::TrafficSign &self) {
+  boost::python::list result;
+  for (const auto &bb : self.GetCheckVolumes()) {
+    result.append(bb);
+  }
+  return result;
+}
+
 static auto GetLightBoxes(const cc::TrafficLight &self) {
   boost::python::list result;
   for (const auto &bb : self.GetLightBoxes()) {
@@ -88,7 +104,6 @@ void export_actor() {
   enum_<cr::ActorState>("ActorState")
     .value("Invalid", cr::ActorState::Invalid)
     .value("Active", cr::ActorState::Active)
-    .value("Dormant", cr::ActorState::Dormant)
   ;
 
   class_<std::vector<int>>("VectorOfInts")
@@ -104,7 +119,6 @@ void export_actor() {
       .add_property("semantic_tags", &GetSemanticTags)
       .add_property("actor_state", CALL_WITHOUT_GIL(cc::Actor, GetActorState))
       .add_property("is_alive", CALL_WITHOUT_GIL(cc::Actor, IsAlive))
-      .add_property("is_dormant", CALL_WITHOUT_GIL(cc::Actor, IsDormant))
       .add_property("is_active", CALL_WITHOUT_GIL(cc::Actor, IsActive))
       .add_property("attributes", +[] (const cc::Actor &self) {
         boost::python::dict attribute_dict;
@@ -183,14 +197,9 @@ void export_actor() {
     .value("FR", cr::VehicleDoor::FR)
     .value("RL", cr::VehicleDoor::RL)
     .value("RR", cr::VehicleDoor::RR)
+    .value("Hood", cr::VehicleDoor::Hood)
+    .value("Trunk", cr::VehicleDoor::Trunk)
     .value("All", cr::VehicleDoor::All)
-  ;
-
-  enum_<cr::VehicleFailureState>("VehicleFailureState")
-    .value("NONE", cr::VehicleFailureState::None)
-    .value("Rollover", cr::VehicleFailureState::Rollover)
-    .value("Engine", cr::VehicleFailureState::Engine)
-    .value("TirePuncture", cr::VehicleFailureState::TirePuncture)
   ;
 
   class_<cc::Vehicle, bases<cc::Actor>, boost::noncopyable, std::shared_ptr<cc::Vehicle>>("Vehicle",
@@ -201,6 +210,7 @@ void export_actor() {
       .def("set_light_state", &cc::Vehicle::SetLightState, (arg("light_state")))
       .def("open_door", &cc::Vehicle::OpenDoor, (arg("door_idx")))
       .def("close_door", &cc::Vehicle::CloseDoor, (arg("door_idx")))
+      .def("is_door_open", &cc::Vehicle::IsDoorOpen, (arg("door_idx")))
       .def("set_wheel_steer_direction", &cc::Vehicle::SetWheelSteerDirection, (arg("wheel_location")), (arg("angle_in_deg")))
       .def("get_wheel_steer_angle", &cc::Vehicle::GetWheelSteerAngle, (arg("wheel_location")))
       .def("set_wheel_pitch_angle", &cc::Vehicle::SetWheelPitchAngle, (arg("wheel_location")), (arg("angle_in_deg")))
@@ -223,7 +233,6 @@ void export_actor() {
       .def("enable_carsim", &cc::Vehicle::EnableCarSim, (arg("simfile_path") = ""))
       .def("use_carsim_road", &cc::Vehicle::UseCarSimRoad, (arg("enabled")))
       .def("enable_chrono_physics", &cc::Vehicle::EnableChronoPhysics, (arg("max_substeps")=30, arg("max_substep_delta_time")=0.002, arg("vehicle_json")="", arg("powertrain_json")="", arg("tire_json")="", arg("base_json_path")=""))
-      .def("get_failure_state", &cc::Vehicle::GetFailureState)
       .def("get_vehicle_bone_world_transforms", CALL_RETURNING_LIST(cc::Vehicle, GetVehicleBoneWorldTransforms))
       .def(self_ns::str(self_ns::self))
   ;
@@ -251,7 +260,14 @@ void export_actor() {
   class_<cc::TrafficSign, bases<cc::Actor>, boost::noncopyable, std::shared_ptr<cc::TrafficSign>>(
       "TrafficSign",
       no_init)
-      .add_property("trigger_volume", CALL_RETURNING_COPY(cc::TrafficSign, GetTriggerVolume))
+      // Deprecated: only the first box, while OpenDRIVE signals have one per lane.
+      .add_property("trigger_volume", +[](const cc::TrafficSign &self) {
+          PyErr_WarnEx(PyExc_DeprecationWarning,
+              "trigger_volume is deprecated, use get_trigger_volumes() instead", 1);
+          return self.GetTriggerVolume();
+        })
+      .def("get_trigger_volumes", &GetTriggerVolumes)
+      .def("get_check_volumes", &GetCheckVolumes)
       .def("get_stop_waypoints", CALL_RETURNING_LIST(cc::TrafficSign, GetStopWaypoints))
       .def("get_affected_lane_waypoints", CALL_RETURNING_LIST(cc::TrafficSign, GetAffectedLaneWaypoints))
       .def("get_opendrive_id", &cc::TrafficSign::GetSignId)

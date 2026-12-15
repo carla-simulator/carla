@@ -15,7 +15,7 @@
 # UE4 server); pass an absolute path to
 # control where it goes. On a remote server the file is on that machine, not here.
 
-set -euo pipefail
+# Sets no shell options: this file is sourced.
 
 # Paths the install skills recorded, for keys with no value yet; an exported
 # variable still wins. See Skills/_common/env_common.sh.

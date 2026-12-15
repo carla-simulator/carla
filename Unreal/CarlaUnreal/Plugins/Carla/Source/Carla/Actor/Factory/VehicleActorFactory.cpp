@@ -304,6 +304,6 @@ void AVehicleActorFactory::LoadVehicleParametersArrayFromFile(const FString& Fil
   }
   else 
   {
-    UE_LOG(LogCarla, Warning, TEXT("Additional file not found: %s"), *FilePath);
+    UE_LOG(LogCarla, Log, TEXT("Optional file not found: %s"), *FilePath);
   }
 }

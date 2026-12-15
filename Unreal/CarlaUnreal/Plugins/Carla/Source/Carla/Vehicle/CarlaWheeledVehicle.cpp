@@ -88,6 +88,9 @@ void ACarlaWheeledVehicle::BeginPlay()
 {
   Super::BeginPlay();
 
+  // Moving the mesh already updates its overlaps; skip the anim pass repeat.
+  GetMesh()->bUpdateOverlapsOnAnimationFinalize = false;
+
   ActivateVehicleLightComponents();
 
   UDefaultMovementComponent::CreateDefaultMovementComponent(this);
@@ -268,7 +271,7 @@ void ACarlaWheeledVehicle::ActivateVehicleLightComponents()
   {
     const FString ClassName = GetClass()->GetName();
     bHasSavedVehicleLightDefault = ULightDefaultsJsonUtils::LoadVehicleLightDefault(
-        ClassName, SavedVehicleLightIntensity, SavedVehicleLightGroupIntensity);
+        ClassName, SavedVehicleLightIntensity, SavedVehicleSirenIntensity, SavedVehicleLightGroupIntensity);
   }
   ApplyVehicleLightDefaultsForCurrentState();
 }
@@ -294,7 +297,8 @@ void ACarlaWheeledVehicle::ApplyVehicleLightDefaultsForCurrentState()
   TMap<FString, float> MaterialGroupValue;
   for (const TPair<FString, bool>& Pair : GroupOn)
   {
-    MaterialGroupValue.Add(Pair.Key, Pair.Value ? SavedVehicleLightIntensity : 0.0f);
+    const float OnValue = Pair.Key == TEXT("Special1") ? SavedVehicleSirenIntensity : SavedVehicleLightIntensity;
+    MaterialGroupValue.Add(Pair.Key, Pair.Value ? OnValue : 0.0f);
   }
 
   ULightDefaultsJsonUtils::ApplyVehicleLightsRuntimeState(
@@ -609,12 +613,6 @@ void ACarlaWheeledVehicle::DrawFoliageBoundingBox() const
 
 FBoxSphereBounds ACarlaWheeledVehicle::GetBoxSphereBounds() const
 {
-  ALargeMapManager* LargeMap = UCarlaStatics::GetLargeMapManager(GetWorld());
-  if (LargeMap)
-  {
-    FTransform GlobalTransform = LargeMap->LocalToGlobalTransform(GetActorTransform());
-    return VehicleBounds->CalcBounds(GlobalTransform);
-  }
   return VehicleBounds->CalcBounds(GetActorTransform());
 }
 
@@ -906,9 +904,14 @@ FVehiclePhysicsControl ACarlaWheeledVehicle::GetVehiclePhysicsControl() const
     Out.MaxBrakeTorque = In.MaxBrakeTorque;
     Out.MaxHandBrakeTorque = In.MaxHandBrakeTorque;
     Out.WheelIndex = In.WheelIndex;
-    Out.Location = In.Location;
-    Out.OldLocation = In.OldLocation;
-    Out.Velocity = In.Velocity;
+    // UChaosVehicleWheel's Location, OldLocation and Velocity are PhysX
+    // leftovers that Chaos never updates, so they are always zero.
+    // The wheel centre moves with the vehicle body: its velocity is the body's at that point (vehicles do not tick, so nothing is cached).
+    Out.Location = GetWheelWorldLocation(i);
+    const FBodyInstance *RootBody = GetMesh()->GetBodyInstance();
+    Out.Velocity = RootBody != nullptr && RootBody->IsValidBodyInstance() ?
+        RootBody->GetUnrealWorldVelocityAtPoint(Out.Location) : FVector::ZeroVector;
+    Out.OldLocation = Out.Location - Out.Velocity * GetWorld()->GetDeltaSeconds();
     // If some of the wheels use Spherecast, it will be used for everyone
     // if we call ApplyPhisicsControl() as it has no sense to have it only for one.
     if (In.SweepShape == ESweepShape::Spherecast)
@@ -1090,23 +1093,33 @@ void ACarlaWheeledVehicle::SetCenterOfMass(UChaosWheeledVehicleMovementComponent
 
 void ACarlaWheeledVehicle::ApplyVehicleControl(const FVehicleControl& Control, EVehicleInputPriority Priority)
 {
+  if (InputControl.Priority > Priority)
+  {
+    return;
+  }
+
   if (bAckermannControlActive) {
     AckermannController.Reset();
   }
   bAckermannControlActive = false;
+  AccelerationControl->Deactivate();
 
-  if (InputControl.Priority <= Priority)
-  {
-    InputControl.Control = Control;
-    InputControl.Priority = Priority;
-  }
+  InputControl.Control = Control;
+  InputControl.Priority = Priority;
 }
 
 void ACarlaWheeledVehicle::ApplyVehicleAckermannControl(const FVehicleAckermannControl& AckermannControl, EVehicleInputPriority Priority)
 {
+  if (InputControl.Priority > Priority)
+  {
+    return;
+  }
+
+  AccelerationControl->Deactivate();
   bAckermannControlActive = true;
   LastAppliedAckermannControl = AckermannControl;
   AckermannController.SetTargetPoint(AckermannControl);
+  InputControl.Priority = Priority;
 }
 
 void ACarlaWheeledVehicle::ActivateVelocityControl(const FVector& Velocity)
@@ -1129,8 +1142,13 @@ void ACarlaWheeledVehicle::DeactivateAccelerationControl()
   AccelerationControl->Deactivate();
 }
 
-void ACarlaWheeledVehicle::ApplyVehicleAccelerationControl(float LongitudinalAccelerationMps2, float Steer, float SteerSpeed)
+void ACarlaWheeledVehicle::ApplyVehicleAccelerationControl(float LongitudinalAccelerationMps2, float Steer, float SteerSpeed, EVehicleInputPriority Priority)
 {
+  if (InputControl.Priority > Priority)
+  {
+    return;
+  }
+
   if (bAckermannControlActive)
   {
     AckermannController.Reset();
@@ -1143,7 +1161,7 @@ void ACarlaWheeledVehicle::ApplyVehicleAccelerationControl(float LongitudinalAcc
   AccelerationControl->Activate(AccelerationCmps2);
 
   InputControl.Control.Steer = Steer;
-  InputControl.Priority = EVehicleInputPriority::User;
+  InputControl.Priority = Priority;
 }
 
 FVehicleTelemetryData ACarlaWheeledVehicle::GetVehicleTelemetryData() const
@@ -1247,11 +1265,6 @@ void ACarlaWheeledVehicle::SetVehicleLightState(const FVehicleLightState& LightS
     // reapply the Light Defaults saved values after it so ours win.
     ApplyVehicleLightDefaultsForCurrentState();
   }
-}
-
-void ACarlaWheeledVehicle::SetFailureState(const carla::rpc::VehicleFailureState& InFailureState)
-{
-  FailureState = InFailureState;
 }
 
 void ACarlaWheeledVehicle::SetCarlaMovementComponent(UBaseCarlaMovementComponent* NewBaseMovementComponent)
@@ -1390,6 +1403,26 @@ FWheelAnimationData ACarlaWheeledVehicle::GetDrawnWheelPose(int32 WheelIndex) co
     return *Pose;
   }
   return GetWheelPose(WheelIndex);
+}
+
+FVector ACarlaWheeledVehicle::GetWheelWorldLocation(int32 WheelIndex) const
+{
+  const UChaosWheeledVehicleMovementComponent *Movement = GetChaosWheeledVehicleMovementComponent();
+  const UChaosVehicleWheel *Wheel = GetWheelDefaults(WheelIndex);
+  if (Movement == nullptr || Wheel == nullptr)
+  {
+    return GetActorLocation();
+  }
+  // The resting position Chaos gives the wheel (GetWheelRestingPosition, which
+  // is protected), relative to the root body, plus the drawn suspension travel.
+  const FChaosWheelSetup &WheelSetup = Movement->WheelSetups[WheelIndex];
+  const FVector Local =
+      Movement->LocateBoneOffset(WheelSetup.BoneName, Wheel->Offset + WheelSetup.AdditionalOffset) +
+      GetWheelPose(WheelIndex).LocOffset;
+  const FBodyInstance *RootBody = GetMesh()->GetBodyInstance();
+  const FTransform RootBodyTransform = RootBody != nullptr && RootBody->IsValidBodyInstance() ?
+      RootBody->GetUnrealWorldTransform() : GetMesh()->GetComponentTransform();
+  return RootBodyTransform.TransformPosition(Local);
 }
 
 TArray<FWheelAnimationData> ACarlaWheeledVehicle::GetWheelPoses() const
@@ -1621,6 +1654,13 @@ void ACarlaWheeledVehicle::SetSimulatePhysics(bool enabled) {
 
 void ACarlaWheeledVehicle::ResetConstraints()
 {
+  // Rebuilding the constraints must not change which doors are open: physics
+  // control and physics toggles (the replayer's among them) call this. A
+  // Multi-GPU mirror's doors are posed from the primary instead, next frame.
+  const uint8 OpenDoors = OpenDoorMask;
+  const UCarlaEpisode *Episode = UCarlaStatics::GetCurrentEpisode(GetWorld());
+  const bool bReopen = (Episode == nullptr) || Episode->bIsPrimaryServer;
+  TGuardValue<bool> NoRecording(bResettingDoorConstraints, true);
   for (int i = 0; i < ConstraintsComponents.Num(); i++)
   {
     OpenDoorPhys(EVehicleDoor(i));
@@ -1628,6 +1668,13 @@ void ACarlaWheeledVehicle::ResetConstraints()
   for (int i = 0; i < ConstraintsComponents.Num(); i++)
   {
     CloseDoorPhys(EVehicleDoor(i));
+  }
+  for (int i = 0; bReopen && (i < ConstraintsComponents.Num()); i++)
+  {
+    if ((OpenDoors & (1u << i)) != 0u)
+    {
+      OpenDoorPhys(EVehicleDoor(i));
+    }
   }
 }
 
@@ -1726,6 +1773,7 @@ void ACarlaWheeledVehicle::OpenDoorPhys(const EVehicleDoor DoorIdx)
     (*CollisionDisable)->InitComponentConstraint();
   }
 
+  OpenDoorMask |= static_cast<uint8>(1u << static_cast<int>(DoorIdx));
   RecordDoorChange(DoorIdx, true);
 }
 
@@ -1747,6 +1795,7 @@ void ACarlaWheeledVehicle::CloseDoorPhys(const EVehicleDoor DoorIdx)
   DoorComponent->SetWorldTransform(DoorInitialTransform);
   DoorComponent->AttachToComponent(
     GetMesh(), FAttachmentTransformRules(EAttachmentRule::KeepWorld, true));
+  OpenDoorMask &= static_cast<uint8>(~(1u << static_cast<int>(DoorIdx)));
   RecordDoorChange(DoorIdx, false);
 }
 
@@ -1768,6 +1817,14 @@ TArray<TPair<int32, FTransform>> ACarlaWheeledVehicle::GetOpenDoorPoses() const
 
 void ACarlaWheeledVehicle::SetMirroredDoorPoses(const TArray<TPair<int32, FTransform>> &OpenDoors)
 {
+  OpenDoorMask = 0u;
+  for (const TPair<int32, FTransform> &Open : OpenDoors)
+  {
+    if ((Open.Key >= 0) && (Open.Key < 8))
+    {
+      OpenDoorMask |= static_cast<uint8>(1u << Open.Key);
+    }
+  }
   const FTransform ActorTransform = GetActorTransform();
   for (int32 i = 0; i < ConstraintsComponents.Num(); ++i)
   {
@@ -1802,58 +1859,15 @@ void ACarlaWheeledVehicle::SetMirroredDoorPoses(const TArray<TPair<int32, FTrans
 
 void ACarlaWheeledVehicle::RecordDoorChange(const EVehicleDoor DoorIdx, bool bIsOpen)
 {
+  if (bResettingDoorConstraints)
+  {
+    return;
+  }
   auto* Recorder = UCarlaStatics::GetRecorder(GetWorld());
   if (Recorder && Recorder->IsEnabled())
   {
     Recorder->AddVehicleDoor(*this, DoorIdx, bIsOpen);
   }
-}
-
-void ACarlaWheeledVehicle::ApplyRolloverBehavior()
-{
-  auto roll = GetVehicleTransform().Rotator().Roll;
-
-  // The angular velocity reduction is applied in 4 stages, to improve its smoothness.
-  // Case 4 starts the timer to set the rollover flag, so users are notified.
-  switch (RolloverBehaviorTracker) {
-  case 0: CheckRollover(roll, std::make_pair(130.0, 230.0));      break;
-  case 1: CheckRollover(roll, std::make_pair(140.0, 220.0));      break;
-  case 2: CheckRollover(roll, std::make_pair(150.0, 210.0));      break;
-  case 3: CheckRollover(roll, std::make_pair(160.0, 200.0));      break;
-  case 4:
-    GetWorld()->GetTimerManager().SetTimer(TimerHandler, this, &ACarlaWheeledVehicle::SetRolloverFlag, RolloverFlagTime);
-    RolloverBehaviorTracker += 1;
-    break;
-  case 5: break;
-  default:
-    RolloverBehaviorTracker = 5;
-  }
-
-  // In case the vehicle recovers, reset the rollover tracker
-  if (RolloverBehaviorTracker > 0 && -30 < roll && roll < 30) {
-    RolloverBehaviorTracker = 0;
-    FailureState = carla::rpc::VehicleFailureState::None;
-  }
-}
-
-void ACarlaWheeledVehicle::CheckRollover(const float roll, const std::pair<float, float> threshold_roll) {
-  if (threshold_roll.first < roll && roll < threshold_roll.second) {
-    auto Root = Cast<UPrimitiveComponent>(GetRootComponent());
-    auto AngularVelocity = Root->GetPhysicsAngularVelocityInDegrees();
-    Root->SetPhysicsAngularVelocityInDegrees((1 - RolloverBehaviorForce) * AngularVelocity);
-    RolloverBehaviorTracker += 1;
-  }
-}
-
-void ACarlaWheeledVehicle::SetRolloverFlag() {
-  // Make sure the vehicle hasn't recovered since the timer started
-  if (RolloverBehaviorTracker >= 4) {
-    FailureState = carla::rpc::VehicleFailureState::Rollover;
-  }
-}
-
-carla::rpc::VehicleFailureState ACarlaWheeledVehicle::GetFailureState() const {
-  return FailureState;
 }
 
 void ACarlaWheeledVehicle::AddReferenceToManager()

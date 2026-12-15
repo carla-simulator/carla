@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
-# Shared configuration load for every skill's env.sh. Sourced right after
-# `set -euo pipefail`, before the skill resolves anything itself.
+# Shared configuration load for every skill's env.sh, sourced before the skill
+# resolves anything itself.
+#
+# Neither this file nor any env.sh sets shell options. They are sourced, so an
+# option set here would stay set in the caller's shell: `set -e` would end a
+# terminal, or an agent's shell, at its next failing command, and override the
+# options of scripts that source env.sh (most use `set -uo pipefail` so that one
+# failed check does not stop the rest). Every variable reference here has a
+# default, `${VAR:-}`, so it also works under the caller's `set -u`.
 #
 # A newcomer cannot supply paths when registering the MCP server: the paths do
 # not exist yet, and the skill that creates them runs later. So the install

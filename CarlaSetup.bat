@@ -105,7 +105,7 @@ if exist "%CARLA_UNREAL_ENGINE_PATH%" (
     echo Could not find CARLA Unreal Engine, downloading...
     pushd ..
     git clone ^
-        -b ue58-dev-carla ^
+        --single-branch --depth 1 -b ue58-dev-carla ^
         https://github.com/CarlaUnreal/UnrealEngine.git ^
         UnrealEngine5_carla || exit /b
     pushd UnrealEngine5_carla

@@ -7,6 +7,8 @@
 #pragma once
 
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include <carla/geom/Mesh.h>
@@ -115,16 +117,8 @@ namespace geom {
       std::vector<std::unique_ptr<Mesh>>& inout,
       std::vector<std::string>& outinfo ) const;
 
-    // Generate for NOT center line AKA All lines but the one which id 0
-    void GenerateLaneMarksForNotCenterLine(
-      const road::LaneSection& lane_section,
-      const road::Lane& lane,
-      std::vector<std::unique_ptr<Mesh>>& inout,
-      std::vector<std::string>& outinfo ) const;
-
-    // Generate marks ONLY for line with ID 0
-    void GenerateLaneMarksForCenterLine(
-      const road::Road& road,
+    // Generate the marks of one lane: on its outer border, or on the reference line for lane 0
+    void GenerateLaneMarksForLane(
       const road::LaneSection& lane_section,
       const road::Lane& lane,
       std::vector<std::unique_ptr<Mesh>>& inout,
@@ -150,13 +144,11 @@ namespace geom {
 
   private:
 
-    // Calculate the points on both sides of the lane mark for the specified s_current
-    std::pair<geom::Vector3D, geom::Vector3D> ComputeEdgesForLanemark(
+    // Point on the border a lane's mark sits on, and the unit vector to the right of the road
+    std::optional<std::pair<geom::Vector3D, geom::Vector3D>> ComputeLaneMarkBorder(
       const road::LaneSection& lane_section,
       const road::Lane& lane,
-      const double s_current,
-      const double lanemark_width,
-      const float extra_width) const;
+      const double s) const;
 
   };
 

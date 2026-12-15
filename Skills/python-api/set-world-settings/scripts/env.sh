@@ -11,7 +11,7 @@
 #   TM_PORT        Traffic Manager port to keep in sync (default 8000)
 #   PYTHON         interpreter whose python3 imports carla (default python3)
 
-set -euo pipefail
+# Sets no shell options: this file is sourced.
 
 # Paths the install skills recorded, for keys with no value yet; an exported
 # variable still wins. See Skills/_common/env_common.sh.

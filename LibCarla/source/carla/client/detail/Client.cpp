@@ -376,6 +376,11 @@ namespace detail {
     return _pimpl->CallAndWait<return_t>("get_actors_by_id", ids);
   }
 
+  std::vector<rpc::StaticActor> Client::GetStaticActors() {
+    using return_t = std::vector<rpc::StaticActor>;
+    return _pimpl->CallAndWait<return_t>("get_static_actors");
+  }
+
   rpc::VehiclePhysicsControl Client::GetVehiclePhysicsControl(
       rpc::ActorId vehicle) const {
     return _pimpl->CallAndWait<carla::rpc::VehiclePhysicsControl>("get_physics_control", vehicle);
@@ -732,6 +737,16 @@ namespace detail {
   std::vector<geom::BoundingBox> Client::GetLightBoxes(rpc::ActorId traffic_light) const {
     using return_t = std::vector<geom::BoundingBox>;
     return _pimpl->CallAndWait<return_t>("get_light_boxes", traffic_light);
+  }
+
+  std::vector<geom::BoundingBox> Client::GetTriggerVolumes(rpc::ActorId traffic_sign) const {
+    using return_t = std::vector<geom::BoundingBox>;
+    return _pimpl->CallAndWait<return_t>("get_trigger_volumes", traffic_sign);
+  }
+
+  std::vector<geom::BoundingBox> Client::GetCheckVolumes(rpc::ActorId traffic_sign) const {
+    using return_t = std::vector<geom::BoundingBox>;
+    return _pimpl->CallAndWait<return_t>("get_check_volumes", traffic_sign);
   }
 
   rpc::VehicleLightStateList Client::GetVehiclesLightStates() {

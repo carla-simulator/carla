@@ -26,6 +26,11 @@ public:
 
 protected:
 
+  bool ReadsSceneColor() const override
+  {
+    return false;
+  }
+
   void PostPhysTick(UWorld *World, ELevelTick TickType, float DeltaSeconds) override;
 
   /// Pixels outside the lens' calibrated range decode to the far plane

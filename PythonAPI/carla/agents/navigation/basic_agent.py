@@ -370,8 +370,9 @@ class BasicAgent(object):
         ego_location = ego_transform.location
         ego_wpt = self._map.get_waypoint(ego_location)
 
-        # Get the right offset
-        if ego_wpt.lane_id < 0 and lane_offset != 0:
+        # Turn the offset (positive to the right) into a lane id step. Ids decrease to the right
+        # on lanes that travel along the road's s direction: negative ids in RHT, positive in LHT.
+        if lane_offset != 0 and (ego_wpt.lane_id < 0) == ego_wpt.is_rht:
             lane_offset *= -1
 
         # Get the transform of the front of the ego

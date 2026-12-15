@@ -17,7 +17,7 @@
 #include "carla/trafficmanager/LocalizationStage.h"
 #include "carla/trafficmanager/MotionPlanStage.h"
 #include "carla/trafficmanager/Parameters.h"
-#include "carla/trafficmanager/RandomGenerator.h"
+#include "carla/trafficmanager/UniformPRNG.h"
 #include "carla/trafficmanager/SimulationState.h"
 #include "carla/trafficmanager/TrafficLightStage.h"
 #include "carla/trafficmanager/VehicleLightStage.h"
@@ -51,6 +51,8 @@ private:
   IdleTimeMap idle_time;
   // Structure containing vehicles with attribute role_name with value hero.
   ActorMap hero_actors;
+  // Checked for the hero role and found without it; attributes never change.
+  ActorIdSet non_hero_actors;
   TrackTraffic &track_traffic;
   // Array of vehicles marked by stages for removal.
   std::vector<ActorId>& marked_for_removal;
@@ -83,7 +85,7 @@ private:
   using DestroyeddActors = std::pair<ActorIdSet, ActorIdSet>;
   // Method to identify actors deleted in the last frame.
   // Arrays of registered and unregistered actors are returned separately.
-  DestroyeddActors IdentifyDestroyedActors(const ActorList &actor_list);
+  DestroyeddActors IdentifyDestroyedActors(const ActorIdSet &current_actors);
 
   using IdleInfo = std::pair<ActorId, double>;
   void UpdateRegisteredActorsData(const bool hybrid_physics_mode, IdleInfo &max_idle_time);

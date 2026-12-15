@@ -21,6 +21,7 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
@@ -246,13 +247,16 @@ namespace
                 ]
 
                 + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-                [ MakeNumberBox(TEXT("Intensity"), 55.0f, Item->Intensity, [this](float V) { Item->Intensity = V; NotifyLiveChanged(); }) ];
+                [ MakeNumberBox(TEXT("Intensity"), 80.0f, Item->Intensity, [this](float V) { Item->Intensity = V; NotifyLiveChanged(); }) ]
+
+                + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+                [ MakeNumberBox(TEXT("Siren"), 80.0f, Item->SirenIntensity, [this](float V) { Item->SirenIntensity = V; NotifyLiveChanged(); }) ];
 
             for (const FString& GroupName : ULightDefaultsJsonUtils::GetVehicleLightGroupNames())
             {
                 const bool bPresent = Item->GroupPresent.Contains(GroupName) && Item->GroupPresent[GroupName];
                 const float InitialValue = Item->GroupIntensity.Contains(GroupName) ? Item->GroupIntensity[GroupName] : 0.0f;
-                TSharedRef<SWidget> Field = MakeNumberBox(*GroupName, 55.0f, InitialValue, [this, GroupName](float V)
+                TSharedRef<SWidget> Field = MakeNumberBox(*GroupName, 80.0f, InitialValue, [this, GroupName](float V)
                 {
                     Item->GroupIntensity.Add(GroupName, V);
                     NotifyLiveChanged();
@@ -288,10 +292,20 @@ namespace
                 ]
             ];
 
+            // The whole row turns the selection color while its Preview is on.
             STableRow<TSharedPtr<FVehicleLightSummary>>::Construct(
                 STableRow<TSharedPtr<FVehicleLightSummary>>::FArguments()
                 .Padding(FMargin(4.0f, 2.0f))
-                [ RowBox ],
+                [
+                    SNew(SBorder)
+                    .BorderImage(FAppStyle::GetBrush("WhiteBrush"))
+                    .BorderBackgroundColor_Lambda([this]()
+                    {
+                        return bIsPreviewOn ? FAppStyle::GetSlateColor("SelectionColor") : FSlateColor(FLinearColor::Transparent);
+                    })
+                    .Padding(0.0f)
+                    [ RowBox ]
+                ],
                 OwnerTable);
         }
 
@@ -524,29 +538,34 @@ void SLightDefaultsPanel::Construct(const FArguments& InArgs)
             [ SNew(SBox).WidthOverride(40.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderCount2", "Count")) ] ]
 
             + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
-            [ SNew(SBox).WidthOverride(55.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderVehicleIntensity", "Intensity")) ] ]
+            [ SNew(SBox).WidthOverride(80.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderVehicleIntensity", "Intensity")) ] ]
+
+            + SHorizontalBox::Slot().AutoWidth().Padding(2.0f)
+            [ SNew(SBox).WidthOverride(80.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderVehicleSiren", "Siren")).ToolTipText(LOCTEXT("HeaderVehicleSirenTT", "Siren/lightbar emissive (Special1 material parameter)")) ] ]
 
             + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
             [
                 SNew(SHorizontalBox)
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SBox).WidthOverride(55.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderPos", "Position")).ToolTipText(LOCTEXT("HeaderPosTT", "Position")) ] ]
+                [ SNew(SBox).WidthOverride(80.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderPos", "Position")).ToolTipText(LOCTEXT("HeaderPosTT", "Position")) ] ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SBox).WidthOverride(55.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderLow", "Low Beam")).ToolTipText(LOCTEXT("HeaderLowTT", "Low Beam")) ] ]
+                [ SNew(SBox).WidthOverride(80.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderLow", "Low Beam")).ToolTipText(LOCTEXT("HeaderLowTT", "Low Beam")) ] ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SBox).WidthOverride(55.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderHigh", "High Beam")).ToolTipText(LOCTEXT("HeaderHighTT", "High Beam")) ] ]
+                [ SNew(SBox).WidthOverride(80.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderHigh", "High Beam")).ToolTipText(LOCTEXT("HeaderHighTT", "High Beam")) ] ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SBox).WidthOverride(55.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderFog", "Fog")).ToolTipText(LOCTEXT("HeaderFogTT", "Fog")) ] ]
+                [ SNew(SBox).WidthOverride(80.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderFog", "Fog")).ToolTipText(LOCTEXT("HeaderFogTT", "Fog")) ] ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SBox).WidthOverride(55.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderBrake", "Brake")).ToolTipText(LOCTEXT("HeaderBrakeTT", "Brake")) ] ]
+                [ SNew(SBox).WidthOverride(80.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderBrake", "Brake")).ToolTipText(LOCTEXT("HeaderBrakeTT", "Brake")) ] ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SBox).WidthOverride(55.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderReverse", "Reverse")).ToolTipText(LOCTEXT("HeaderReverseTT", "Reverse")) ] ]
+                [ SNew(SBox).WidthOverride(80.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderReverse", "Reverse")).ToolTipText(LOCTEXT("HeaderReverseTT", "Reverse")) ] ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SBox).WidthOverride(55.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderLBlink", "L Blink")).ToolTipText(LOCTEXT("HeaderLBlinkTT", "Left Blinker")) ] ]
+                [ SNew(SBox).WidthOverride(80.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderLBlink", "L Blink")).ToolTipText(LOCTEXT("HeaderLBlinkTT", "Left Blinker")) ] ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SBox).WidthOverride(55.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderRBlink", "R Blink")).ToolTipText(LOCTEXT("HeaderRBlinkTT", "Right Blinker")) ] ]
+                [ SNew(SBox).WidthOverride(80.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderRBlink", "R Blink")).ToolTipText(LOCTEXT("HeaderRBlinkTT", "Right Blinker")) ] ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
-                [ SNew(SBox).WidthOverride(55.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderSpecial1", "Special1")).ToolTipText(LOCTEXT("HeaderSpecial1TT", "Siren/lightbar")) ] ]
+                [ SNew(SBox).WidthOverride(80.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderSpecial1", "Special1")).ToolTipText(LOCTEXT("HeaderSpecial1TT", "Siren/lightbar")) ] ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(1.0f)
+                [ SNew(SBox).WidthOverride(80.0f) [ SNew(STextBlock).Text(LOCTEXT("HeaderInterior", "Interior")).ToolTipText(LOCTEXT("HeaderInteriorTT", "Interior")) ] ]
             ]
 
             + SHorizontalBox::Slot().AutoWidth().Padding(6.0f, 2.0f)
@@ -715,7 +734,7 @@ FReply SLightDefaultsPanel::OnSaveAllClicked()
     {
         if (Item.IsValid())
         {
-            ULightDefaultsJsonUtils::SaveVehicleLightDefault(Item->ClassName, Item->Intensity, Item->GroupIntensity);
+            ULightDefaultsJsonUtils::SaveVehicleLightDefault(Item->ClassName, Item->Intensity, Item->SirenIntensity, Item->GroupIntensity);
         }
     }
     return FReply::Handled();
@@ -798,7 +817,7 @@ void SLightDefaultsPanel::ApplyVehicleRowLive(TSharedPtr<FVehicleLightSummary> I
         return;
     }
     UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
-    ULightDefaultsJsonUtils::ApplyVehicleLightsLive(World, Item->ClassName, Item->Intensity, Item->GroupIntensity);
+    ULightDefaultsJsonUtils::ApplyVehicleLightsLive(World, Item->ClassName, Item->Intensity, Item->SirenIntensity, Item->GroupIntensity);
 }
 
 void SLightDefaultsPanel::ToggleVehiclePreview(const FString& ClassName, bool bPreviewOn)

@@ -18,8 +18,10 @@ eye; front = ahead looking back. Offsets are tunable (--distance/--height/--pitc
 
 IMPORTANT: the spectator cannot be *attached* to an actor (the API has no reparent
 for it). `follow` emulates attachment by re-setting the spectator's transform on
-every world frame, for --seconds of simulated time. In synchronous mode it
-updates only while something ticks the world.
+every world frame, for --seconds of simulated time. In an asynchronous world it
+takes the clock (synchronous, --delta, 20 Hz by default) and ticks it, so the
+camera moves once per rendered frame instead of jerking; settings are restored
+on exit. In an already synchronous world it observes and never ticks.
 
 Connection comes from the environment (see env.sh): CARLA_HOST/PORT/TIMEOUT.
 """
@@ -194,18 +196,53 @@ def cmd_follow(args):
     print(f"following id={target.id} ({target.type_id}) in {args.view} view for {args.seconds}s "
           f"(Ctrl-C to stop early)")
 
+    # A followed spectator in an asynchronous world is jerky to watch: the
+    # server renders at whatever rate it manages while this client re-aims
+    # the camera whenever its own round trip lands, so the camera lags the car
+    # by a varying number of frames. Owning a synchronous clock makes it
+    # one re-aim per rendered frame. Already synchronous means another client
+    # owns the clock: observe and never tick.
+    previous = None
+    settings = world.get_settings()
+    if not settings.synchronous_mode and not args.no_sync:
+        previous = world.get_settings()
+        settings.synchronous_mode = True
+        settings.fixed_delta_seconds = args.delta
+        world.apply_settings(settings)
+        print(f"world was asynchronous -> synchronous, fixed_delta_seconds={args.delta:g} "
+              f"({1.0 / args.delta:g} Hz), this client ticks; restored on exit")
+    elif settings.synchronous_mode:
+        print("world is already synchronous — another client owns the clock; following as an observer")
+
+    def aim():
+        try:
+            spectator.set_transform(_view_transform(target.get_transform(), args.view, **o))
+        except RuntimeError:
+            pass  # target gone this frame; next tick or timeout will end it
+
     # Re-aim once per world frame from this loop. An on_tick callback did the
     # same from the client's streaming thread, and that thread still being
     # alive at interpreter exit is what made `follow` end with rc=127 after it
     # had finished its work.
     try:
-        for _ in _for_seconds(world, args.seconds):
-            try:
-                spectator.set_transform(_view_transform(target.get_transform(), args.view, **o))
-            except RuntimeError:
-                pass  # target gone this frame; next tick or timeout will end it
+        if previous is not None:
+            start = None
+            while True:
+                world.tick()
+                now = world.get_snapshot().timestamp.elapsed_seconds
+                start = now if start is None else start
+                if now - start >= args.seconds:
+                    break
+                aim()
+        else:
+            for _ in _for_seconds(world, args.seconds):
+                aim()
     except KeyboardInterrupt:
         pass
+    finally:
+        if previous is not None:
+            world.apply_settings(previous)
+            print("world settings restored (asynchronous)")
     print("stopped following")
     # Skip interpreter teardown for the same reason: nothing is left to release.
     sys.stdout.flush()
@@ -247,6 +284,10 @@ def main() -> None:
     pf = sub.add_parser("follow", help="track an actor live for --seconds")
     _add_selector(pf); _add_view(pf)
     pf.add_argument("--seconds", type=float, default=20.0)
+    pf.add_argument("--delta", type=float, default=0.05,
+                    help="fixed_delta_seconds when this client takes the clock (default 0.05 = 20 Hz)")
+    pf.add_argument("--no-sync", action="store_true",
+                    help="follow as a passive observer in an asynchronous world (jerky)")
     pf.set_defaults(func=cmd_follow)
 
     args = p.parse_args()

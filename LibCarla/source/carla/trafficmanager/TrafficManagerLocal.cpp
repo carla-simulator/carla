@@ -75,8 +75,6 @@ TrafficManagerLocal::TrafficManagerLocal(
                                       collision_frame,
                                       tl_frame,
                                       control_frame,
-                                      random_device,
-                                      local_map,
                                       large_vehicles)),
 
     vehicle_light_stage(VehicleLightStage(vehicle_id_list,
@@ -189,13 +187,6 @@ void TrafficManagerLocal::Step() {
     }
     last_frame = timestamp.frame;
   }
-
-  if (synchronous_mode ||
-      IsRefreshDue(timestamp.elapsed_seconds, last_settings_update, EPISODE_SETTINGS_REFRESH_PERIOD)) {
-    episode_settings = episode_proxy.Lock()->GetEpisodeSettings();
-    last_settings_update = timestamp.elapsed_seconds;
-  }
-  parameters.SetMaxBoundaries(20.0f, episode_settings.actor_active_distance);
 
   std::unique_lock<std::mutex> registration_lock(registration_mutex);
   // Updating simulation state, actor life cycle and performing necessary cleanup.
@@ -339,8 +330,6 @@ void TrafficManagerLocal::Stop() {
   vehicle_light_stage.Reset();
 
   last_frame = 0;
-  episode_settings = rpc::EpisodeSettings{};
-  last_settings_update = -std::numeric_limits<double>::infinity();
   unwaited_control_batches = MAX_UNWAITED_CONTROL_BATCHES;
 
   buffer_map.clear();
@@ -512,18 +501,6 @@ void TrafficManagerLocal::UpdateImportedRoute(const ActorId &actor_id, const Rou
   parameters.UpdateImportedRoute(actor_id, route);
 }
 
-void TrafficManagerLocal::SetRespawnDormantVehicles(const bool mode_switch) {
-  parameters.SetRespawnDormantVehicles(mode_switch);
-}
-
-void TrafficManagerLocal::SetBoundariesRespawnDormantVehicles(const float lower_bound, const float upper_bound) {
-  parameters.SetBoundariesRespawnDormantVehicles(lower_bound, upper_bound);
-}
-
-void TrafficManagerLocal::SetMaxBoundaries(const float lower, const float upper) {
-  parameters.SetMaxBoundaries(lower, upper);
-}
-
 Action TrafficManagerLocal::GetNextAction(const ActorId &actor_id) {
   return localization_stage.ComputeNextAction(actor_id);
 }
@@ -585,7 +562,7 @@ std::vector<ActorId> TrafficManagerLocal::GetRegisteredVehiclesIDs() {
 
 void TrafficManagerLocal::SetRandomDeviceSeed(const uint64_t _seed) {
   seed = _seed;
-  random_device = RandomGenerator(seed);
+  random_device = UniformPRNG(seed);
   world.ResetAllTrafficLights();
 }
 

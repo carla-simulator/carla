@@ -29,8 +29,6 @@ public:
 
   CarlaCollisionPublisher(const CarlaCollisionPublisher &) = delete;
   CarlaCollisionPublisher &operator=(const CarlaCollisionPublisher &) = delete;
-  CarlaCollisionPublisher(CarlaCollisionPublisher &&) noexcept = default;
-  CarlaCollisionPublisher &operator=(CarlaCollisionPublisher &&) noexcept = default;
 
   bool Publish() override;
   bool Write(

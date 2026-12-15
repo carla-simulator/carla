@@ -88,6 +88,12 @@ public:
     return Type;
   }
 
+  /// Whether the actor was registered in the persistent level, which World Partition never streams out.
+  bool IsInPersistentLevel() const
+  {
+    return bInPersistentLevel;
+  }
+
   AActor *GetActor()
   {
     return TheActor.Get();
@@ -332,11 +338,6 @@ public:
   }
 
   virtual ECarlaServerResponse GetVehicleTelemetryData(FVehicleTelemetryData&)
-  {
-    return ECarlaServerResponse::ActorTypeMismatch;
-  }
-
-  virtual ECarlaServerResponse GetFailureState(carla::rpc::VehicleFailureState&)
   {
     return ECarlaServerResponse::ActorTypeMismatch;
   }
@@ -596,6 +597,8 @@ protected:
 
   ActorType Type = ActorType::INVALID;
 
+  bool bInPersistentLevel = false;
+
   TSharedPtr<FActorData> ActorData = nullptr;
 
   UWorld *World = nullptr;
@@ -623,8 +626,6 @@ public:
   virtual ECarlaServerResponse GetPhysicsControl(FVehiclePhysicsControl& PhysicsControl) final;
 
   virtual ECarlaServerResponse GetVehicleTelemetryData(FVehicleTelemetryData& TelemetryData) final;
-
-  virtual ECarlaServerResponse GetFailureState(carla::rpc::VehicleFailureState&) final;
 
   virtual ECarlaServerResponse GetVehicleLightState(FVehicleLightState& LightState) final;
 
