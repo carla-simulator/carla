@@ -83,7 +83,6 @@ LocalPlanner::LocalPlanner(
     SharedPtr<client::Map> map)
   : _vehicle(std::move(vehicle)),
     _map(std::move(map)),
-    _dt(opt.dt),
     _target_speed(opt.target_speed),
     _sampling_radius(opt.sampling_radius),
     _lateral_args(opt.lateral),

@@ -9,9 +9,6 @@ using EpicGames.Core;
 public class Carla :
   ModuleRules
 {
-  [CommandLine("-verbose")]
-  bool Verbose = false;
-
   [CommandLine("-carsim")]
   bool EnableCarSim = false;
 
@@ -37,7 +34,7 @@ public class Carla :
     bUseRTTI = true;
     // UE 5.8 escalates -Wshadow to an error by default; keep it as a warning
     // until the existing field-shadowing in V2X/PathLossModel et al. is cleaned up.
-    ShadowVariableWarningLevel = WarningLevel.Warning;
+    CppCompileWarningSettings.ShadowVariableWarningLevel = WarningLevel.Warning;
     
     void AddDynamicLibrary(string library)
     {
@@ -146,7 +143,7 @@ public class Carla :
       "MeshDescription",
       "Projects",
       // Runtime PCG scattering (street furniture) on AOpenDriveGenerator;
-      // PCG is an engine plugin, EnabledByDefault, no .uproject entry needed.
+      // the PCG plugin is declared in Carla.uplugin.
       "PCG"
     });
 

@@ -37,6 +37,7 @@ struct HUDString
   FVector Location;
   FColor Color;
   double TimeToDie;
+  bool bDrawShadow = false;
 };
 
 /// Class to draw on HUD
@@ -65,7 +66,8 @@ public:
       DebugVehicle = NewDebugVehiclePtr;
   }
 
-  void AddHUDString(const FString Str, const FVector Location, const FColor Color, double LifeTime);
+  void AddHUDString(const FString Str, const FVector Location,
+      const FColor Color, double LifeTime, bool bDrawShadow = false);
 
   void ClearDebugStrings()
   {

@@ -246,8 +246,11 @@ if (tiff IN_LIST LIBCARLA_IMAGE_SUPPORTED_FORMATS)
       GIT_TAG ${CARLA_LIBTIFF_TAG}
       GIT_SHALLOW ON)
   else ()
+    # ExternalProject tries the URLs in order: GitLab serves the same tag when download.osgeo.org is down.
     set (CARLA_LIBTIFF_SOURCE
-      URL https://download.osgeo.org/libtiff/tiff-${CARLA_LIBTIFF_VERSION}.tar.gz)
+      URL
+        https://download.osgeo.org/libtiff/tiff-${CARLA_LIBTIFF_VERSION}.tar.gz
+        https://gitlab.com/libtiff/libtiff/-/archive/${CARLA_LIBTIFF_TAG}/libtiff-${CARLA_LIBTIFF_TAG}.tar.gz)
   endif ()
   carla_message ("Adding libtiff...")
   # Every optional codec is off, so the build never picks up a system library.

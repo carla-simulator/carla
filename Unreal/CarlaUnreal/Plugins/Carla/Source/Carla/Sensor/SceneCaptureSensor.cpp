@@ -1133,6 +1133,11 @@ void ASceneCaptureSensor::BeginPlay()
   UpdatePostProcessConfig(PostProcessConfig);
   CaptureComponent2D->ShowFlags = PostProcessConfig.EngineShowFlags;
   CaptureComponent2D->PostProcessSettings = PostProcessConfig.PostProcessSettings;
+#ifndef CARLA_HAS_GBUFFER_API
+  // Clouds (up to ~14 ms of GPU per 1080p camera) only reach scene colour; with SkyLighting on, this view would capture a cloud-less sky light for every camera.
+  if (!ReadsSceneColor() && !CaptureComponent2D->ShowFlags.SkyLighting)
+    CaptureComponent2D->ShowFlags.SetCloud(false);
+#endif
 
   // Exposure-linked motion blur (UpdateExposureMotionBlur) manages the flag
   // itself; otherwise motion blur stays off below 1080p as before.

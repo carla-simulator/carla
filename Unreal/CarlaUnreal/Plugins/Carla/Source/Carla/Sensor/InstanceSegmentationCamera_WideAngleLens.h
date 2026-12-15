@@ -26,6 +26,11 @@ public:
 
 protected:
 
+  bool ReadsSceneColor() const override
+  {
+    return false;
+  }
+
   void SetUpSceneCaptureComponents(TArrayView<USceneCaptureComponent2D_CARLA*> SceneCaptures) override;
   void PostPhysTick(UWorld *World, ELevelTick TickType, float DeltaSeconds) override;
 };

@@ -21,6 +21,7 @@ enum class ECarlaServerResponse
   AutoPilotNotSupported,
   CarSimPluginNotEnabled,
   NotATrafficLight,
+  NotATrafficSign,
   FunctionNotAvailableWhenDormant,
   ComponentNotFound,
   WheelNotFound,

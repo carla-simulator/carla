@@ -498,6 +498,9 @@ namespace ImageUtil
       EPixelFormat Format,
       FIntPoint Size) -> bool
     {
+      // BGRA8 rows without padding are already FColor memory: pass the mapping on instead of copying it.
+      if (Format == PF_B8G8R8A8 && RowPitch == (size_t)Size.X && BufferHeight >= (size_t)Size.Y)
+        return Callback(TArrayView<const FColor>(static_cast<const FColor*>(Mapping), Size.X * Size.Y), Size);
       FReadSurfaceDataFlags Flags;
       TArray<FColor> Pixels;
       Pixels.SetNum(Size.X * Size.Y);

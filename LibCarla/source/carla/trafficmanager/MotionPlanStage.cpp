@@ -45,8 +45,6 @@ MotionPlanStage::MotionPlanStage(
   const CollisionFrame&collision_frame,
   const TLFrame &tl_frame,
   ControlFrame &output_array,
-  UniformPRNG &random_device,
-  const LocalMapPtr &local_map,
   std::unordered_map<ActorId, std::pair<float, bool>> &large_vehicles)
     : vehicle_id_list(vehicle_id_list),
     simulation_state(simulation_state),
@@ -61,8 +59,6 @@ MotionPlanStage::MotionPlanStage(
     collision_frame(collision_frame),
     tl_frame(tl_frame),
     output_array(output_array),
-    random_device(random_device),
-    local_map(local_map),
     large_vehicles(large_vehicles) {}
 
 void MotionPlanStage::SetCycleTimestamp(const cc::Timestamp &timestamp) {

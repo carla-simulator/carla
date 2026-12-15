@@ -88,6 +88,9 @@ void ACarlaWheeledVehicle::BeginPlay()
 {
   Super::BeginPlay();
 
+  // Moving the mesh already updates its overlaps; skip the anim pass repeat.
+  GetMesh()->bUpdateOverlapsOnAnimationFinalize = false;
+
   ActivateVehicleLightComponents();
 
   UDefaultMovementComponent::CreateDefaultMovementComponent(this);
@@ -268,7 +271,7 @@ void ACarlaWheeledVehicle::ActivateVehicleLightComponents()
   {
     const FString ClassName = GetClass()->GetName();
     bHasSavedVehicleLightDefault = ULightDefaultsJsonUtils::LoadVehicleLightDefault(
-        ClassName, SavedVehicleLightIntensity, SavedVehicleLightGroupIntensity);
+        ClassName, SavedVehicleLightIntensity, SavedVehicleSirenIntensity, SavedVehicleLightGroupIntensity);
   }
   ApplyVehicleLightDefaultsForCurrentState();
 }
@@ -294,7 +297,8 @@ void ACarlaWheeledVehicle::ApplyVehicleLightDefaultsForCurrentState()
   TMap<FString, float> MaterialGroupValue;
   for (const TPair<FString, bool>& Pair : GroupOn)
   {
-    MaterialGroupValue.Add(Pair.Key, Pair.Value ? SavedVehicleLightIntensity : 0.0f);
+    const float OnValue = Pair.Key == TEXT("Special1") ? SavedVehicleSirenIntensity : SavedVehicleLightIntensity;
+    MaterialGroupValue.Add(Pair.Key, Pair.Value ? OnValue : 0.0f);
   }
 
   ULightDefaultsJsonUtils::ApplyVehicleLightsRuntimeState(
@@ -1089,23 +1093,33 @@ void ACarlaWheeledVehicle::SetCenterOfMass(UChaosWheeledVehicleMovementComponent
 
 void ACarlaWheeledVehicle::ApplyVehicleControl(const FVehicleControl& Control, EVehicleInputPriority Priority)
 {
+  if (InputControl.Priority > Priority)
+  {
+    return;
+  }
+
   if (bAckermannControlActive) {
     AckermannController.Reset();
   }
   bAckermannControlActive = false;
+  AccelerationControl->Deactivate();
 
-  if (InputControl.Priority <= Priority)
-  {
-    InputControl.Control = Control;
-    InputControl.Priority = Priority;
-  }
+  InputControl.Control = Control;
+  InputControl.Priority = Priority;
 }
 
 void ACarlaWheeledVehicle::ApplyVehicleAckermannControl(const FVehicleAckermannControl& AckermannControl, EVehicleInputPriority Priority)
 {
+  if (InputControl.Priority > Priority)
+  {
+    return;
+  }
+
+  AccelerationControl->Deactivate();
   bAckermannControlActive = true;
   LastAppliedAckermannControl = AckermannControl;
   AckermannController.SetTargetPoint(AckermannControl);
+  InputControl.Priority = Priority;
 }
 
 void ACarlaWheeledVehicle::ActivateVelocityControl(const FVector& Velocity)
@@ -1128,8 +1142,13 @@ void ACarlaWheeledVehicle::DeactivateAccelerationControl()
   AccelerationControl->Deactivate();
 }
 
-void ACarlaWheeledVehicle::ApplyVehicleAccelerationControl(float LongitudinalAccelerationMps2, float Steer, float SteerSpeed)
+void ACarlaWheeledVehicle::ApplyVehicleAccelerationControl(float LongitudinalAccelerationMps2, float Steer, float SteerSpeed, EVehicleInputPriority Priority)
 {
+  if (InputControl.Priority > Priority)
+  {
+    return;
+  }
+
   if (bAckermannControlActive)
   {
     AckermannController.Reset();
@@ -1142,7 +1161,7 @@ void ACarlaWheeledVehicle::ApplyVehicleAccelerationControl(float LongitudinalAcc
   AccelerationControl->Activate(AccelerationCmps2);
 
   InputControl.Control.Steer = Steer;
-  InputControl.Priority = EVehicleInputPriority::User;
+  InputControl.Priority = Priority;
 }
 
 FVehicleTelemetryData ACarlaWheeledVehicle::GetVehicleTelemetryData() const

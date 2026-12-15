@@ -739,6 +739,16 @@ namespace detail {
     return _pimpl->CallAndWait<return_t>("get_light_boxes", traffic_light);
   }
 
+  std::vector<geom::BoundingBox> Client::GetTriggerVolumes(rpc::ActorId traffic_sign) const {
+    using return_t = std::vector<geom::BoundingBox>;
+    return _pimpl->CallAndWait<return_t>("get_trigger_volumes", traffic_sign);
+  }
+
+  std::vector<geom::BoundingBox> Client::GetCheckVolumes(rpc::ActorId traffic_sign) const {
+    using return_t = std::vector<geom::BoundingBox>;
+    return _pimpl->CallAndWait<return_t>("get_check_volumes", traffic_sign);
+  }
+
   rpc::VehicleLightStateList Client::GetVehiclesLightStates() {
     return _pimpl->CallAndWait<std::vector<std::pair<carla::ActorId, uint32_t>>>("get_vehicle_light_states");
   }

@@ -589,12 +589,17 @@ void CarlaReplayerHelper::ProcessReplayerWalkerBones(const CarlaRecorderWalkerBo
 bool CarlaReplayerHelper::ProcessReplayerFinish(bool bApplyAutopilot, bool bIgnoreHero, std::unordered_map<uint32_t, bool> &IsHero)
 {
   // restore the collision MakeReplayedActorQueryOnly() reduced
+  TSet<ACarlaWheeledVehicle *> RestoredVehicles;
   for (const FReplayedPrimitive &Replayed : ReplayedPrimitives)
   {
     if (Replayed.Primitive.IsValid())
     {
       Replayed.Primitive->SetCollisionEnabled(static_cast<ECollisionEnabled::Type>(Replayed.CollisionEnabled));
       Replayed.Primitive->SetGenerateOverlapEvents(Replayed.bGenerateOverlapEvents);
+      if (ACarlaWheeledVehicle *Vehicle = Cast<ACarlaWheeledVehicle>(Replayed.Primitive->GetOwner()))
+      {
+        RestoredVehicles.Add(Vehicle);
+      }
     }
   }
   ReplayedPrimitives.Reset();
@@ -640,6 +645,11 @@ bool CarlaReplayerHelper::ProcessReplayerFinish(bool bApplyAutopilot, bool bIgno
         SetActorSimulatePhysics(CarlaActor, true);
         break;
     }
+  }
+  // Overlaps came back without a query; after physics, which moves the doors.
+  for (ACarlaWheeledVehicle *Vehicle : RestoredVehicles)
+  {
+    Vehicle->UpdateOverlaps();
   }
   return true;
 }

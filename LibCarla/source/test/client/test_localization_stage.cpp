@@ -19,7 +19,9 @@
 #include <carla/trafficmanager/SimpleWaypoint.h>
 
 #include <functional>
+#include <iostream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -169,7 +171,92 @@ size_t WaypointsAliveAfter(
   return alive;
 }
 
+// A one-lane road, 0 to 100 m, that ends without a successor.
+std::string DeadEndRoad() {
+  return R"(<?xml version="1.0" encoding="UTF-8"?>
+<OpenDRIVE>
+  <header revMajor="1" revMinor="4" name="" version="1"
+          north="100" south="-100" east="200" west="-100"/>
+  <road name="DeadEnd" length="100" id="0" junction="-1">
+    <type s="0" type="town"><speed max="50" unit="km/h"/></type>
+    <planView>
+      <geometry s="0" x="0" y="0" hdg="0" length="100"><line/></geometry>
+    </planView>
+    <elevationProfile><elevation s="0" a="0" b="0" c="0" d="0"/></elevationProfile>
+    <lateralProfile/>
+    <lanes>
+      <laneSection s="0">
+        <center><lane id="0" type="none" level="false"/></center>
+        <right>
+          <lane id="-1" type="driving" level="false">
+            <width sOffset="0" a="3.5" b="0" c="0" d="0"/>
+          </lane>
+        </right>
+      </laneSection>
+    </lanes>
+  </road>
+</OpenDRIVE>
+)";
+}
+
 } // namespace
+
+TEST(LocalizationStage, dead_end_warning_is_printed_once_outside_osm_mode) {
+  const ctm::ActorId vehicle = 1u;
+  const std::vector<ctm::ActorId> vehicle_id_list{vehicle};
+  ctm::BufferMap buffer_map;
+  ctm::SimulationState simulation_state;
+  ctm::TrackTraffic track_traffic;
+  std::unordered_map<ctm::ActorId, std::pair<float, bool>> large_vehicles;
+  ctm::Parameters parameters;
+  parameters.SetOSMMode(false);
+  std::vector<ctm::ActorId> marked_for_removal;
+  ctm::LocalizationFrame output_array(1u);
+  ctm::UniformPRNG random_device(0u);
+
+  auto world_map = carla::MakeShared<carla::client::Map>("dead_end", DeadEndRoad());
+  ctm::LocalMapPtr local_map = std::make_shared<ctm::InMemoryMap>(world_map);
+  local_map->SetUp();
+
+  // A vehicle 5 m before the end of the road: the end is within its horizon.
+  ctm::KinematicState state;
+  state.location = carla::geom::Location(95.0f, 1.75f, 0.0f);
+  state.rotation = carla::geom::Rotation(0.0f, 0.0f, 0.0f);
+  state.velocity = carla::geom::Vector3D(0.0f, 0.0f, 0.0f);
+  state.speed_limit = 50.0f;
+  state.physics_enabled = true;
+  ctm::StaticAttributes attributes;
+  attributes.actor_type = ctm::ActorType::Vehicle;
+  attributes.half_length = 2.0f;
+  attributes.half_width = 1.0f;
+  attributes.half_height = 0.75f;
+  simulation_state.AddActor(vehicle, state, attributes,
+                            ctm::TrafficLightState{ctm::TLS::Green, false});
+
+  ctm::LocalizationStage stage(vehicle_id_list, buffer_map, simulation_state,
+                              track_traffic, local_map, large_vehicles,
+                              parameters, marked_for_removal, output_array,
+                              random_device);
+
+  std::ostringstream captured;
+  std::streambuf *const original = std::cout.rdbuf(captured.rdbuf());
+  constexpr size_t kSteps = 5u;
+  for (size_t step = 0u; step < kSteps; ++step) {
+    stage.Update(0u);
+  }
+  std::cout.rdbuf(original);
+
+  // The vehicle is marked on every step, but the warning is printed only once.
+  EXPECT_EQ(marked_for_removal.size(), kSteps);
+  const std::string output = captured.str();
+  const std::string warning = "This map has dead-end roads";
+  size_t printed = 0u;
+  for (size_t pos = output.find(warning); pos != std::string::npos;
+       pos = output.find(warning, pos + warning.size())) {
+    ++printed;
+  }
+  EXPECT_EQ(printed, 1u) << output;
+}
 
 TEST(LocalizationStage, remove_actor_forgets_its_junction_entrance) {
   EXPECT_EQ(WaypointsAliveAfter([](ctm::LocalizationStage &stage, ctm::ActorId vehicle) {

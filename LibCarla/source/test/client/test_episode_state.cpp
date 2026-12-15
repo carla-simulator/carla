@@ -12,6 +12,7 @@
 #include <carla/sensor/Deserializer.h>
 #include <carla/sensor/SensorRegistry.h>
 #include <carla/sensor/data/RawEpisodeState.h>
+#include <carla/sensor/s11n/DeltaSnapshotBuilder.h>
 #include <carla/sensor/s11n/SensorHeaderSerializer.h>
 
 #include <cstddef>
@@ -25,6 +26,7 @@ using carla::client::detail::EpisodeState;
 using carla::sensor::data::ActorDynamicState;
 using carla::sensor::data::RawEpisodeState;
 using carla::sensor::data::TrafficLightDynamicState;
+using carla::sensor::s11n::DeltaSnapshotBuilder;
 using Serializer = carla::sensor::s11n::EpisodeStateSerializer;
 using SensorHeader = carla::sensor::s11n::SensorHeaderSerializer::Header;
 using TLS = carla::rpc::TrafficLightState;
@@ -280,7 +282,7 @@ TEST(episode_state_delta, every_mask_and_the_lights) {
     }
     expected_size += (mask != 0u) ? sizeof(carla::ActorId) + 1u : 0u;
     carla::Buffer delta;
-    ASSERT_TRUE(Serializer::MakeDelta(*base_body, *MakeBody(7u, after_lights, after), delta)) << mask;
+    ASSERT_TRUE(DeltaSnapshotBuilder::Make(*base_body, *MakeBody(7u, after_lights, after), delta)) << mask;
     ASSERT_EQ(delta.size(), expected_size) << mask;
     if (mask != 0u) {
       ASSERT_EQ(delta.data()[mask_at], mask);
@@ -305,24 +307,24 @@ TEST(episode_state_delta, no_delta_when_the_actors_are_not_the_same) {
   carla::Buffer delta;
   auto changed = actors;
   changed.push_back(MakeActor(900u, 9.0f));                       // spawned
-  ASSERT_FALSE(Serializer::MakeDelta(*body, *MakeBody(7u, lights, changed), delta));
+  ASSERT_FALSE(DeltaSnapshotBuilder::Make(*body, *MakeBody(7u, lights, changed), delta));
   changed = actors;
   changed.erase(changed.begin() + 1);                              // destroyed
-  ASSERT_FALSE(Serializer::MakeDelta(*body, *MakeBody(7u, lights, changed), delta));
+  ASSERT_FALSE(DeltaSnapshotBuilder::Make(*body, *MakeBody(7u, lights, changed), delta));
   changed = actors;
   changed[2u].id = 900u;                                           // destroyed, and its slot reused
-  ASSERT_FALSE(Serializer::MakeDelta(*body, *MakeBody(7u, lights, changed), delta));
+  ASSERT_FALSE(DeltaSnapshotBuilder::Make(*body, *MakeBody(7u, lights, changed), delta));
   changed = actors;
   std::swap(changed[0u], changed[3u]);                             // another order
-  ASSERT_FALSE(Serializer::MakeDelta(*body, *MakeBody(7u, lights, changed), delta));
+  ASSERT_FALSE(DeltaSnapshotBuilder::Make(*body, *MakeBody(7u, lights, changed), delta));
   auto other_lights = lights;
   other_lights[1u].id = 900u;                                      // another light
-  ASSERT_FALSE(Serializer::MakeDelta(*body, *MakeBody(7u, other_lights, actors), delta));
-  ASSERT_FALSE(Serializer::MakeDelta(*body, *MakeBody(8u, lights, actors), delta));   // another episode
+  ASSERT_FALSE(DeltaSnapshotBuilder::Make(*body, *MakeBody(7u, other_lights, actors), delta));
+  ASSERT_FALSE(DeltaSnapshotBuilder::Make(*body, *MakeBody(8u, lights, actors), delta));   // another episode
   // The same size with other counts: 119 lights take what 10 actors take.
-  ASSERT_FALSE(Serializer::MakeDelta(
+  ASSERT_FALSE(DeltaSnapshotBuilder::Make(
       *MakeBody(7u, MakeLights(119u), {}), *MakeBody(7u, {}, MakeActors(10u)), delta));
-  ASSERT_TRUE(Serializer::MakeDelta(*body, *MakeBody(7u, lights, actors), delta));
+  ASSERT_TRUE(DeltaSnapshotBuilder::Make(*body, *MakeBody(7u, lights, actors), delta));
 }
 
 TEST(episode_state_delta, no_delta_when_it_would_not_be_smaller) {
@@ -335,10 +337,10 @@ TEST(episode_state_delta, no_delta_when_it_would_not_be_smaller) {
   }
   carla::Buffer delta;
   // Every entry is one byte longer than its record.
-  ASSERT_FALSE(Serializer::MakeDelta(*MakeBody(7u, {}, before), *MakeBody(7u, {}, after), delta));
+  ASSERT_FALSE(DeltaSnapshotBuilder::Make(*MakeBody(7u, {}, before), *MakeBody(7u, {}, after), delta));
   // All of them but the last one: 19 * 120 + 40 fits in 20 * 119 + 40.
   after.back() = before.back();
-  ASSERT_TRUE(Serializer::MakeDelta(*MakeBody(7u, {}, before), *MakeBody(7u, {}, after), delta));
+  ASSERT_TRUE(DeltaSnapshotBuilder::Make(*MakeBody(7u, {}, before), *MakeBody(7u, {}, after), delta));
   ExpectState(Apply(2u, delta, Apply(1u, *MakeBody(7u, {}, before), nullptr)), {}, after);
 }
 
@@ -351,7 +353,7 @@ TEST(episode_state_delta, a_delta_that_does_not_follow_is_refused) {
   after_lights[0u].state = TLS::Green;
   const auto body = MakeBody(7u, lights, before);
   carla::Buffer delta;
-  ASSERT_TRUE(Serializer::MakeDelta(*body, *MakeBody(7u, after_lights, after), delta));
+  ASSERT_TRUE(DeltaSnapshotBuilder::Make(*body, *MakeBody(7u, after_lights, after), delta));
   const auto base = Apply(10u, *body, nullptr);
   ExpectState(Apply(11u, delta, base), after_lights, after);
   ASSERT_EQ(Apply(11u, delta, nullptr), nullptr);                                    // no state yet
@@ -395,7 +397,7 @@ TEST(episode_state_delta, lights_that_only_advanced_travel_as_bits) {
     // Every light advanced: the map alone.
     const auto all = advanced(lights);
     carla::Buffer delta;
-    ASSERT_TRUE(Serializer::MakeDelta(*body, *MakeBody(7u, all, actors), delta)) << count;
+    ASSERT_TRUE(DeltaSnapshotBuilder::Make(*body, *MakeBody(7u, all, actors), delta)) << count;
     ASSERT_EQ(delta.size(), sizeof(Serializer::Header) + map_size) << count;
     ASSERT_NE(flags(delta) & Serializer::LightsAdvanced, 0u);
     ExpectState(Apply(2u, delta, base), all, actors);
@@ -404,13 +406,13 @@ TEST(episode_state_delta, lights_that_only_advanced_travel_as_bits) {
     mixed[0u].elapsed_time = lights[0u].elapsed_time + 0.1f;
     mixed[1u].time_is_frozen = true;
     mixed.back().state = TLS::Green;
-    ASSERT_TRUE(Serializer::MakeDelta(*body, *MakeBody(7u, mixed, actors), delta)) << count;
+    ASSERT_TRUE(DeltaSnapshotBuilder::Make(*body, *MakeBody(7u, mixed, actors), delta)) << count;
     ASSERT_EQ(delta.size(), sizeof(Serializer::Header) + map_size + 3u * sizeof(TrafficLightDynamicState)) << count;
     ExpectState(Apply(2u, delta, base), mixed, actors);
     // No light only advanced: no map.
     auto changed = lights;
     changed[0u].state = TLS::Green;
-    ASSERT_TRUE(Serializer::MakeDelta(*body, *MakeBody(7u, changed, actors), delta)) << count;
+    ASSERT_TRUE(DeltaSnapshotBuilder::Make(*body, *MakeBody(7u, changed, actors), delta)) << count;
     ASSERT_EQ(delta.size(), sizeof(Serializer::Header) + sizeof(TrafficLightDynamicState)) << count;
     ASSERT_EQ(flags(delta) & Serializer::LightsAdvanced, 0u);
     ExpectState(Apply(2u, delta, base), changed, actors);
@@ -428,13 +430,13 @@ TEST(episode_state_delta, a_light_advances_by_the_delta_seconds_of_its_own_frame
   after[0u].elapsed_time = Serializer::AdvanceElapsed(lights[0u].elapsed_time, 0.04f);   // this frame's: a bit
   after[1u].elapsed_time = Serializer::AdvanceElapsed(lights[1u].elapsed_time, 0.05f);   // last frame's: a record
   carla::Buffer delta;
-  ASSERT_TRUE(Serializer::MakeDelta(*body, *MakeBody(7u, after, actors, 0.04f), delta));
+  ASSERT_TRUE(DeltaSnapshotBuilder::Make(*body, *MakeBody(7u, after, actors, 0.04f), delta));
   ASSERT_EQ(delta.size(), sizeof(Serializer::Header) + sizeof(uint32_t) + 1u + sizeof(TrafficLightDynamicState));
   ExpectState(Apply(2u, delta, base), after, actors);
   // A frame of zero seconds: -0 + 0 is +0, other bytes, and still only an advance.
   auto zero = lights;
   zero[2u].elapsed_time = Serializer::AdvanceElapsed(-0.0f, 0.0f);
-  ASSERT_TRUE(Serializer::MakeDelta(*body, *MakeBody(7u, zero, actors, 0.0f), delta));
+  ASSERT_TRUE(DeltaSnapshotBuilder::Make(*body, *MakeBody(7u, zero, actors, 0.0f), delta));
   ASSERT_EQ(delta.size(), sizeof(Serializer::Header) + sizeof(uint32_t) + 1u);
   ExpectState(Apply(2u, delta, base), zero, actors);
 }
@@ -449,7 +451,7 @@ TEST(episode_state_delta, a_map_that_does_not_fit_is_refused) {
   after[4u].state = TLS::Yellow;
   const auto body = MakeBody(7u, lights, actors);
   carla::Buffer delta;
-  ASSERT_TRUE(Serializer::MakeDelta(*body, *MakeBody(7u, after, actors), delta));
+  ASSERT_TRUE(DeltaSnapshotBuilder::Make(*body, *MakeBody(7u, after, actors), delta));
   const auto base = Apply(10u, *body, nullptr);
   ExpectState(Apply(11u, delta, base), after, actors);
   // A client whose previous frame had another number of lights.
@@ -482,8 +484,7 @@ TEST(episode_state_delta, fuzz_every_client_always_holds_the_world) {
   carla::ActorId next_id = 1000u;
   uint64_t episode = 7u;
   uint64_t frame = 1u;
-  uint64_t last_frame = 0u;
-  carla::SharedBufferView last_full;
+  DeltaSnapshotBuilder builder;
   size_t deltas_with_map = 0u;
   const auto randomize = [&rng](ActorDynamicState &actor, size_t begin, size_t end) {
     for (size_t i = begin; i < end; ++i) {
@@ -531,10 +532,9 @@ TEST(episode_state_delta, fuzz_every_client_always_holds_the_world) {
     }
     frame += chance(3u) ? 2u : 1u;   // a frame that was not broadcast
     const auto full = MakeBody(episode, lights, actors, delta_seconds);
-    carla::Buffer delta;
-    const bool is_delta = (last_full != nullptr) && (frame == last_frame + 1u) &&
-        Serializer::MakeDelta(*last_full, *full, delta);
-    if (is_delta && ((reinterpret_cast<const Serializer::Header *>(delta.data())->simulation_state &
+    const auto delta = builder.Build(full, frame, true, [] { return carla::Buffer(); });
+    const bool is_delta = (delta != full);
+    if (is_delta && ((reinterpret_cast<const Serializer::Header *>(delta->data())->simulation_state &
                       Serializer::LightsAdvanced) != 0u)) {
       ++deltas_with_map;
     }
@@ -548,7 +548,7 @@ TEST(episode_state_delta, fuzz_every_client_always_holds_the_world) {
         continue;
       }
       const bool whole = missed || !is_delta;
-      const auto next = whole ? Apply(frame, *full, client.last) : Apply(frame, delta, client.last);
+      const auto next = whole ? Apply(frame, *full, client.last) : Apply(frame, *delta, client.last);
       ASSERT_NE(next, nullptr) << "step " << step;
       client.last = next;
       (whole ? client.whole : client.deltas) += 1u;
@@ -557,8 +557,6 @@ TEST(episode_state_delta, fuzz_every_client_always_holds_the_world) {
       ASSERT_EQ(next->GetFrame(), frame);
       ASSERT_EQ(next->GetEpisodeId(), episode);
     }
-    last_full = full;
-    last_frame = frame;
   }
   for (const auto &client : clients) {
     // Most of what a client got were deltas, or the test proves nothing.
@@ -566,4 +564,50 @@ TEST(episode_state_delta, fuzz_every_client_always_holds_the_world) {
     ASSERT_GT(client.whole, 100u);
   }
   ASSERT_GT(deltas_with_map, 1000u);
+}
+
+TEST(delta_snapshot_builder, build) {
+  const auto lights = MakeLights(2u);
+  const auto before = MakeActors(3u);
+  auto after = before;
+  after[1u].velocity = carla::geom::Vector3D(4.0f, 5.0f, 6.0f);
+  DeltaSnapshotBuilder builder;
+  size_t pops = 0u;
+  const auto pop = [&pops] { ++pops; return carla::Buffer(); };
+  // Sent whole, with or without a try, and kept as the base either way.
+  const auto whole = [&](const carla::SharedBufferView &full, uint64_t frame, bool listening, size_t tries) {
+    const size_t popped = pops;
+    ASSERT_EQ(builder.Build(full, frame, listening, pop), full) << frame;
+    ASSERT_EQ(pops, popped + tries) << frame;
+  };
+  // Sent as the delta from @a base, which proves @a base was the one kept.
+  const auto delta = [&](const carla::SharedBufferView &base, const carla::SharedBufferView &full, uint64_t frame) {
+    const size_t popped = pops;
+    const auto sent = builder.Build(full, frame, true, pop);
+    carla::Buffer expected;
+    ASSERT_TRUE(DeltaSnapshotBuilder::Make(*base, *full, expected)) << frame;
+    ASSERT_NE(sent, full) << frame;
+    ASSERT_EQ(sent->size(), expected.size()) << frame;
+    ASSERT_EQ(std::memcmp(sent->data(), expected.data(), expected.size()), 0) << frame;
+    ASSERT_EQ(pops, popped + 1u) << frame;
+  };
+  const auto first = MakeBody(7u, lights, before);
+  whole(first, 1u, true, 0u);                                // no base yet
+  delta(first, MakeBody(7u, lights, after), 2u);
+  const auto gap = MakeBody(7u, lights, before);
+  whole(gap, 13u, true, 0u);                                 // frames 3-12 were not sent
+  delta(gap, MakeBody(7u, lights, after), 14u);
+  const auto unheard = MakeBody(7u, lights, before);
+  whole(unheard, 15u, false, 0u);                            // nobody listening
+  delta(unheard, MakeBody(7u, lights, after), 16u);
+  const auto episode = MakeBody(8u, lights, before);
+  whole(episode, 17u, true, 1u);                             // Make refuses: another episode
+  delta(episode, MakeBody(8u, lights, after), 18u);
+  const auto spawned = MakeBody(8u, lights, MakeActors(4u));
+  whole(spawned, 19u, true, 1u);                             // Make refuses: another size
+  auto moved = MakeActors(4u);
+  moved[3u].velocity = carla::geom::Vector3D(7.0f, 8.0f, 9.0f);
+  const auto last = MakeBody(8u, lights, moved);
+  delta(spawned, last, 20u);
+  delta(last, MakeBody(8u, lights, MakeActors(4u)), 21u);   // after a delta, its whole message
 }

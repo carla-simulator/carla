@@ -164,6 +164,10 @@
       type: bool
       doc: >
         When enabled, collisions repeat exactly from one run to the next, so a synchronous simulation that contains them does too. By default the physics engine can detect a contact one frame earlier or later depending on how fast the server runs, and the same crash then ends differently. It is false by default because it costs physics time: around 15-25% more per tick with a hundred vehicles in no-rendering mode, and no measurable difference with rendering. It takes effect when a map is loaded, so apply it and then call carla.Client.reload_world or carla.Client.load_world with `reset_settings=False`; a load with `reset_settings=True` turns it off again. See the snippet of carla.WorldSettings.__init__ and [Physics determinism](core_synchrony.md#physics-determinism).
+    - var_name: snapshot_builder
+      type: carla.SnapshotBuilderType
+      doc: >
+        How the server sends the world snapshot to the clients on every tick. With `Delta`, the default, a client that received the previous frame gets only what changed since it, and a client that missed a frame gets the whole snapshot. With `Whole`, every client gets the whole snapshot on every tick, which costs more bytes and client decode time but no delta pass on the server. It takes effect on the next tick, and clients read both kinds alike.
 
     # - METHODS ----------------------------
     methods:
@@ -223,6 +227,11 @@
         default: False
         doc: >
           Set this to true for collisions that repeat exactly between runs. Takes effect at the next map load that keeps the settings (`reset_settings=False`).
+      - param_name: snapshot_builder
+        type: carla.SnapshotBuilderType
+        default: carla.SnapshotBuilderType.Delta
+        doc: >
+          Set this to carla.SnapshotBuilderType.Whole to send the whole world snapshot on every tick instead of deltas.
 
       doc: >
         Creates an object containing desired settings that could later be applied through carla.World and its method __<font color="#7fb800">apply_settings()</font>__.
@@ -285,6 +294,20 @@
       return: str
       doc: > 
         Parses the EnvironmentObject to a string and shows them in command line. 
+    # --------------------------------------
+
+  - class_name: SnapshotBuilderType
+    # - DESCRIPTION ------------------------
+    doc: >
+      How the server builds the world snapshot it sends to the clients on every tick. Set it in carla.WorldSettings.snapshot_builder.
+    # - PROPERTIES -------------------------
+    instance_variables:
+    - var_name: Whole
+      doc: >
+        Every client gets the whole snapshot of every frame.
+    - var_name: Delta
+      doc: >
+        A client that has the previous frame gets only what changed since it; a client that missed a frame gets the whole snapshot, and so does every client on a frame that spawns or destroys actors. This is the default.
     # --------------------------------------
 
   - class_name: AttachmentType

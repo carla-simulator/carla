@@ -871,7 +871,6 @@ namespace nav {
     _time_to_unblock += _delta_seconds;
 
     // check all active agents
-    int total_unblocked = 0;
     int total_agents;
     {
       // critical section, force single thread running this
@@ -903,7 +902,6 @@ namespace nav {
           carla::geom::Vector3D distance = current - previous;
           float d = distance.SquaredLength();
           if (d < AGENT_UNBLOCK_DISTANCE_SQUARED) {
-            ++total_unblocked;
             reset_target_pos = true;
             use_same_filter = true;
           }

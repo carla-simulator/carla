@@ -446,7 +446,7 @@ static TSubclassOf<UChaosVehicleWheel> CreateWheelBlueprint(
   // progress, which we can't provide while we're holding the FTSTicker
   // callback open.
   UChaosVehicleWheel* Defaults =
-    Cast<UChaosVehicleWheel>(BP->GeneratedClass->ClassDefaultObject);
+    Cast<UChaosVehicleWheel>(BP->GeneratedClass->GetDefaultObject(false));
   if (Defaults)
   {
     Defaults->WheelRadius        = W.Radius;
