@@ -8,7 +8,8 @@
 #   OUT        directory for the results; one folder per town. Capture a baseline once with the commit to
 #              compare against checked out, then run again into another folder and compare.py BASE OUT.
 #   offline    the converter alone on the map's own OpenDRIVE file (raw/), then convert_level.sh --dry-run
-#              (dry/: the dump, the signals added, the converted file, plan.json and report.md). Minutes.
+#              (dry/: the dump, the signals added, the converted file, plan.json and report.md), and
+#              signal_objects.py on the dry run's files (signal_objects.md). Minutes.
 #   apply      convert_level.sh with --force into <town>_<suffix> and its verify step (apply/, verify.txt).
 #              Writes the level into Content/Carla/Maps, untracked; about 3 min a town.
 #   live       for the source and the converted level: a -game server, live_boxes.py and traffic.py for each
@@ -23,7 +24,7 @@ source "${SCRIPTS}/env.sh" >/dev/null
 ROOT="${CARLA_UE58_ROOT:?CARLA_UE58_ROOT is not set}"
 SERVER="${ROOT}/Skills/ue58/run-carla-ue58-server/scripts/run_server.sh"
 
-usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 1 ] || usage
 OUT="$(mkdir -p "$1" && cd "$1" && pwd)"; shift
 STAGES="offline,apply,live"
@@ -114,6 +115,8 @@ for town in ${TOWNS}; do
       --ops "${T}/raw/ops.json" > "${T}/raw/convert.txt" 2>&1 || fail "${town}: converter (${T}/raw/convert.txt)"
     SKIP_PREFLIGHT=1 bash "${SCRIPTS}/convert_level.sh" "${town}" "${target}" --dry-run --work "${T}/dry" \
       "${EXTRA[@]}" > "${T}/dry.txt" 2>&1 || fail "${town}: dry run (${T}/dry.txt)"
+    "${PYTHON}" "${HERE}/signal_objects.py" "${T}/dry/source.xodr" "${T}/dry/target.xodr" \
+      --report "${T}/signal_objects.md" > /dev/null || fail "${town}: objects read as signals lost their lanes (${T}/signal_objects.md)"
   fi
   if has apply; then
     stop_server
