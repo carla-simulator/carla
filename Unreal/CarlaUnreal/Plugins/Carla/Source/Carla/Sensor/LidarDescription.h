@@ -98,4 +98,7 @@ struct CARLA_API FLidarDescription
   /// sensor frame (counter-clockwise from +X; 180 = behind the sensor).
   UPROPERTY(EditAnywhere)
   float RosFullScanStartAngle = 180.0f;
+  /// Ray engine (attribute ray_backend): "chaos" or "embree".
+  UPROPERTY(EditAnywhere)
+  FString RayBackend = TEXT("chaos");
 };
