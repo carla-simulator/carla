@@ -12,8 +12,10 @@
 #include "Carla/Util/RandomEngine.h"
 
 #include <util/ue-header-guard-begin.h>
+#include "Async/ParallelFor.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "PhysicsEngine/PhysicsObjectExternalInterface.h"
 #include <util/ue-header-guard-end.h>
 
 #include <util/disable-ue4-macros.h>
@@ -22,7 +24,9 @@
 #include <util/enable-ue4-macros.h>
 
 #include <cmath>
+#include <iterator>
 #include <limits>
+#include <optional>
 
 namespace
 {
@@ -109,12 +113,13 @@ FGnssSatelliteModel::FTraceResult FGnssSatelliteModel::Trace(
     const FCollisionQueryParams &Params) const
 {
   // Trace with complex collision (as the LiDAR), re-tracing past what doesn't block (sky, decals, vegetation, poles).
+  // Runs on worker threads: the caller holds the physics scene's read lock.
   FTraceResult Result;
   FCollisionQueryParams Query = Params;
   for (int Pass = 0; Pass < 16; ++Pass)
   {
     FHitResult Hit;
-    if (!World.LineTraceSingleByChannel(Hit, Start, End, ECC_GameTraceChannel2, Query))
+    if (!World.ParallelLineTraceSingleByChannel(Hit, Start, End, ECC_GameTraceChannel2, Query))
     {
       return Result;
     }
@@ -146,29 +151,36 @@ std::vector<cg::ReflectorPlane> FGnssSatelliteModel::ProbeSurfaces(
     const FVector &Antenna,
     const FCollisionQueryParams &Params) const
 {
-  std::vector<cg::ReflectorPlane> Planes;
+  constexpr int ProbeCount = ProbeAzimuthSteps * static_cast<int>(std::size(ProbeElevationsDeg));
   const float Range = Settings.ReflectionDistance * MetersToCm;
-  for (float ElevationDeg : ProbeElevationsDeg)
+  // One slot per probe, filled in parallel, then gathered in probe order.
+  std::vector<std::optional<cg::ReflectorPlane>> Found(ProbeCount);
+  ParallelFor(ProbeCount, [&](int32 Probe)
   {
-    for (int Step = 0; Step < ProbeAzimuthSteps; ++Step)
+    const double Azimuth = 2.0 * cg::kPi * (Probe % ProbeAzimuthSteps) / ProbeAzimuthSteps;
+    const double Elevation = ProbeElevationsDeg[Probe / ProbeAzimuthSteps] * cg::kDeg;
+    const FVector Direction(
+        std::cos(Elevation) * std::cos(Azimuth),
+        std::cos(Elevation) * std::sin(Azimuth),
+        std::sin(Elevation));
+    const FTraceResult Result = Trace(World, Antenna, Antenna + Direction * Range, Params);
+    if (Result.Kind != EObstruction::Blocked)
     {
-      const double Azimuth = 2.0 * cg::kPi * Step / ProbeAzimuthSteps;
-      const double Elevation = ElevationDeg * cg::kDeg;
-      const FVector Direction(
-          std::cos(Elevation) * std::cos(Azimuth),
-          std::cos(Elevation) * std::sin(Azimuth),
-          std::sin(Elevation));
-      const FTraceResult Result = Trace(World, Antenna, Antenna + Direction * Range, Params);
-      if (Result.Kind != EObstruction::Blocked)
-      {
-        continue;
-      }
-      const FVector Normal = Result.BlockingHit.ImpactNormal.GetSafeNormal();
-      if (Normal.IsNearlyZero())
-      {
-        continue;
-      }
-      Planes.push_back({ToMeters(Result.BlockingHit.ImpactPoint), {Normal.X, Normal.Y, Normal.Z}});
+      return;
+    }
+    const FVector Normal = Result.BlockingHit.ImpactNormal.GetSafeNormal();
+    if (Normal.IsNearlyZero())
+    {
+      return;
+    }
+    Found[Probe] = cg::ReflectorPlane{ToMeters(Result.BlockingHit.ImpactPoint), {Normal.X, Normal.Y, Normal.Z}};
+  });
+  std::vector<cg::ReflectorPlane> Planes;
+  for (auto &Plane : Found)
+  {
+    if (Plane)
+    {
+      Planes.push_back(*Plane);
     }
   }
   return cg::UniquePlanes(std::move(Planes), ToMeters(Antenna), 0.5, MaxReflectorPlanes);
@@ -270,35 +282,56 @@ csd::GnssData FGnssSatelliteModel::Measure(
 
     const cg::LocalFrame Frame = cg::LocalFrame::At(Projection, AntennaLocation);
     const float Length = Settings.OcclusionDistance * MetersToCm;
-    bool bProbed = false;
-    std::vector<cg::ReflectorPlane> Planes;
+    const int32 Count = static_cast<int32>(Sky.size());
+    std::vector<cg::Vec3> ToSatellites(Sky.size());
     for (size_t Index = 0; Index < Sky.size(); ++Index)
     {
-      const cg::Vec3 ToSatellite = Frame.EnuToWorld(Sky[Index].enu);
-      const FTraceResult Result = Trace(
-          *World, Antenna, Antenna + ToDirection(ToSatellite) * Length, Params);
-      switch (Result.Kind)
+      ToSatellites[Index] = Frame.EnuToWorld(Sky[Index].enu);
+    }
+
+    // The traces run in parallel (as the LiDAR's and the radar's) under one read lock of the physics scene; every
+    // satellite writes only its own path, so the result does not depend on the order the tasks run in.
+    auto LockedPhysics = FPhysicsObjectExternalInterface::LockRead(World->GetPhysicsScene());
+    {
+      TRACE_CPUPROFILER_EVENT_SCOPE(FGnssSatelliteModel::TraceSatellites);
+      ParallelFor(Count, [&](int32 Index)
       {
-        case EObstruction::Clear:
-          Paths[Index].status = csd::GnssSignalStatus::LineOfSight;
-          break;
-        case EObstruction::Attenuated:
-          Paths[Index].status = csd::GnssSignalStatus::Attenuated;
-          break;
-        case EObstruction::Blocked:
-          Paths[Index].status = csd::GnssSignalStatus::Blocked;
-          if (Settings.bReflections)
-          {
-            if (!bProbed)
-            {
-              Planes = ProbeSurfaces(*World, Antenna, Params);
-              bProbed = true;
-            }
-            Paths[Index] = FindReflection(*World, Antenna, ToSatellite, Planes, Params);
-          }
-          break;
+        const FTraceResult Result = Trace(
+            *World, Antenna, Antenna + ToDirection(ToSatellites[Index]) * Length, Params);
+        switch (Result.Kind)
+        {
+          case EObstruction::Clear:
+            Paths[Index].status = csd::GnssSignalStatus::LineOfSight;
+            break;
+          case EObstruction::Attenuated:
+            Paths[Index].status = csd::GnssSignalStatus::Attenuated;
+            break;
+          case EObstruction::Blocked:
+            Paths[Index].status = csd::GnssSignalStatus::Blocked;
+            break;
+        }
+      });
+    }
+
+    std::vector<int32> Blocked;
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+      if (Paths[Index].status == csd::GnssSignalStatus::Blocked)
+      {
+        Blocked.push_back(Index);
       }
     }
+    if (Settings.bReflections && !Blocked.empty())
+    {
+      TRACE_CPUPROFILER_EVENT_SCOPE(FGnssSatelliteModel::Reflections);
+      const std::vector<cg::ReflectorPlane> Planes = ProbeSurfaces(*World, Antenna, Params);
+      ParallelFor(static_cast<int32>(Blocked.size()), [&](int32 Item)
+      {
+        const int32 Index = Blocked[Item];
+        Paths[Index] = FindReflection(*World, Antenna, ToSatellites[Index], Planes, Params);
+      });
+    }
+    LockedPhysics.Release();
   }
 
   return Receiver.Measure(
