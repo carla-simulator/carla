@@ -67,6 +67,9 @@ public :
   // Method to verify if an actor is present currently present in the simulation state.
   bool ContainsActor(ActorId actor_id) const;
 
+  // Ids of every actor the state holds, registered or not.
+  const std::unordered_set<ActorId> &GetActorSet() const;
+
   // Method to remove an actor from simulation state.
   void RemoveActor(ActorId actor_id);
 

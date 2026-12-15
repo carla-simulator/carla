@@ -355,6 +355,46 @@ static const float RECOVERY_STEER = 0.8f;
 static const float ALIGN_ENTER_DEVIATION = 0.6f;  // normalised angle (~108 deg)
 static const float ALIGN_EXIT_DEVIATION = 0.1f;   // normalised angle (~18 deg)
 static const float MISALIGN_MAX_SPEED = 3.5f;     // m/s
+// A phase changes direction only after braking below this speed.
+static const float PHASE_STOP_SPEED = 0.2f;       // m/s
+// A reverse phase needs a box behind the rear bumper free of other actors:
+// REVERSE_CLEARANCE long, as wide as the vehicle plus REVERSE_LATERAL_MARGIN
+// on each side (the rear swings out at full lock), and within
+// REVERSE_VERTICAL_RANGE of the vehicle's height. Only actors whose centre
+// lies within REVERSE_NEIGHBOUR_RANGE (plus their radius) are considered.
+static const float REVERSE_CLEARANCE = 3.0f;      // m
+static const float REVERSE_LATERAL_MARGIN = 1.0f; // m
+static const float REVERSE_VERTICAL_RANGE = 3.0f; // m
+static const float REVERSE_NEIGHBOUR_RANGE = 10.0f; // m
+
+/// Phase of a K-turn: when it ends, whether it drives in reverse and whether
+/// the vehicle is braking to a stop before the next phase.
+struct KTurnPhase {
+  double phase_until;
+  bool reversing;
+  bool braking;
+};
+
+/// Advances a K-turn phase by one tick. A phase ends when its time is up, or
+/// when a reverse phase finds the space behind blocked. The vehicle then
+/// brakes until its speed is below PHASE_STOP_SPEED. The next phase drives in
+/// the other direction. It drives forward again if the space behind is
+/// blocked.
+[[nodiscard]] inline KTurnPhase AdvanceKTurnPhase(KTurnPhase phase,
+                                                  const double now,
+                                                  const float speed,
+                                                  const bool reverse_blocked) {
+  if (phase.braking) {
+    if (speed < PHASE_STOP_SPEED) {
+      phase.braking = false;
+      phase.reversing = !phase.reversing && !reverse_blocked;
+      phase.phase_until = now + PHASE_DURATION;
+    }
+  } else if (now >= phase.phase_until || (phase.reversing && reverse_blocked)) {
+    phase.braking = true;
+  }
+  return phase;
+}
 } // namespace StuckRecovery
 
 namespace TrackTraffic {

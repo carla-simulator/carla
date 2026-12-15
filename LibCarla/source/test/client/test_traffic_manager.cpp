@@ -932,3 +932,143 @@ TEST(TrafficManagerActuationSmoothing, Deadband_SteeringBandShrinksWithSpeed) {
       Smooth(previous, kControlDt, 4.0f * pid_constants::STEER_DEADBAND_REF_SPEED, demand).steer,
       0.1005f);
 }
+
+// ---- K-turn reverse clearance ----------------------------------------------
+
+namespace {
+
+namespace kturn = carla::traffic_manager::constants::StuckRecovery;
+using Neighbours = std::vector<std::pair<cg::Location, float>>;
+
+// Ego at the origin heading +x. Half length 2.5 m, half width 1 m, so the
+// rear bumper is at x = -2.5 and the box spans x in [-5.5, -2.5], |y| <= 2.
+bool ReverseBlocked(const Neighbours &neighbours) {
+  return carla::traffic_manager::IsReverseBlocked(
+      cg::Location(0.0f, 0.0f, 0.0f), cg::Vector3D(1.0f, 0.0f, 0.0f), 2.5f,
+      1.0f + kturn::REVERSE_LATERAL_MARGIN, kturn::REVERSE_CLEARANCE,
+      kturn::REVERSE_VERTICAL_RANGE, neighbours);
+}
+
+}  // namespace
+
+TEST(TrafficManagerReverseClearance, ActorBehindWithinClearanceBlocks) {
+  EXPECT_TRUE(ReverseBlocked({{cg::Location(-4.0f, 0.0f, 0.0f), 1.0f}}));
+  // Just inside the far end of the box, with a point-like neighbour.
+  EXPECT_TRUE(ReverseBlocked({{cg::Location(-5.4f, 0.5f, 0.0f), 0.1f}}));
+}
+
+TEST(TrafficManagerReverseClearance, ActorBeyondClearanceDoesNotBlock) {
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(-8.0f, 0.0f, 0.0f), 1.0f}}));
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(-5.7f, 0.0f, 0.0f), 0.1f}}));
+}
+
+TEST(TrafficManagerReverseClearance, ActorAheadOrBesideTheVehicleDoesNotBlock) {
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(6.0f, 0.0f, 0.0f), 1.0f}}));
+  // Alongside the ego, in front of the rear bumper.
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(0.0f, 1.0f, 0.0f), 0.5f}}));
+  // Empty neighbourhood.
+  EXPECT_FALSE(ReverseBlocked({}));
+}
+
+TEST(TrafficManagerReverseClearance, ActorOutsideTheLateralMarginDoesNotBlock) {
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(-4.0f, 3.5f, 0.0f), 0.5f}}));
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(-4.0f, -3.5f, 0.0f), 0.5f}}));
+  // Inside the margin on both sides.
+  EXPECT_TRUE(ReverseBlocked({{cg::Location(-4.0f, 1.8f, 0.0f), 0.1f}}));
+  EXPECT_TRUE(ReverseBlocked({{cg::Location(-4.0f, -1.8f, 0.0f), 0.1f}}));
+}
+
+TEST(TrafficManagerReverseClearance, LargeRadiusReachingIntoTheBoxBlocks) {
+  // A bus centre 8 m behind the ego and 4 m to the side. Its nearest box
+  // point is the corner (-5.5, 2), 3.2 m away.
+  const cg::Location centre(-8.0f, 4.0f, 0.0f);
+  EXPECT_FALSE(ReverseBlocked({{centre, 2.0f}}));
+  EXPECT_FALSE(ReverseBlocked({{centre, 3.0f}}));
+  EXPECT_TRUE(ReverseBlocked({{centre, 3.3f}}));
+  EXPECT_TRUE(ReverseBlocked({{centre, 6.0f}}));
+}
+
+TEST(TrafficManagerReverseClearance, VerticalSeparationDoesNotBlock) {
+  EXPECT_TRUE(ReverseBlocked({{cg::Location(-4.0f, 0.0f, 2.5f), 1.0f}}));
+  // An overpass or a lower road.
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(-4.0f, 0.0f, 6.0f), 1.0f}}));
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(-4.0f, 0.0f, -6.0f), 1.0f}}));
+}
+
+TEST(TrafficManagerReverseClearance, BoxFollowsTheHeading) {
+  // Ego heading +y: "behind" is -y.
+  const auto blocked = [](const cg::Location &other) {
+    return carla::traffic_manager::IsReverseBlocked(
+        cg::Location(10.0f, 20.0f, 0.0f), cg::Vector3D(0.0f, 2.0f, 0.0f), 2.5f,
+        2.0f, kturn::REVERSE_CLEARANCE, kturn::REVERSE_VERTICAL_RANGE,
+        Neighbours{{other, 0.5f}});
+  };
+  EXPECT_TRUE(blocked(cg::Location(10.0f, 16.0f, 0.0f)));
+  EXPECT_FALSE(blocked(cg::Location(10.0f, 24.0f, 0.0f)));
+  EXPECT_FALSE(blocked(cg::Location(14.0f, 16.0f, 0.0f)));
+  // Without a planar heading nothing is blocked.
+  EXPECT_FALSE(carla::traffic_manager::IsReverseBlocked(
+      cg::Location(), cg::Vector3D(0.0f, 0.0f, 1.0f), 2.5f, 2.0f, 3.0f, 3.0f,
+      Neighbours{{cg::Location(-4.0f, 0.0f, 0.0f), 1.0f}}));
+}
+
+namespace {
+
+constexpr double kPhaseNow = 10.0;
+
+kturn::KTurnPhase Advance(kturn::KTurnPhase phase, double now, float speed, bool blocked) {
+  return kturn::AdvanceKTurnPhase(phase, now, speed, blocked);
+}
+
+}  // namespace
+
+TEST(TrafficManagerKTurnPhase, PhaseEndsWithABrakeAtSpeed) {
+  // A reverse phase whose time is up brakes. It does not flip direction.
+  auto phase = Advance({kPhaseNow, true, false}, kPhaseNow, 1.5f, false);
+  EXPECT_TRUE(phase.braking);
+  EXPECT_TRUE(phase.reversing);
+  // Still moving: keeps braking in the same direction.
+  phase = Advance(phase, kPhaseNow + 0.1, 1.0f, false);
+  EXPECT_TRUE(phase.braking);
+  EXPECT_TRUE(phase.reversing);
+  // Below PHASE_STOP_SPEED: the forward phase starts.
+  phase = Advance(phase, kPhaseNow + 0.5, kturn::PHASE_STOP_SPEED - 0.01f, false);
+  EXPECT_FALSE(phase.braking);
+  EXPECT_FALSE(phase.reversing);
+  EXPECT_DOUBLE_EQ(phase.phase_until, kPhaseNow + 0.5 + kturn::PHASE_DURATION);
+}
+
+TEST(TrafficManagerKTurnPhase, SpeedAtTheStopThresholdKeepsBraking) {
+  const auto phase = Advance({kPhaseNow, false, true}, kPhaseNow + 1.0, kturn::PHASE_STOP_SPEED, false);
+  EXPECT_TRUE(phase.braking);
+  EXPECT_FALSE(phase.reversing);
+}
+
+TEST(TrafficManagerKTurnPhase, ReversePhaseEndsEarlyWhenTheSpaceBehindIsBlocked) {
+  const auto phase = Advance({kPhaseNow + 1.0, true, false}, kPhaseNow, 0.8f, true);
+  EXPECT_TRUE(phase.braking);
+  EXPECT_TRUE(phase.reversing);
+}
+
+TEST(TrafficManagerKTurnPhase, ForwardPhaseIgnoresTheSpaceBehind) {
+  const auto phase = Advance({kPhaseNow + 1.0, false, false}, kPhaseNow, 0.8f, true);
+  EXPECT_FALSE(phase.braking);
+  EXPECT_FALSE(phase.reversing);
+  EXPECT_DOUBLE_EQ(phase.phase_until, kPhaseNow + 1.0);
+}
+
+TEST(TrafficManagerKTurnPhase, ForwardPhaseFollowedByReverseOnlyWhenTheSpaceIsFree) {
+  const auto free_behind = Advance({kPhaseNow, false, true}, kPhaseNow, 0.0f, false);
+  EXPECT_FALSE(free_behind.braking);
+  EXPECT_TRUE(free_behind.reversing);
+  // Blocked: another forward phase.
+  const auto blocked_behind = Advance({kPhaseNow, false, true}, kPhaseNow, 0.0f, true);
+  EXPECT_FALSE(blocked_behind.braking);
+  EXPECT_FALSE(blocked_behind.reversing);
+}
+
+TEST(TrafficManagerKTurnPhase, ReversePhaseFollowedByForwardEvenWhenTheSpaceBehindIsBlocked) {
+  const auto phase = Advance({kPhaseNow, true, true}, kPhaseNow, 0.0f, true);
+  EXPECT_FALSE(phase.braking);
+  EXPECT_FALSE(phase.reversing);
+}
