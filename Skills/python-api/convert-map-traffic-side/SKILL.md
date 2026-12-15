@@ -26,7 +26,7 @@ Skipped: nothing; `convert.sh` checks prerequisites and verifies the output itse
 
 The deliverable is a converted `.xodr` with the same road geometry and the opposite traffic rule. The conversion works both ways: an RHT map becomes LHT, an LHT map becomes RHT, and converting the output again gives back the original. Maps that mix RHT and LHT roads are refused. The stock towns' OpenDRIVE files are in `Unreal/CarlaUnreal/Content/Carla/Maps/OpenDrive/`.
 
-Only the OpenDRIVE changes. The signs, lights and paint placed in a map's level stay where they are, so a level built for RHT needs its own LHT copy, made in the editor; see **Maps with a level** below. Until one exists, test the converted file in OpenDRIVE standalone mode, which builds the roads, lights and signs from the file alone.
+Only the OpenDRIVE changes. The signs, lights and paint placed in a map's level stay where they are, so a level built for RHT needs its own LHT copy, which **convert-level-traffic-side** makes; see **Maps with a level** below. Until one exists, test the converted file in OpenDRIVE standalone mode, which builds the roads, lights and signs from the file alone.
 
 ## Instructions
 
@@ -55,6 +55,7 @@ The converter prints what it did. The counts worth checking:
 | `junction references added` | Signal references rebuilt on junction lanes. It can differ from `removed`: the old map may list one lane per reference, the new one groups lanes. |
 | `signals mirrored across their approach` | Lights and signs at junctions moved to the kerb side of the approach they control. |
 | `signals moved to another approach` | Signals whose approach was a one-way road that now leaves the junction, handed to the approach that now enters it. |
+| `signals moved off a driving lane` | Lights and signs whose mirrored position fell on a driving lane, as the far-side light of a T-junction can; each has a warning with the distance it moved. |
 | `signs moved to the new entry of one-way roads` | Information signs (speed limits, sign posts) on one-way roads, moved to the same distance from the road's new entry. |
 | `removed N elements that make no sense under the new rule` | Listed one per line; see below. |
 | `warning: ...` | Something the converter could not place or repaired; each names the road and element. |
@@ -76,7 +77,7 @@ To compare traffic with the RHT map, spawn the same seeded traffic on both with 
 
 ### Maps with a level
 
-A map with a level needs an LHT copy of the level as well, with its signs, lights and road paint moved by hand in the editor. The server ties each sign or light actor in the level to the nearest OpenDRIVE signal of its type within 5 m, measured in 3D from the signal's position including its `zOffset`, its height on the pole. So each signal in the converted file must end up within 5 m of the actor that represents it. When it doesn't, move the signal in the `.xodr` to match the actor (only its `s` and `t`), and keep a copy of the unedited conversion.
+A map with a level needs an LHT copy of the level as well, with its signs, lights and road paint moved. The **convert-level-traffic-side** skill builds that copy in a headless editor; it runs this converter itself, with `--ops FILE`, which also writes how each signal and object moved. The server ties each sign or light actor in the level to the nearest OpenDRIVE signal of its type within 5 m, measured in 3D from the signal's position including its `zOffset`, its height on the pole. So each signal in the converted file must end up within 5 m of the actor that represents it. When it doesn't, move the signal in the `.xodr` to match the actor (only its `s` and `t`), and keep a copy of the unedited conversion.
 
 Converting again later, for a newer converter or source map, would drop those hand edits. Carry them over with `reapply_edits.py`. It compares the unedited conversion with the edited file and copies each edited signal or object into the new conversion, where the converter still writes it as before:
 

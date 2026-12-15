@@ -11,6 +11,7 @@
 #include "Carla/Sensor/Sensor.h"
 #include "Carla/Actor/ActorDefinition.h"
 #include "Carla/Sensor/LidarDescription.h"
+#include "Carla/Sensor/CarlaEmbreeScene.h"
 #include "Carla/Actor/ActorBlueprintFunctionLibrary.h"
 
 #include <util/disable-ue4-macros.h>
@@ -53,6 +54,12 @@ public:
   /// Advances the scan state of a tick whose simulation is skipped.
   virtual void SkipSimulation(const float DeltaTime);
 
+  /// Whether this sensor traces with Embree (attribute ray_backend).
+  bool UsesEmbree() const { return Description.RayBackend == TEXT("embree"); }
+
+  /// Embree scene to trace this tick, or nullptr for Chaos; set by UCarlaLidarSubsystem.
+  void SetEmbreeScene(const class FCarlaEmbreeScene *Scene) { EmbreeScene = Scene; }
+
 protected:
   virtual void BeginPlay() override;
   virtual void EndPlay(EEndPlayReason::Type EndPlayReason) override;
@@ -84,6 +91,72 @@ protected:
 
   /// Drops the rays of channels that fire only at every N-th scan azimuth.
   void ApplyChannelFiringPattern(uint32 Channels, uint32 PointsPerChannel);
+
+  /// End point of one laser: ShootLaser's direction, at Range (cm).
+  FVector ComputeLaserEnd(const float VerticalAngle, const float HorizontalAngle,
+                          const FVector &LidarBodyLocation, const FRotator &LidarBodyRotation, float Range) const;
+
+  /// Traces one channel's rays (azimuth HorizontalAngleOf(i)), skipping dropped ones; Embree uses packets.
+  template <typename AngleFn>
+  void TraceChannel(uint32 Channel, uint32 NumPoints, AngleFn &&HorizontalAngleOf,
+                    const FTransform &InverseSensorTransform, const FVector &LidarBodyLocation,
+                    const FRotator &LidarBodyRotation)
+  {
+    const float VertAngle = LaserAngles[Channel];
+    const float ChannelRange = GetChannelRange(Channel);
+    const std::vector<bool> &ChannelPreprocessCondition = RayPreprocessCondition[Channel];
+    if (EmbreeScene != nullptr)
+    {
+      constexpr uint32 Packet = FCarlaEmbreeScene::PacketSize;
+      FVector Ends[Packet];
+      bool Valid[Packet];
+      FHitResult Hits[Packet];
+      for (uint32 Base = 0u; Base < NumPoints; Base += Packet)
+      {
+        const uint32 Count = FMath::Min(Packet, NumPoints - Base);
+        bool bAny = false;
+        for (uint32 I = 0u; I < Count; ++I)
+        {
+          Valid[I] = ChannelPreprocessCondition[Base + I];
+          if (Valid[I])
+          {
+            Ends[I] = ComputeLaserEnd(VertAngle, HorizontalAngleOf(Base + I), LidarBodyLocation, LidarBodyRotation, ChannelRange);
+            bAny = true;
+          }
+        }
+        if (!bAny)
+        {
+          continue;
+        }
+        const uint32 HitMask = EmbreeScene->RaycastPacket(LidarBodyLocation, Ends, Valid, Count, Hits);
+        for (uint32 I = 0u; I < Count; ++I)
+        {
+          if (HitMask & (1u << I))
+          {
+            WriteDetectionAsync(Channel, Hits[I], InverseSensorTransform, LidarBodyLocation);
+          }
+        }
+      }
+      return;
+    }
+
+    FCollisionQueryParams TraceParams = FCollisionQueryParams(FName(TEXT("Laser_Trace")), true, this);
+    TraceParams.bTraceComplex = true;
+    TraceParams.bReturnPhysicalMaterial = false;
+    for (uint32 Point = 0u; Point < NumPoints; ++Point)
+    {
+      // Rays dropped by a subclass's PreprocessRays or by the channel's firing pattern.
+      if (!ChannelPreprocessCondition[Point])
+      {
+        continue;
+      }
+      FHitResult HitResult;
+      if (ShootLaser(VertAngle, HorizontalAngleOf(Point), HitResult, TraceParams, LidarBodyLocation, LidarBodyRotation, ChannelRange))
+      {
+        WriteDetectionAsync(Channel, HitResult, InverseSensorTransform, LidarBodyLocation);
+      }
+    }
+  }
 
   /// Method that allow to preprocess if the rays will be traced.
   virtual void PreprocessRays(uint32_t Channels, uint32_t MaxPointsPerChannel);
@@ -178,7 +251,16 @@ protected:
   std::vector<std::vector<bool>> RayPreprocessCondition;
   std::vector<uint32_t> PointsPerChannel;
 
+  /// Sweep of the last SimulateLidar: horizontal angle of the first ray and
+  /// angle swept [deg], rays cast per channel.
+  float LastSweepStartAngle = 0.0f;
+  float LastSweepAngle = 0.0f;
+  uint32 LastRaysPerChannel = 0u;
+
 private:
+
+  const class FCarlaEmbreeScene *EmbreeScene = nullptr;
+
   FSemanticLidarData SemanticLidarData;
 
   std::vector<std::vector<FSemanticDetection>> SemanticDetections;
