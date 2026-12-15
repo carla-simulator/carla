@@ -191,13 +191,13 @@ Checks in `scripts/regression/`. Offline: `signal_objects.py SOURCE.xodr TARGET.
 | --- | --- | --- | --- |
 | Town01, Town02 | 0 / 0 | 0 / 0 | Same traffic on both. |
 | Town03 | 1 / 1 | 0 / 0 | The same lane, which takes both limits depending on the road a vehicle came from. |
-| Town04 | 4 / 3 | 23 / 0 | No vehicle stuck at the end of any seed on xodr (12 over the three seeds on mirror). |
-| Town05 | 1 / 0 | 1 / 0 | |
+| Town04 | 4 / 3 | 0 / 0 | No vehicle stuck at the end of any seed on xodr (13 over the three seeds on mirror). The lanes that differ take two limits on the source too. |
+| Town05 | 1 / 0 | 0 / 0 | |
 | Town06 | 13 / 0 | 0 / 0 | |
 | Town07 | 7 / 2 | 0 / 0 | Mirror lowered five lanes from 64 or 56 km/h to 40 or 30; the two left take both limits, as on mirror. |
 | Town10HD | 0 / 0 | 0 / 0 | Mirror leaves 6 stops and yields with no box; xodr none. |
 
-Known limits: the spawned signs are CARLA's stock models, so the classic towns' MUTCD look is lost; a `Speed_N` object on a junction road is moved across its approach like other junction objects, and on Town04's interchanges some of their boxes then cover no lane (the measured limits do not change, as the roads' `<speed>` governs there).
+Known limits: the spawned signs are CARLA's stock models, so the classic towns' MUTCD look is lost; a `Speed_N` or `Stencil_STOP` object on a junction road stays on that road and is turned to face its lanes, so on Town04's interchanges a sign can stand 15–40 m from the lanes it governs, across them (`diagnose.py` flags 17 such signs `far_side`, on both paths).
 
 ## Checked on Town10HD_Opt
 
