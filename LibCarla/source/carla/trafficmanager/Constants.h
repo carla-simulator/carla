@@ -355,6 +355,27 @@ static const float RECOVERY_STEER = 0.8f;
 static const float ALIGN_ENTER_DEVIATION = 0.6f;  // normalised angle (~108 deg)
 static const float ALIGN_EXIT_DEVIATION = 0.1f;   // normalised angle (~18 deg)
 static const float MISALIGN_MAX_SPEED = 3.5f;     // m/s
+
+/// Start of a vehicle's stuck timer after this tick, or a negative value
+/// while the timer does not run. The timer runs while the vehicle stands
+/// still although it is commanded to move. An emergency stop (red light,
+/// vehicle ahead, blocked junction exit) is a reason to stand still, so it
+/// stops the timer, and the next standstill starts a new one.
+[[nodiscard]] inline double UpdateStuckSince(const double stuck_since,
+                                             const double now,
+                                             const bool emergency_stop,
+                                             const float target_velocity,
+                                             const float vehicle_speed) {
+  if (emergency_stop || target_velocity <= STUCK_SPEED || vehicle_speed >= STUCK_SPEED) {
+    return -1.0;
+  }
+  return stuck_since < 0.0 ? now : stuck_since;
+}
+
+/// True once a running stuck timer is older than STUCK_TIME.
+[[nodiscard]] inline bool IsStuck(const double stuck_since, const double now) {
+  return stuck_since >= 0.0 && now - stuck_since > STUCK_TIME;
+}
 } // namespace StuckRecovery
 
 namespace TrackTraffic {
