@@ -84,7 +84,7 @@ namespace {
 
 TEST(gnss, calendar_and_gps_time) {
   EXPECT_DOUBLE_EQ(Posix(1980, 1, 6, 0, 0), cg::kGpsEpochPosix);
-  // 2026-03-31T14:30:00Z with 18 leap seconds, as the prototype computes it.
+  // 2026-03-31T14:30:00Z with 18 leap seconds.
   EXPECT_DOUBLE_EQ(cg::UtcToGpst(SampleUtc(), 18), 1459002618.0);
 }
 
@@ -233,8 +233,9 @@ TEST(gnss, rinex4_keeps_the_legacy_records) {
       "                                                            END OF HEADER\n", bad, error));
 }
 
-TEST(gnss, orbits_match_the_prototype) {
-  // Positions from RTKLIB, checked against gnss_orbit.py (itself within 5 mm of gnss_lib_py for GPS).
+TEST(gnss, orbits_match_the_reference) {
+  // Positions from RTKLIB, checked against an independent implementation of the
+  // broadcast orbits (itself within 5 mm of gnss_lib_py for GPS).
   const cg::Constellation constellation = SampleConstellation();
   const double gpst = constellation.GpsTime(0.0);
   EXPECT_DOUBLE_EQ(gpst, 1459002618.0);
