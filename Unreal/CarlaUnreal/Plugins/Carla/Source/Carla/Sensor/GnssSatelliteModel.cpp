@@ -112,8 +112,7 @@ FGnssSatelliteModel::FTraceResult FGnssSatelliteModel::Trace(
     const FVector &End,
     const FCollisionQueryParams &Params) const
 {
-  // Trace with complex collision (as the LiDAR), re-tracing past what doesn't block (sky, decals, vegetation, poles).
-  // Runs on worker threads: the caller holds the physics scene's read lock.
+  // Complex collision as the LiDAR, re-tracing past sky, decals, vegetation and poles; caller holds the read lock.
   FTraceResult Result;
   FCollisionQueryParams Query = Params;
   for (int Pass = 0; Pass < 16; ++Pass)
@@ -289,8 +288,7 @@ csd::GnssData FGnssSatelliteModel::Measure(
       ToSatellites[Index] = Frame.EnuToWorld(Sky[Index].enu);
     }
 
-    // The traces run in parallel (as the LiDAR's and the radar's) under one read lock of the physics scene; every
-    // satellite writes only its own path, so the result does not depend on the order the tasks run in.
+    // Parallel traces under one physics read lock, as the LiDAR; each satellite writes only its own path.
     auto LockedPhysics = FPhysicsObjectExternalInterface::LockRead(World->GetPhysicsScene());
     {
       TRACE_CPUPROFILER_EVENT_SCOPE(FGnssSatelliteModel::TraceSatellites);

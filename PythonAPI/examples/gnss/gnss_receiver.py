@@ -50,8 +50,7 @@ WGS84_E2 = 6.69437999014e-3
 
 
 def horizontal_error(measured, truth):
-    """(east, north) error [m] of `measured` against `truth`, both
-    carla.GeoLocation-like (latitude, longitude in degrees)."""
+    """(east, north) error [m] of `measured` against `truth`, both with latitude and longitude in degrees."""
     lat = math.radians(truth.latitude)
     w = math.sqrt(1.0 - WGS84_E2 * math.sin(lat) ** 2)
     meridian = WGS84_A * (1.0 - WGS84_E2) / w ** 3
@@ -62,8 +61,7 @@ def horizontal_error(measured, truth):
 
 
 def local_axes(world_map, location):
-    """Unit CARLA world vectors (x, y) of local east and north at `location`,
-    measured through the map's projection."""
+    """Unit world vectors of local east and north at `location`, measured through the map's projection."""
     origin = world_map.transform_to_geolocation(location)
     along_x = world_map.transform_to_geolocation(location + carla.Location(x=10.0))
     along_y = world_map.transform_to_geolocation(location + carla.Location(y=10.0))

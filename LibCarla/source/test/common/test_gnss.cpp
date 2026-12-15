@@ -234,8 +234,7 @@ TEST(gnss, rinex4_keeps_the_legacy_records) {
 }
 
 TEST(gnss, orbits_match_the_reference) {
-  // Positions from RTKLIB, checked against an independent implementation of the
-  // broadcast orbits (itself within 5 mm of gnss_lib_py for GPS).
+  // Positions from RTKLIB, checked against an independent orbit implementation within 5 mm of gnss_lib_py.
   const cg::Constellation constellation = SampleConstellation();
   const double gpst = constellation.GpsTime(0.0);
   EXPECT_DOUBLE_EQ(gpst, 1459002618.0);
