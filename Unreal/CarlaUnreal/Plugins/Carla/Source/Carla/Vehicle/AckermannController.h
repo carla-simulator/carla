@@ -10,6 +10,8 @@
 #include "Vehicle/VehicleAckermannControl.h"
 #include "Vehicle/VehicleControl.h"
 
+#include <optional>
+
 // Forward declaration
 class ACarlaWheeledVehicle;
 
@@ -118,7 +120,6 @@ private:
   FVehicleAckermannControl UserTargetPoint;
 
   // Target point after aplying restrictions
-  float TargetSteer = 0.0;
   float TargetSteerSpeed = 0.0;
   float TargetSpeed = 0.0;
   float TargetAcceleration = 0.0;
@@ -152,6 +153,7 @@ private:
 
   // Vehicle state
   float VehicleMaxSteering = 0.0f;       // [rad]
+  std::optional<float> LastSteeringLimit; // [rad]
 
   float VehicleSteer = 0.0f;             // [rad]
   float VehicleSpeed = 0.0f;             // [m/s]

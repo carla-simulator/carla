@@ -44,7 +44,6 @@ void FAckermannController::ApplySettings(const FAckermannControllerSettings& Set
 void FAckermannController::SetTargetPoint(const FVehicleAckermannControl& AckermannControl) {
   UserTargetPoint = AckermannControl;
 
-  TargetSteer = FMath::Clamp(UserTargetPoint.Steer, -VehicleMaxSteering, VehicleMaxSteering);
   TargetSteerSpeed = FMath::Abs(UserTargetPoint.SteerSpeed);
   TargetSpeed = UserTargetPoint.Speed;
   TargetAcceleration = FMath::Abs(UserTargetPoint.Acceleration);
@@ -59,6 +58,7 @@ void FAckermannController::Reset() {
 
   // Reset control parameters
   Steer = 0.0f;
+  LastSteeringLimit.reset();
   Throttle = 0.0f;
   Brake = 0.0f;
   bReverse = false;
@@ -100,18 +100,21 @@ void FAckermannController::RunLoop(FVehicleControl& Control) {
   }
 
   // Update control command
-  Control.Steer = Steer / VehicleMaxSteering;
+  Control.Steer = VehicleMaxSteering > 0.0f ? Steer / VehicleMaxSteering : 0.0f;
+  LastSteeringLimit = VehicleMaxSteering;
   Control.Throttle = FMath::Clamp(Throttle, 0.0f, 1.0f);
   Control.Brake = FMath::Clamp(Brake, 0.0f, 1.0f);
   Control.bReverse = bReverse;
 }
 
 void FAckermannController::RunControlSteering() {
+  const float TargetSteer = FMath::Clamp(
+      UserTargetPoint.Steer, -VehicleMaxSteering, VehicleMaxSteering);
   if (FMath::Abs(TargetSteerSpeed) < 0.001) {
     Steer = TargetSteer;
   } else {
     float SteerDelta = TargetSteerSpeed * DeltaTime;
-    if (FMath::Abs(TargetSteer - VehicleSteer) < SteerDelta) {
+    if (FMath::Abs(TargetSteer - VehicleSteer) <= SteerDelta) {
       Steer = TargetSteer;
     } else {
       float SteerDirection = (TargetSteer > VehicleSteer) ? 1.0f : -1.0f;
@@ -223,8 +226,10 @@ void FAckermannController::UpdateVehicleState(const ACarlaWheeledVehicle* Vehicl
   // Update simulation state
   DeltaTime = AccumulatedTime;
 
-  // Update Vehicle state
-  VehicleSteer = Vehicle->GetVehicleControl().Steer * VehicleMaxSteering;
+  // Recover the previous angle using the limit that normalized it.
+  const float LastSteer = Vehicle->GetVehicleControl().Steer *
+      LastSteeringLimit.value_or(VehicleMaxSteering);
+  VehicleSteer = FMath::Clamp(LastSteer, -VehicleMaxSteering, VehicleMaxSteering);
   VehicleSpeed = AccumulatedDistance / AccumulatedTime;  // Mean over the period
   AccumulatedTime = 0.0f;
   AccumulatedDistance = 0.0f;
@@ -234,5 +239,7 @@ void FAckermannController::UpdateVehicleState(const ACarlaWheeledVehicle* Vehicl
 }
 
 void FAckermannController::UpdateVehiclePhysics(const ACarlaWheeledVehicle* Vehicle) {
-  VehicleMaxSteering = FMath::DegreesToRadians(Vehicle->GetMaximumSteerAngle());
+  VehicleMaxSteering = FMath::Max(0.0f, FMath::DegreesToRadians(Vehicle->GetMaximumSteerAngle()));
+  // Physics can change between control updates while the last angle is held.
+  Steer = FMath::Clamp(Steer, -VehicleMaxSteering, VehicleMaxSteering);
 }
