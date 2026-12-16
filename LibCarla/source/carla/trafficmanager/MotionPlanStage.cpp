@@ -11,6 +11,7 @@
 
 #include "carla/client/TrafficSign.h"
 #include "carla/client/TrafficLight.h"
+#include "carla/road/SignalType.h"
 #include "carla/rpc/TrafficLightState.h"
 
 #include "carla/trafficmanager/Constants.h"
@@ -640,6 +641,36 @@ std::pair<bool, float> MotionPlanStage::CollisionHandling(const CollisionHazardD
   return {collision_emergency_stop, dynamic_target_velocity};
 }
 
+const std::vector<MotionPlanStage::CachedLandmark> &MotionPlanStage::GetLandmarksAhead(
+    const SimpleWaypoint &waypoint,
+    float max_distance) {
+
+  const auto key = std::make_pair(&waypoint, max_distance);
+  auto cached = landmark_cache.find(key);
+  if (cached != landmark_cache.end()) {
+    return cached->second;
+  }
+
+  std::vector<CachedLandmark> landmarks;
+  for (const auto &landmark : waypoint.GetWaypoint()->GetAllLandmarksInDistance(max_distance, false)) {
+    const std::string type = landmark->GetType();
+    const cg::Location location = landmark->GetWaypoint()->GetTransform().location;
+    if (type == "1000001") {  // Traffic light
+      landmarks.push_back({location, TL_TARGET_VELOCITY, std::nullopt});
+    } else if (type == road::SignalType::StopSign()) {
+      landmarks.push_back({location, STOP_TARGET_VELOCITY, std::nullopt});
+    } else if (type == road::SignalType::YieldSign()) {
+      landmarks.push_back({location, YIELD_TARGET_VELOCITY, std::nullopt});
+    } else if (type == road::SignalType::MaximumSpeed()) {
+      const std::optional<double> limit = landmark->GetSpeedLimitKmh();
+      if (limit.has_value()) {
+        landmarks.push_back({location, 0.0f, static_cast<float>(*limit)});
+      }
+    }
+  }
+  return landmark_cache.emplace(key, std::move(landmarks)).first->second;
+}
+
 float MotionPlanStage::GetLandmarkTargetVelocity(const SimpleWaypoint& waypoint,
                                                  const cg::Location vehicle_location,
                                                  const ActorId actor_id,
@@ -649,35 +680,18 @@ float MotionPlanStage::GetLandmarkTargetVelocity(const SimpleWaypoint& waypoint,
 
     float landmark_target_velocity = std::numeric_limits<float>::max();
 
-    auto all_landmarks = waypoint.GetWaypoint()->GetAllLandmarksInDistance(max_distance, false);
+    for (const auto &landmark : GetLandmarksAhead(waypoint, max_distance)) {
 
-    for (auto &landmark: all_landmarks) {
-
-      auto landmark_location = landmark->GetWaypoint()->GetTransform().location;
-      auto landmark_type = landmark->GetType();
-      auto distance = landmark_location.Distance(vehicle_location);
+      auto distance = landmark.location.Distance(vehicle_location);
 
       if (distance > max_distance) {
         continue;
       }
 
-      float minimum_velocity = max_target_velocity;
-      if (landmark_type == "1000001") {  // Traffic light
-        minimum_velocity = TL_TARGET_VELOCITY;
-      } else if (landmark_type == "206") {  // Stop
-        minimum_velocity = STOP_TARGET_VELOCITY;
-      } else if (landmark_type == "205") {  // Yield
-        minimum_velocity = YIELD_TARGET_VELOCITY;
-      } else if (landmark_type == "274") {  // Speed limit
-        const std::optional<double> limit = landmark->GetSpeedLimitKmh();
-        if (!limit.has_value()) {
-          continue;
-        }
-        const float value = parameters.GetVehicleTargetVelocity(
-            actor_id, static_cast<float>(*limit)) / 3.6f;
+      float minimum_velocity = landmark.fixed_min_velocity;
+      if (landmark.speed_limit_kmh.has_value()) {
+        const float value = parameters.GetVehicleTargetVelocity(actor_id, *landmark.speed_limit_kmh) / 3.6f;
         minimum_velocity = (value < max_target_velocity) ? value : max_target_velocity;
-      } else {
-        continue;
       }
 
       float v = std::max(((max_target_velocity - minimum_velocity) / max_distance) * distance + minimum_velocity, minimum_velocity);
@@ -729,6 +743,7 @@ void MotionPlanStage::Reset() {
   teleportation_instance.clear();
   stuck_since.clear();
   recovery_state.clear();
+  landmark_cache.clear();
 }
 
 } // namespace traffic_manager
