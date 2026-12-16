@@ -205,7 +205,7 @@ bool UActorDispatcher::DestroyActor(FCarlaActor::IdType ActorId)
     }
 
     // Destroy the actor.
-    UE_LOG(LogCarla, Log, TEXT("UActorDispatcher::Destroying actor: '%s' %x"), *Id, Actor);
+    UE_LOG(LogCarla, Log, TEXT("UActorDispatcher::Destroying actor: '%s' %p"), *Id, Actor);
     UE_LOG(LogCarla, Log, TEXT("            %s"), Actor?*Actor->GetName():*FString("None"));
     if (!Actor || !Actor->Destroy())
     {
