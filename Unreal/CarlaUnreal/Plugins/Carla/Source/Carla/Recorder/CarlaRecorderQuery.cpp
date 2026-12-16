@@ -931,7 +931,7 @@ std::string CarlaRecorderQuery::QueryCollisions(std::string Filename, char Categ
       for (i = 0; i < Total; ++i)
       {
         EventDel.Read(File);
-        Actors.erase(EventAdd.DatabaseId);
+        Actors.erase(EventDel.DatabaseId);
       }
       break;
 
@@ -1099,7 +1099,7 @@ std::string CarlaRecorderQuery::QueryBlocked(std::string Filename, double MinTim
       for (i = 0; i < Total; ++i)
       {
         EventDel.Read(File);
-        Actors.erase(EventAdd.DatabaseId);
+        Actors.erase(EventDel.DatabaseId);
       }
       break;
 
