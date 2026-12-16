@@ -10,15 +10,34 @@
 #include "Carla/Vehicle/MovementComponents/DefaultMovementComponent.h"
 #include "Carla/Util/RayTracer.h"
 
+#include <util/ue-header-guard-begin.h>
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Misc/Paths.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
+#include <util/ue-header-guard-end.h>
+
 #include <util/disable-ue4-macros.h>
 #include <carla/rpc/String.h>
 #ifdef WITH_CHRONO
-#include "chrono_vehicle/utils/ChUtilsJSON.h"
+#include "chrono_thirdparty/rapidjson/document.h"
 #endif
 #include <util/enable-ue4-macros.h>
 
+#ifdef WITH_CHRONO
+// Declared here: including ChUtilsJSON.h triggers -Wdelete-non-abstract-non-virtual-dtor in libc++.
+namespace chrono {
+namespace vehicle {
+CH_VEHICLE_API void ReadFileJSON(const std::string& filename, rapidjson::Document& d);
+CH_VEHICLE_API std::shared_ptr<ChEngine> ReadEngineJSON(const std::string& filename);
+CH_VEHICLE_API std::shared_ptr<ChTransmission> ReadTransmissionJSON(const std::string& filename);
+CH_VEHICLE_API std::shared_ptr<ChTire> ReadTireJSON(const std::string& filename);
+}  // namespace vehicle
+}  // namespace chrono
+#endif
 
-void UChronoMovementComponent::CreateChronoMovementComponent(
+
+FString UChronoMovementComponent::CreateChronoMovementComponent(
     ACarlaWheeledVehicle* Vehicle,
     uint64_t MaxSubsteps,
     float MaxSubstepDeltaTime,
@@ -28,6 +47,11 @@ void UChronoMovementComponent::CreateChronoMovementComponent(
     FString BaseJSONPath)
 {
   #ifdef WITH_CHRONO
+  auto Fail = [](const FString& Error)
+  {
+    UE_LOG(LogCarla, Error, TEXT("%s; Chrono physics not enabled."), *Error);
+    return Error;
+  };
   UChronoMovementComponent* ChronoMovementComponent = NewObject<UChronoMovementComponent>(Vehicle);
   if (!VehicleJSON.IsEmpty())
   {
@@ -45,12 +69,99 @@ void UChronoMovementComponent::CreateChronoMovementComponent(
   {
     ChronoMovementComponent->BaseJSONPath = BaseJSONPath;
   }
+  else
+  {
+    // The templates of the source tree this server was built from, else those staged at the package root.
+    ChronoMovementComponent->BaseJSONPath = FPaths::ConvertRelativePathToFull(
+        FPaths::ProjectDir() / TEXT("../../Co-Simulation/Chrono/Vehicles/"));
+    if (!FPaths::DirectoryExists(ChronoMovementComponent->BaseJSONPath))
+    {
+      ChronoMovementComponent->BaseJSONPath = FPaths::ConvertRelativePathToFull(
+          FPaths::RootDir() / TEXT("Co-Simulation/Chrono/Vehicles/"));
+    }
+    if (!ChronoMovementComponent->BaseJSONPath.EndsWith(TEXT("/")))
+    {
+      ChronoMovementComponent->BaseJSONPath += TEXT("/");
+    }
+  }
   ChronoMovementComponent->MaxSubsteps = MaxSubsteps;
   ChronoMovementComponent->MaxSubstepDeltaTime = MaxSubstepDeltaTime;
+
+  // Resolve the engine and transmission named by the powertrain template before swapping components.
+  const std::string PowertrainPath =
+      carla::rpc::FromFString(ChronoMovementComponent->BaseJSONPath) +
+      carla::rpc::FromFString(ChronoMovementComponent->PowertrainJSON);
+  rapidjson::Document Powertrain;
+  chrono::vehicle::ReadFileJSON(PowertrainPath, Powertrain);
+  if (!Powertrain.IsObject() ||
+      !Powertrain.HasMember("Engine Input File") ||
+      !Powertrain["Engine Input File"].IsString() ||
+      !Powertrain.HasMember("Transmission Input File") ||
+      !Powertrain["Transmission Input File"].IsString())
+  {
+    return Fail(FString::Printf(TEXT(
+        "Chrono powertrain template %s must name an \"Engine Input File\" and a "
+        "\"Transmission Input File\""),
+        *carla::rpc::ToFString(PowertrainPath)));
+  }
+  ChronoMovementComponent->EngineJSON =
+      carla::rpc::ToFString(Powertrain["Engine Input File"].GetString());
+  ChronoMovementComponent->TransmissionJSON =
+      carla::rpc::ToFString(Powertrain["Transmission Input File"].GetString());
+
+  // Check every template up front: Chrono neither null-checks unreadable files nor checks their "Type".
+  const std::pair<const FString*, const char*> Templates[] = {
+      {&ChronoMovementComponent->VehicleJSON, "Vehicle"},
+      {&ChronoMovementComponent->TireJSON, "Tire"},
+      {&ChronoMovementComponent->EngineJSON, "Engine"},
+      {&ChronoMovementComponent->TransmissionJSON, "Transmission"}};
+  for (const auto& [Template, ExpectedType] : Templates)
+  {
+    const std::string TemplatePath =
+        carla::rpc::FromFString(ChronoMovementComponent->BaseJSONPath) +
+        carla::rpc::FromFString(*Template);
+    rapidjson::Document Document;
+    chrono::vehicle::ReadFileJSON(TemplatePath, Document);
+    if (!Document.IsObject())
+    {
+      return Fail(FString::Printf(
+          TEXT("Could not read Chrono template %s"),
+          *carla::rpc::ToFString(TemplatePath)));
+    }
+    if (!Document.HasMember("Type") || !Document["Type"].IsString() ||
+        std::string(Document["Type"].GetString()) != ExpectedType ||
+        !Document.HasMember("Template") || !Document["Template"].IsString())
+    {
+      return Fail(FString::Printf(
+          TEXT("Chrono template %s is not a \"%s\" template (its \"Type\" must be "
+               "\"%s\" and it must name a \"Template\")"),
+          *carla::rpc::ToFString(TemplatePath),
+          *carla::rpc::ToFString(ExpectedType),
+          *carla::rpc::ToFString(ExpectedType)));
+    }
+  }
+
+  // Build the Chrono vehicle before swapping components, so a rejection keeps the current physics.
+  ChronoMovementComponent->CarlaVehicle = Vehicle;
+  try
+  {
+    ChronoMovementComponent->InitializeChronoVehicle();
+  }
+  catch (const std::exception& Exception)
+  {
+    return Fail(FString::Printf(
+        TEXT("Chrono could not build the vehicle: %s"),
+        *carla::rpc::ToFString(Exception.what())));
+  }
+
   Vehicle->SetCarlaMovementComponent(ChronoMovementComponent);
   ChronoMovementComponent->RegisterComponent();
+  return FString();
   #else
-  UE_LOG(LogCarla, Warning, TEXT("Error: Chrono is not enabled") );
+  const FString Error = TEXT(
+      "Chrono is not enabled in this build; configure CARLA with -DENABLE_CHRONO=ON");
+  UE_LOG(LogCarla, Warning, TEXT("Error: %s"), *Error);
+  return Error;
   #endif
 }
 
@@ -60,28 +171,28 @@ using namespace chrono;
 using namespace chrono::vehicle;
 
 constexpr double CMTOM = 0.01;
-ChVector<> UE4LocationToChrono(const FVector& Location)
+ChVector3d UE4LocationToChrono(const FVector& Location)
 {
-  return CMTOM*ChVector<>(Location.X, -Location.Y, Location.Z);
+  return CMTOM*ChVector3d(Location.X, -Location.Y, Location.Z);
 }
 constexpr double MTOCM = 100;
-FVector ChronoToUE4Location(const ChVector<>& position)
+FVector ChronoToUE4Location(const ChVector3d& position)
 {
   return MTOCM*FVector(position.x(), -position.y(), position.z());
 }
-ChVector<> UE4DirectionToChrono(const FVector& Location)
+ChVector3d UE4DirectionToChrono(const FVector& Location)
 {
-  return ChVector<>(Location.X, -Location.Y, Location.Z);
+  return ChVector3d(Location.X, -Location.Y, Location.Z);
 }
-FVector ChronoToUE4Direction(const ChVector<>& position)
+FVector ChronoToUE4Direction(const ChVector3d& position)
 {
   return FVector(position.x(), -position.y(), position.z());
 }
-ChQuaternion<> UE4QuatToChrono(const FQuat& Quat)
+ChQuaterniond UE4QuatToChrono(const FQuat& Quat)
 {
-  return ChQuaternion<>(Quat.W, -Quat.X, Quat.Y, -Quat.Z);
+  return ChQuaterniond(Quat.W, -Quat.X, Quat.Y, -Quat.Z);
 }
-FQuat ChronoToUE4Quat(const ChQuaternion<>& quat)
+FQuat ChronoToUE4Quat(const ChQuaterniond& quat)
 {
   return FQuat(-quat.e1(), quat.e2(), -quat.e3(), quat.e0());
 }
@@ -91,52 +202,133 @@ UERayCastTerrain::UERayCastTerrain(
     chrono::vehicle::ChVehicle* ChrVehicle)
     : CarlaVehicle(UEVehicle), ChronoVehicle(ChrVehicle) {}
 
+namespace
+{
+  // Down from the wheel point + 0.5 m: what the terrain searches below a point (cm).
+  constexpr double TerrainSearchDistance = 1000000.0;
+  // Bridge a gap from up to a tire's width around the point (cm; the sedan's is 24.5, road-marking gaps on Town10HD_Opt at most 20), in rings this far apart.
+  constexpr double NearbyGroundRadius = 25.0;
+  constexpr double NearbyGroundRingStep = 5.0;
+  constexpr int NearbyGroundDirections = 8;
+  // Ground beside the point counts only this far below it (cm), so a gap is not bridged to a road under a bridge.
+  constexpr double NearbyGroundMaxDrop = 150.0;
+
+  bool TraceDown(UWorld *World, const AActor *Ignored, const FVector &Start, double Distance, FHitResult &Hit)
+  {
+    FCollisionQueryParams CollisionQueryParams;
+    CollisionQueryParams.AddIgnoredActor(Ignored);
+    CollisionQueryParams.bReturnPhysicalMaterial = true;
+    return World->LineTraceSingleByChannel(
+        Hit,
+        Start,
+        Start + FVector(0, 0, -Distance),
+        ECC_GameTraceChannel2, // camera (any collision)
+        CollisionQueryParams,
+        FCollisionResponseParams());
+  }
+}
+
 std::pair<bool, FHitResult>
     UERayCastTerrain::GetTerrainProperties(const FVector &Location) const
 {
-  const double MaxDistance = 1000000;
-  FVector StartLocation = Location;
-  FVector EndLocation = Location + FVector(0,0,-1)*MaxDistance; // search downwards
   FHitResult Hit;
-  FCollisionQueryParams CollisionQueryParams;
-  CollisionQueryParams.AddIgnoredActor(CarlaVehicle);
-  bool bDidHit = CarlaVehicle->GetWorld()->LineTraceSingleByChannel(
-      Hit,
-      StartLocation,
-      EndLocation,
-      ECC_GameTraceChannel2, // camera (any collision)
-      CollisionQueryParams,
-      FCollisionResponseParams()
-  );
+  const bool bDidHit = TraceDown(CarlaVehicle->GetWorld(), CarlaVehicle, Location, TerrainSearchDistance, Hit);
   return std::make_pair(bDidHit, Hit);
 }
 
-double UERayCastTerrain::GetHeight(const ChVector<>& loc) const
+std::pair<bool, FHitResult>
+    UERayCastTerrain::FindNearbyGround(const FVector &Location) const
 {
-  FVector Location = ChronoToUE4Location(loc + ChVector<>(0,0,0.5)); // small offset to detect the ground properly
+  // The nearest ring with ground wins, and within it the highest hit: the edge a tire spanning the gap rests on.
+  UWorld *World = CarlaVehicle->GetWorld();
+  for (double Radius = NearbyGroundRingStep; Radius <= NearbyGroundRadius; Radius += NearbyGroundRingStep)
+  {
+    bool bFound = false;
+    FHitResult Best;
+    for (int i = 0; i < NearbyGroundDirections; ++i)
+    {
+      const double Angle = 2.0 * PI * i / NearbyGroundDirections;
+      const FVector Start = Location + FVector(Radius * FMath::Cos(Angle), Radius * FMath::Sin(Angle), 0.0);
+      FHitResult Hit;
+      // Location is 0.5 m above the wheel point.
+      if (TraceDown(World, CarlaVehicle, Start, 50.0 + NearbyGroundMaxDrop, Hit) &&
+          (!bFound || Hit.Location.Z > Best.Location.Z))
+      {
+        Best = Hit;
+        bFound = true;
+      }
+    }
+    if (bFound)
+    {
+      return std::make_pair(true, Best);
+    }
+  }
+  return std::make_pair(false, FHitResult());
+}
+
+void UERayCastTerrain::GetProperties(
+    const ChVector3d& loc,
+    ChVector3d& point,
+    double& height,
+    ChVector3d& normal,
+    float& friction) const
+{
+  // One trace from slightly above answers every query; Chrono 10 tires also read the contact point.
+  const FVector Location = ChronoToUE4Location(loc + ChVector3d(0,0,0.5));
   auto point_pair = GetTerrainProperties(Location);
+  if (!point_pair.first)
+  {
+    point_pair = FindNearbyGround(Location);
+  }
   if (point_pair.first)
   {
-    double Height = CMTOM*static_cast<double>(point_pair.second.Location.Z);
-    return Height;
+    const FHitResult &Hit = point_pair.second;
+    // The ground under loc itself, also when it was found beside it.
+    height = UE4LocationToChrono(Hit.Location).z();
+    point = ChVector3d(loc.x(), loc.y(), height);
+    normal = UE4DirectionToChrono(Hit.Normal);
+    // Use the surface's Chaos friction, which Chrono's tires scale their grip by.
+    const UPhysicalMaterial* Material = Hit.PhysMaterial.Get();
+    friction = Material ? Material->Friction : DefaultFriction;
+    return;
   }
-  return -1000000.0;
+  friction = DefaultFriction;
+  height = -1000000.0;
+  point = ChVector3d(loc.x(), loc.y(), height);
+  normal = UE4DirectionToChrono(FVector(0,0,1));
 }
-ChVector<> UERayCastTerrain::GetNormal(const ChVector<>& loc) const
+
+double UERayCastTerrain::GetHeight(const ChVector3d& loc) const
 {
-  FVector Location = ChronoToUE4Location(loc);
-  auto point_pair = GetTerrainProperties(Location);
-  if (point_pair.first)
-  {
-    FVector Normal = point_pair.second.Normal;
-    auto ChronoNormal = UE4DirectionToChrono(Normal);
-    return ChronoNormal;
-  }
-  return UE4DirectionToChrono(FVector(0,0,1));
+  ChVector3d Point, Normal;
+  double Height;
+  float Friction;
+  GetProperties(loc, Point, Height, Normal, Friction);
+  return Height;
 }
-float UERayCastTerrain::GetCoefficientFriction(const ChVector<>& loc) const
+ChVector3d UERayCastTerrain::GetPoint(const ChVector3d& loc) const
 {
-  return 1;
+  ChVector3d Point, Normal;
+  double Height;
+  float Friction;
+  GetProperties(loc, Point, Height, Normal, Friction);
+  return Point;
+}
+ChVector3d UERayCastTerrain::GetNormal(const ChVector3d& loc) const
+{
+  ChVector3d Point, Normal;
+  double Height;
+  float Friction;
+  GetProperties(loc, Point, Height, Normal, Friction);
+  return Normal;
+}
+float UERayCastTerrain::GetCoefficientFriction(const ChVector3d& loc) const
+{
+  ChVector3d Point, Normal;
+  double Height;
+  float Friction;
+  GetProperties(loc, Point, Height, Normal, Friction);
+  return Friction;
 }
 
 void UChronoMovementComponent::BeginPlay()
@@ -145,13 +337,14 @@ void UChronoMovementComponent::BeginPlay()
 
   DisableUE4VehiclePhysics();
 
-  // // // Chrono System
-  Sys.Set_G_acc(ChVector<>(0, 0, -9.81));
-  Sys.SetSolverType(ChSolver::Type::BARZILAIBORWEIN);
-  Sys.SetSolverMaxIterations(150);
-  Sys.SetMaxPenetrationRecoverySpeed(4.0);
+  // Step after the ticks that hand this tick's control to ProcessControl (the AI controller's, and the vehicle's own in velocity control); otherwise the order varies and synchronous runs drift apart.
+  AddTickPrerequisiteActor(CarlaVehicle);
+  if (AController* Controller = CarlaVehicle->GetController())
+  {
+    AddTickPrerequisiteActor(Controller);
+  }
 
-  InitializeChronoVehicle();
+  // The Chrono vehicle was already built by CreateChronoMovementComponent.
 
   // Create the terrain
   Terrain = chrono_types::make_shared<UERayCastTerrain>(CarlaVehicle, Vehicle.get());
@@ -166,6 +359,14 @@ void UChronoMovementComponent::BeginPlay()
 
 void UChronoMovementComponent::InitializeChronoVehicle()
 {
+  // // // Chrono System
+  // Chrono 9+ has no default collision system; use Bullet as Chrono 6 did.
+  Sys.SetCollisionSystemType(ChCollisionSystem::Type::BULLET);
+  Sys.SetGravitationalAcceleration(ChVector3d(0, 0, -9.81));
+  Sys.SetSolverType(ChSolver::Type::BARZILAIBORWEIN);
+  Sys.GetSolver()->AsIterative()->SetMaxIterations(150);
+  Sys.SetMaxPenetrationRecoverySpeed(4.0);
+
   // Initial location with small offset to prevent falling through the ground
   FVector VehicleLocation = CarlaVehicle->GetActorLocation() + FVector(0,0,25);
   FQuat VehicleRotation = CarlaVehicle->GetActorRotation().Quaternion();
@@ -173,7 +374,7 @@ void UChronoMovementComponent::InitializeChronoVehicle()
   auto ChronoRotation = UE4QuatToChrono(VehicleRotation);
 
   // Set base path for vehicle JSON files
-  vehicle::SetDataPath(carla::rpc::FromFString(BaseJSONPath));
+  SetVehicleDataPath(carla::rpc::FromFString(BaseJSONPath));
 
   std::string BasePath_string = carla::rpc::FromFString(BaseJSONPath);
 
@@ -196,21 +397,38 @@ void UChronoMovementComponent::InitializeChronoVehicle()
       *VehicleJSONPath,
       *PowerTrainJSONPath,
       *TireJSONPath);
-  // Create JSON vehicle
+  // Engine and transmission resolved from the powertrain template in CreateChronoMovementComponent.
+  std::string EngineJSON_string =
+      BasePath_string + carla::rpc::FromFString(EngineJSON);
+  std::string TransmissionJSON_string =
+      BasePath_string + carla::rpc::FromFString(TransmissionJSON);
+
+  // Create JSON vehicle; its powertrain and tires come from the RPC templates, not the vehicle JSON.
   Vehicle = chrono_types::make_shared<WheeledVehicle>(
       &Sys,
-      VehiclePath_string);
-  Vehicle->Initialize(ChCoordsys<>(ChronoLocation, ChronoRotation));
+      VehiclePath_string,
+      false,
+      false);
+  Vehicle->Initialize(ChCoordsysd(ChronoLocation, ChronoRotation));
   Vehicle->GetChassis()->SetFixed(false);
   // Create and initialize the powertrain System
-  auto powertrain = ReadPowertrainJSON(
-      PowerTrain_string);
-  Vehicle->InitializePowertrain(powertrain);
-  // Create and initialize the tires
+  auto Engine = ReadEngineJSON(EngineJSON_string);
+  auto Transmission = ReadTransmissionJSON(TransmissionJSON_string);
+  if (!Engine || !Transmission)
+  {
+    throw std::runtime_error("could not read the engine or transmission template");
+  }
+  Vehicle->InitializePowertrain(
+      chrono_types::make_shared<ChPowertrainAssembly>(Engine, Transmission));
+  // Create the tires without visualization; a MESH one crashes the server if the tire .obj is missing.
   for (auto& axle : Vehicle->GetAxles()) {
       for (auto& wheel : axle->GetWheels()) {
           auto tire = ReadTireJSON(Tire_string);
-          Vehicle->InitializeTire(tire, wheel, VisualizationType::MESH);
+          if (!tire)
+          {
+            throw std::runtime_error("could not read the tire template");
+          }
+          Vehicle->InitializeTire(tire, wheel, VisualizationType::NONE);
       }
   }
 }
@@ -218,17 +436,17 @@ void UChronoMovementComponent::InitializeChronoVehicle()
 void UChronoMovementComponent::ProcessControl(FVehicleControl &Control)
 {
   VehicleControl = Control;
-  auto PowerTrain = Vehicle->GetPowertrain();
-  if (PowerTrain)
+  auto Transmission = Vehicle ? Vehicle->GetTransmission() : nullptr;
+  if (Transmission && Transmission->IsAutomatic())
   {
-    if (VehicleControl.bReverse)
-    {
-      PowerTrain->SetDriveMode(ChPowertrain::DriveMode::REVERSE);
-    }
-    else
-    {
-      PowerTrain->SetDriveMode(ChPowertrain::DriveMode::FORWARD);
-    }
+    Transmission->asAutomatic()->SetDriveMode(VehicleControl.bReverse ?
+        ChAutomaticTransmission::DriveMode::REVERSE :
+        ChAutomaticTransmission::DriveMode::FORWARD);
+  }
+  // Report the gear back (-1 reverse, 0 neutral, 1+ forward), or FlushVehicleControl() drops reverse.
+  if (Transmission)
+  {
+    Control.Gear = Transmission->GetCurrentGear();
   }
 }
 
@@ -237,6 +455,18 @@ void UChronoMovementComponent::TickComponent(float DeltaTime,
       FActorComponentTickFunction* ThisTickFunction)
 {
   TRACE_CPUPROFILER_EVENT_SCOPE(UChronoMovementComponent::TickComponent);
+  // A pose this component did not write comes from set_transform: restart Chrono there instead of reading the jump as divergence.
+  constexpr double TeleportDistance = 1.0; // cm
+  constexpr double TeleportAngle = 0.01; // rad
+  if (bLastActorPoseValid &&
+      (FVector::Dist(CarlaVehicle->GetActorLocation(), LastActorLocation) > TeleportDistance ||
+       CarlaVehicle->GetActorQuat().AngularDistance(LastActorRotation) > TeleportAngle))
+  {
+    if (!ResetChronoVehicle())
+    {
+      return;
+    }
+  }
   if (DeltaTime > MaxSubstepDeltaTime)
   {
     uint64_t NumberSubSteps =
@@ -267,26 +497,72 @@ void UChronoMovementComponent::TickComponent(float DeltaTime,
     AdvanceChronoSimulation(DeltaTime);
   }
 
-  const auto ChronoPositionOffset = ChVector<>(0,0,-0.25f);
-  auto VehiclePos = Vehicle->GetVehiclePos() + ChronoPositionOffset;
-  auto VehicleRot = Vehicle->GetVehicleRot();
+  const auto ChronoPositionOffset = ChVector3d(0,0,-0.25f);
+  auto VehiclePos = Vehicle->GetPos() + ChronoPositionOffset;
+  auto VehicleRot = Vehicle->GetRot();
   double Time = Vehicle->GetSystem()->GetChTime();
 
   FVector NewLocation = ChronoToUE4Location(VehiclePos);
   FQuat NewRotation = ChronoToUE4Quat(VehicleRot);
-  if(NewLocation.ContainsNaN() || NewRotation.ContainsNaN())
+  // Before moving the actor, hand a diverged simulation (non-finite, too fast, or jumping) back to Chaos at rest.
+  constexpr double MaxPlausibleSpeed = 150.0; // m/s, 540 km/h
+  constexpr double MaxPlausibleTurnRate = 4.0 * PI; // rad/s, 720 deg/s
+  auto IsFinite = [](double X, double Y, double Z, double W = 0.0)
   {
-    UE_LOG(LogCarla, Warning, TEXT(
-        "Error: Chrono vehicle position or rotation contains NaN. Disabling chrono physics..."));
-    UDefaultMovementComponent::CreateDefaultMovementComponent(CarlaVehicle);
-    return;
-  }
-  CarlaVehicle->SetActorLocation(NewLocation);
+    return FMath::IsFinite(X) && FMath::IsFinite(Y) &&
+        FMath::IsFinite(Z) && FMath::IsFinite(W);
+  };
+  const double ChronoSpeed = Vehicle->GetPointVelocity(ChVector3d(0,0,0)).Length();
   FRotator NewRotator = NewRotation.Rotator();
   // adding small rotation to compensate chrono offset
   const float ChronoPitchOffset = 2.5f;
-  NewRotator.Add(ChronoPitchOffset, 0.f, 0.f); 
+  NewRotator.Add(ChronoPitchOffset, 0.f, 0.f);
+  const double JumpSpeed = DeltaTime > 0.f ?
+      CMTOM * FVector::Dist(NewLocation, CarlaVehicle->GetActorLocation()) / DeltaTime :
+      0.0;
+  const double TurnRate = DeltaTime > 0.f ?
+      CarlaVehicle->GetActorQuat().AngularDistance(NewRotator.Quaternion()) / DeltaTime :
+      0.0;
+  if (!IsFinite(NewLocation.X, NewLocation.Y, NewLocation.Z) ||
+      !IsFinite(NewRotation.X, NewRotation.Y, NewRotation.Z, NewRotation.W) ||
+      !FMath::IsFinite(ChronoSpeed) || ChronoSpeed > MaxPlausibleSpeed ||
+      JumpSpeed > MaxPlausibleSpeed || TurnRate > MaxPlausibleTurnRate)
+  {
+    bLastActorPoseValid = false;
+    UE_LOG(LogCarla, Warning, TEXT(
+        "Error: Chrono simulation diverged (non-finite pose, a speed of %g m/s, "
+        "a jump of %g m/s or a turn of %g deg/s). Disabling chrono physics..."),
+        ChronoSpeed, JumpSpeed, FMath::RadiansToDegrees(TurnRate));
+    DisableChronoPhysics(true);
+    return;
+  }
+  CarlaVehicle->SetActorLocation(NewLocation);
   CarlaVehicle->SetActorRotation(NewRotator);
+  LastActorLocation = CarlaVehicle->GetActorLocation();
+  LastActorRotation = CarlaVehicle->GetActorQuat();
+  bLastActorPoseValid = true;
+}
+
+bool UChronoMovementComponent::ResetChronoVehicle()
+{
+  UE_LOG(LogCarla, Log, TEXT("Chrono vehicle teleported; restarting Chrono at rest at the new pose."));
+  bLastActorPoseValid = false;
+  Terrain.reset();
+  Vehicle.reset();
+  Sys.Clear();
+  try
+  {
+    InitializeChronoVehicle();
+  }
+  catch (const std::exception& Exception)
+  {
+    UE_LOG(LogCarla, Warning, TEXT("Chrono could not rebuild the vehicle after a teleport (%s); reverting to the default physics."),
+        *carla::rpc::ToFString(Exception.what()));
+    DisableChronoPhysics(true);
+    return false;
+  }
+  Terrain = chrono_types::make_shared<UERayCastTerrain>(CarlaVehicle, Vehicle.get());
+  return true;
 }
 
 void UChronoMovementComponent::AdvanceChronoSimulation(float StepSize)
@@ -295,7 +571,7 @@ void UChronoMovementComponent::AdvanceChronoSimulation(float StepSize)
   double Throttle = VehicleControl.Throttle;
   double Steering = -VehicleControl.Steer; // RHF to LHF
   double Brake = VehicleControl.Brake + VehicleControl.bHandBrake;
-  Vehicle->Synchronize(Time, {Steering, Throttle, Brake}, *Terrain.get());
+  Vehicle->Synchronize(Time, {Steering, Throttle, Brake, 0.0}, *Terrain.get());
   Vehicle->Advance(StepSize);
   Sys.DoStepDynamics(StepSize);
 }
@@ -305,7 +581,7 @@ FVector UChronoMovementComponent::GetVelocity() const
   if (Vehicle)
   {
     return ChronoToUE4Location(
-        Vehicle->GetVehiclePointVelocity(ChVector<>(0,0,0)));
+        Vehicle->GetPointVelocity(ChVector3d(0,0,0)));
   }
   return FVector();
 }
@@ -314,10 +590,10 @@ int32 UChronoMovementComponent::GetVehicleCurrentGear() const
 {
   if (Vehicle)
   {
-    auto PowerTrain = Vehicle->GetPowertrain();
-    if (PowerTrain)
+    auto Transmission = Vehicle->GetTransmission();
+    if (Transmission)
     {
-      return PowerTrain->GetCurrentTransmissionGear();
+      return Transmission->GetCurrentGear();
     }
   }
   return 0;
@@ -336,6 +612,7 @@ void UChronoMovementComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
   if(!CarlaVehicle)
   {
+    Super::EndPlay(EndPlayReason);
     return;
   }
   // reset callbacks to react to collisions
@@ -345,20 +622,28 @@ void UChronoMovementComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
       this, &UChronoMovementComponent::OnVehicleOverlap);
   CarlaVehicle->GetMesh()->SetCollisionResponseToChannel(
       ECollisionChannel::ECC_WorldStatic, ECollisionResponse::ECR_Block);
+  Super::EndPlay(EndPlayReason);
 }
 #endif
 
-void UChronoMovementComponent::DisableChronoPhysics()
+void UChronoMovementComponent::DisableSpecialPhysics()
+{
+  DisableChronoPhysics();
+}
+
+void UChronoMovementComponent::DisableChronoPhysics(bool bResetVelocity)
 {
   this->SetComponentTickEnabled(false);
-  EnableUE4VehiclePhysics(true);
+  // Read before the swap below, while GetVelocity() is still Chrono's.
+  const FVector Velocity = bResetVelocity ? FVector::ZeroVector : GetVelocity();
   CarlaVehicle->OnActorHit.RemoveDynamic(this, &UChronoMovementComponent::OnVehicleHit);
   CarlaVehicle->GetMesh()->OnComponentBeginOverlap.RemoveDynamic(
       this, &UChronoMovementComponent::OnVehicleOverlap);
   CarlaVehicle->GetMesh()->SetCollisionResponseToChannel(
       ECollisionChannel::ECC_WorldStatic, ECollisionResponse::ECR_Block);
+  // Swap components before re-enabling Chaos, which reads the velocity (NaN from a diverged Chrono).
   UDefaultMovementComponent::CreateDefaultMovementComponent(CarlaVehicle);
-  carla::log_warning("Chrono physics does not support collisions yet, reverting to default PhysX physics.");
+  EnableUE4VehiclePhysics(Velocity, bResetVelocity);
 }
 
 void UChronoMovementComponent::OnVehicleHit(AActor *Actor,
@@ -366,6 +651,8 @@ void UChronoMovementComponent::OnVehicleHit(AActor *Actor,
     FVector NormalImpulse,
     const FHitResult &Hit)
 {
+  UE_LOG(LogCarla, Warning, TEXT("Chrono physics does not support collisions yet, reverting to the default physics (hit %s)."),
+      *GetNameSafe(OtherActor));
   DisableChronoPhysics();
 }
 
@@ -381,8 +668,57 @@ void UChronoMovementComponent::OnVehicleOverlap(
 {
   if (OtherComp->GetCollisionResponseToChannel(
       ECollisionChannel::ECC_WorldDynamic) ==
-      ECollisionResponse::ECR_Block)
+      ECollisionResponse::ECR_Block &&
+      !IsDrivenOver(OtherComp))
   {
+    const UStaticMeshComponent* StaticMesh = Cast<UStaticMeshComponent>(OtherComp);
+    UE_LOG(LogCarla, Warning, TEXT("Chrono physics does not support collisions yet, reverting to the default physics (overlapped %s of %s)."),
+        StaticMesh ? *GetNameSafe(StaticMesh->GetStaticMesh()) : *GetNameSafe(OtherComp), *GetNameSafe(OtherActor));
     DisableChronoPhysics();
   }
+}
+
+bool UChronoMovementComponent::IsDrivenOver(const UPrimitiveComponent *Component) const
+{
+#ifdef WITH_CHRONO
+  // Ground the vehicle drives over (under a wheel's contact patch, or no taller than a curb above the lowest tire bottom) is carried by the terrain, not a collision.
+  constexpr double MaxClimbHeight = 15.0; // cm
+  if (!Vehicle || !Component)
+  {
+    return false;
+  }
+  UWorld *World = CarlaVehicle->GetWorld();
+  const FVector Forward = CarlaVehicle->GetActorForwardVector();
+  const FVector Right = CarlaVehicle->GetActorRightVector();
+  FCollisionQueryParams CollisionQueryParams;
+  CollisionQueryParams.AddIgnoredActor(CarlaVehicle);
+  double LowestWheelBottom = TNumericLimits<double>::Max();
+  bool bUnderAWheel = false;
+  for (const auto &Axle : Vehicle->GetAxles())
+  {
+    for (const auto &Wheel : Axle->GetWheels())
+    {
+      const auto Tire = Wheel->GetTire();
+      const double Radius = (Tire ? Tire->GetRadius() : 0.35) * MTOCM;
+      const double HalfWidth = 0.5 * (Tire ? Tire->GetWidth() : 0.25) * MTOCM;
+      const FVector Centre = ChronoToUE4Location(Wheel->GetPos());
+      LowestWheelBottom = FMath::Min(LowestWheelBottom, Centre.Z - Radius);
+      for (double Along : {-Radius, 0.0, Radius})
+      {
+        for (double Across : {-HalfWidth, 0.0, HalfWidth})
+        {
+          const FVector Start = Centre + Along * Forward + Across * Right;
+          FHitResult Hit;
+          bUnderAWheel = bUnderAWheel || (World->LineTraceSingleByChannel(
+                  Hit, Start, Start - FVector(0, 0, 2.0 * Radius),
+                  ECC_GameTraceChannel2, CollisionQueryParams, FCollisionResponseParams()) &&
+              Hit.GetComponent() == Component);
+        }
+      }
+    }
+  }
+  return bUnderAWheel || Component->Bounds.GetBox().Max.Z < LowestWheelBottom + MaxClimbHeight;
+#else
+  return false;
+#endif
 }

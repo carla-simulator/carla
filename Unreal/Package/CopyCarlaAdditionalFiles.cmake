@@ -7,6 +7,7 @@ file (REMOVE_RECURSE
   ${CARLA_PACKAGE_ARCHIVE_PATH}/Tools
   ${CARLA_PACKAGE_ARCHIVE_PATH}/Skills
   ${CARLA_PACKAGE_ARCHIVE_PATH}/Util
+  ${CARLA_PACKAGE_ARCHIVE_PATH}/Co-Simulation
   ${CARLA_PACKAGE_ARCHIVE_PATH}/AGENTS.md
   ${CARLA_PACKAGE_ARCHIVE_PATH}/.mcp.json
   ${CARLA_PACKAGE_ARCHIVE_PATH}/CarlaUnreal/Plugins/Carla/Shaders)
@@ -93,8 +94,10 @@ file (COPY ${CARLA_WORKSPACE_PATH}/PythonAPI/util/opendrive/ DESTINATION ${CARLA
 # they also hold local models, venvs, caches and outputs that must not be packaged.
 #  - the example folders the docs and CHANGELOG point at;
 #  - the agent skill library and the MCP server that serves it, which resolves
-#    the library as ../../Skills from its own folder (Docs/agent_skills.md).
+#    the library as ../../Skills from its own folder (Docs/agent_skills.md);
+#  - the Chrono vehicle templates enable_chrono_physics() defaults to.
 set (CARLA_PACKAGE_TRACKED_TREES
+  Co-Simulation/Chrono/Vehicles
   PythonAPI/examples/nvidia
   PythonAPI/examples/av_stacks
   PythonAPI/util/tools
@@ -160,8 +163,6 @@ if (CARLA_DLSS_SDK_RESOLVED AND NOT CARLA_DLSS_SDK_RESOLVED STREQUAL "disabled")
     file (COPY_FILE ${CARLA_DLSS_SDK_RESOLVED}/LICENSE.txt ${DLSS_SNIPPET_DESTINATION}/NVIDIA_DLSS_LICENSE.txt)
   endif ()
 endif ()
-
-# file (COPY ${CARLA_WORKSPACE_PATH}/Co-Simulation/ DESTINATION ${CARLA_PACKAGE_ARCHIVE_PATH}/Co-Simulation/)
 
 # make_directory (${CARLA_PACKAGE_ARCHIVE_PATH}/HDMaps/)
 # file (GLOB PYTHON_HDMAP_FILES ${CARLA_WORKSPACE_PATH}/Unreal/CarlaUnreal/Content/Carla/HDMaps/*.pcd)
