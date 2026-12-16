@@ -627,10 +627,10 @@ TEST(gnss, direct_satellites_inside_the_earth_are_refused) {
       {carla::rpc::GnssSatellite::FromDirection("X01", 90.0, 15.0)}, kTokyo, error)) << error;
   const uint64_t revision = constellation.GetRevision();
   // 5 km away from Tokyo is still inside the WGS-84 equatorial sphere.
-  carla::rpc::GnssSatellite near = carla::rpc::GnssSatellite::FromDirection("X02", 0.0, 45.0);
-  near.range = 5e3;
+  carla::rpc::GnssSatellite close_by = carla::rpc::GnssSatellite::FromDirection("X02", 0.0, 45.0);
+  close_by.range = 5e3;
   EXPECT_FALSE(constellation.SetDirectSatellites(
-      {carla::rpc::GnssSatellite::FromDirection("X03", 0.0, 60.0), near}, kTokyo, error));
+      {carla::rpc::GnssSatellite::FromDirection("X03", 0.0, 60.0), close_by}, kTokyo, error));
   EXPECT_NE(error.find("X02"), std::string::npos);
   EXPECT_FALSE(constellation.SetDirectSatellites(
       {carla::rpc::GnssSatellite::FromEcef("X04", 1e6, 0.0, 0.0)}, kTokyo, error));
