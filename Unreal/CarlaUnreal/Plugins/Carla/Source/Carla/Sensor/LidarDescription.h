@@ -89,6 +89,22 @@ struct CARLA_API FLidarDescription
   UPROPERTY(EditAnywhere)
   float AzimuthRangeEnd = 180.0f;
 
+  /// Elevation of each channel in degrees (replaces UpperFovLimit / LowerFovLimit).
+  UPROPERTY(EditAnywhere)
+  TArray<float> ChannelElevations;
+
+  /// Azimuth offset of each channel in degrees, added to the scan azimuth.
+  UPROPERTY(EditAnywhere)
+  TArray<float> ChannelAzimuthOffsets;
+
+  /// Each channel fires at every N-th scan azimuth (1 = every azimuth).
+  UPROPERTY(EditAnywhere)
+  TArray<int32> ChannelAzimuthDivisors;
+
+  /// Maximum range of each channel in centimeters (replaces Range).
+  UPROPERTY(EditAnywhere)
+  TArray<float> ChannelRanges;
+
   /// ROS 2 output like a lidar driver: one message per full rotation, stamped
   /// at its first point, per-point time_stamp, firing order, driver azimuth.
   UPROPERTY(EditAnywhere)

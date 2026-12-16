@@ -73,7 +73,24 @@ protected:
 
   /// Shoot a laser ray-trace, return whether the laser hit something.
   bool ShootLaser(const float VerticalAngle, float HorizontalAngle, FHitResult &HitResult, FCollisionQueryParams& TraceParams,
-                  const FVector &LidarBodyLocation, const FRotator &LidarBodyRotation) const;
+                  const FVector &LidarBodyLocation, const FRotator &LidarBodyRotation, float Range) const;
+
+  /// Per-channel scan pattern values, or the uniform pattern's where a list is empty.
+  float GetChannelAzimuthOffset(uint32 Channel) const
+  {
+    return Description.ChannelAzimuthOffsets.IsValidIndex(Channel) ? Description.ChannelAzimuthOffsets[Channel] : 0.0f;
+  }
+  uint32 GetChannelAzimuthDivisor(uint32 Channel) const
+  {
+    return Description.ChannelAzimuthDivisors.IsValidIndex(Channel) ? uint32(FMath::Max(1, Description.ChannelAzimuthDivisors[Channel])) : 1u;
+  }
+  float GetChannelRange(uint32 Channel) const
+  {
+    return Description.ChannelRanges.IsValidIndex(Channel) ? Description.ChannelRanges[Channel] : Description.Range;
+  }
+
+  /// Drops the rays of channels that fire only at every N-th scan azimuth.
+  void ApplyChannelFiringPattern(uint32 Channels, uint32 MaxPointsPerChannel);
 
   /// End point of one laser: ShootLaser's direction, at Range (cm).
   FVector ComputeLaserEnd(const float VerticalAngle, const float HorizontalAngle,
@@ -86,7 +103,7 @@ protected:
                     const FRotator &LidarBodyRotation)
   {
     const float VertAngle = LaserAngles[Channel];
-    const float ChannelRange = Description.Range;
+    const float ChannelRange = GetChannelRange(Channel);
     const std::vector<bool> &ChannelPreprocessCondition = RayPreprocessCondition[Channel];
     if (EmbreeScene != nullptr)
     {
@@ -128,13 +145,13 @@ protected:
     TraceParams.bReturnPhysicalMaterial = false;
     for (uint32 Point = 0u; Point < NumPoints; ++Point)
     {
-      // Rays dropped by a subclass's PreprocessRays.
+      // Rays dropped by a subclass's PreprocessRays or by the channel's firing pattern.
       if (!ChannelPreprocessCondition[Point])
       {
         continue;
       }
       FHitResult HitResult;
-      if (ShootLaser(VertAngle, HorizontalAngleOf(Point), HitResult, TraceParams, LidarBodyLocation, LidarBodyRotation))
+      if (ShootLaser(VertAngle, HorizontalAngleOf(Point), HitResult, TraceParams, LidarBodyLocation, LidarBodyRotation, ChannelRange))
       {
         WriteDetectionAsync(Channel, HitResult, InverseSensorTransform, LidarBodyLocation);
       }
