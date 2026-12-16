@@ -22,7 +22,7 @@ camera_bp.set_attribute('enable_dlss', 'True')
 camera_bp.set_attribute('dlss_screen_percentage', '50')
 ```
 
-It is meant for RGB rigs, where the gain grows with the number of cameras. Do not use it on ground-truth cameras (depth, segmentation): reconstructed pixels corrupt label and depth maps.
+It is meant for RGB rigs, where the gain grows with the number of cameras. When post-processing is disabled, as on depth and segmentation cameras, CARLA ignores the requested scale and renders at full resolution. This prevents interpolation from changing encoded depth and label values.
 
 `PythonAPI/examples/manual_control_5cam.py` spawns a five-camera 1080p rig on an autopilot vehicle and toggles DLSS-SR live with `D`, so the frame-rate and quality impact can be compared directly.
 
