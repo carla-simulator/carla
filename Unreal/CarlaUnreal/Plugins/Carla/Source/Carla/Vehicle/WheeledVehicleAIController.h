@@ -20,6 +20,7 @@
 class ACarlaWheeledVehicle;
 class URandomEngine;
 class URoadMap;
+namespace carla { namespace road { class Map; } }
 
 /// Wheeled vehicle controller with optional AI.
 UCLASS()
@@ -252,6 +253,11 @@ private:
 
   UPROPERTY(VisibleAnywhere)
   bool bHasMapSpeedLimit = false;
+
+  /// Location and map of the last UpdateMapSpeedLimit that looked the limit up.
+  FVector SpeedLimitLocation = FVector::ZeroVector;
+  const carla::road::Map *SpeedLimitMap = nullptr;
+  bool bHasSpeedLimitLocation = false;
 
   UPROPERTY(VisibleAnywhere)
   ETrafficLightState TrafficLightState = ETrafficLightState::Green;
