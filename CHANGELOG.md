@@ -76,7 +76,7 @@
   * **Terrain.** The CARLA terrain answers Chrono's contact-point query (Chrono 10's tires read it, and the default put the ground at z=0, so a vehicle on elevated ground fell or bounced), and its friction comes from the surface's physical material instead of a fixed 1.0. Where the straight-down trace finds no ground, as in the gaps road markings leave in the road's collision, the terrain takes the ground from within 25 cm around the point instead of putting it 1,000 km below the wheel.
   * **Hand-back to Chaos.** Chrono does not simulate collisions: a collision hands the vehicle back to Chaos, logged to `CarlaUnreal.log`. Driving over ground under a wheel or no taller than a curb (15 cm) is not a collision. A diverging simulation (a non-finite pose, an implausible speed or jump) is handed back to Chaos at rest before the actor is moved; handing back now actually sets the vehicle's velocity. `set_transform` restarts Chrono at the new pose, at rest, instead of tripping the divergence check. Chrono steps after the vehicle's controller has handed it the tick's control, so synchronous runs are reproducible (the order varied, and a run took the control one tick late).
   * Added `Vehicle.restore_default_physics` (and the `UBaseCarlaMovementComponent::DisableSpecialPhysics` hook it needs), `ue4-dev`'s `restore_physx_physics`, kept as a deprecated alias. On a dormant actor both it and `enable_chrono_physics` fail.
-  * `manual_control.py` toggles Chrono with CTRL+O.
+  * `manual_control_chrono.py`, `manual_control.py` with CTRL+O to toggle Chrono on the vehicle you drive.
 
 #### Scenarios
 

@@ -96,7 +96,7 @@ See below for an example of how to enable Chrono physics:
     vehicle.enable_chrono_physics(5000, 0.002, vehicle_json, powertrain_json, tire_json, base_path)
 ```
 
-You can try the Chrono physics integration with `PythonAPI/examples/manual_control.py`: press `Ctrl + o` to enable or disable Chrono on the vehicle you drive.
+You can try the Chrono physics integration with `PythonAPI/examples/manual_control_chrono.py`, which is `manual_control.py` with one extra key: press `Ctrl + o` to enable or disable Chrono on the vehicle you drive.
 
 ---
 

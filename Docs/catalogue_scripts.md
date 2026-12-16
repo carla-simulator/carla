@@ -32,6 +32,7 @@ python3 manual_control.py
 | `manual_control.py` | Drive a vehicle with the keyboard in a Pygame window, cycling sensors, weather and vehicles live. The first script to run on a new install. `--autopilot` hands it to the Traffic Manager, `--post-process-profile` picks a [camera preset](core_camera_presets.md). |
 | `manual_control_fisheye.py` | The same, with the [fisheye cameras](ref_sensors.md#fisheye-cameras) in the sensor cycle. |
 | `manual_control_rtlens.py` | The same, starting on the [ray-traced lens camera](ref_sensors.md#ray-traced-lens-camera) with its lens models. |
+| `manual_control_chrono.py` | The same, with `Ctrl + O` to toggle [Chrono](tuto_G_chrono.md) vehicle physics; needs a server built with Chrono. |
 | `manual_control_5cam.py` | A five-camera AV rig on the vehicle, with DLSS Super Resolution toggled live on `D`. |
 | `no_rendering_mode.py` | A 2D top-down view of the map drawn from the API, with the server rendering nothing. |
 | `vehicle_gallery.py` | Spins every vehicle in the blueprint library in front of the camera, one after another. |
