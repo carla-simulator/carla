@@ -124,13 +124,7 @@ namespace traffic_manager {
   }
 
   GeoGridId SimpleWaypoint::GetGeodesicGridId() {
-    GeoGridId grid_id;
-    if (waypoint->IsJunction()) {
-      grid_id = waypoint->GetJunctionId();
-    } else {
-      grid_id = geodesic_grid_id;
-    }
-    return grid_id;
+    return geodesic_grid_id;
   }
 
   GeoGridId SimpleWaypoint::GetJunctionId() const {
