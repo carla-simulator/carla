@@ -37,18 +37,34 @@ void AGnssSensor::PostPhysTick(UWorld *World, ELevelTick TickType, float DeltaSe
 {
   TRACE_CPUPROFILER_EVENT_SCOPE(AGnssSensor::PostPhysTick);
 
-  carla::geom::Location Location = GetActorLocation();
-  carla::geom::GeoLocation CurrentLocation = CurrentGeoProjection.TransformToGeoLocation(Location);
+  carla::sensor::data::GnssData Data;
+  const UCarlaEpisode *Episode = UCarlaStatics::GetCurrentEpisode(GetWorld());
+  if (SatelliteModel.IsEnabled() && Episode != nullptr)
+  {
+    Data = SatelliteModel.Measure(*this, *Episode, *RandomEngine);
+    LatitudeValue = Data.geo_location.latitude;
+    LongitudeValue = Data.geo_location.longitude;
+    AltitudeValue = Data.geo_location.altitude;
+  }
+  else
+  {
+    carla::geom::Location Location = GetActorLocation();
+    carla::geom::GeoLocation CurrentLocation = CurrentGeoProjection.TransformToGeoLocation(Location);
 
-  // Compute the noise for the sensor
-  const float LatError = RandomEngine->GetNormalDistribution(0.0f, LatitudeDeviation);
-  const float LonError = RandomEngine->GetNormalDistribution(0.0f, LongitudeDeviation);
-  const float AltError = RandomEngine->GetNormalDistribution(0.0f, AltitudeDeviation);
+    // Compute the noise for the sensor
+    const float LatError = RandomEngine->GetNormalDistribution(0.0f, LatitudeDeviation);
+    const float LonError = RandomEngine->GetNormalDistribution(0.0f, LongitudeDeviation);
+    const float AltError = RandomEngine->GetNormalDistribution(0.0f, AltitudeDeviation);
 
-  // Apply the noise to the sensor
-  LatitudeValue = CurrentLocation.latitude + LatitudeBias + LatError;
-  LongitudeValue = CurrentLocation.longitude + LongitudeBias + LonError;
-  AltitudeValue = CurrentLocation.altitude + AltitudeBias + AltError;
+    // Apply the noise to the sensor
+    LatitudeValue = CurrentLocation.latitude + LatitudeBias + LatError;
+    LongitudeValue = CurrentLocation.longitude + LongitudeBias + LonError;
+    AltitudeValue = CurrentLocation.altitude + AltitudeBias + AltError;
+
+    Data.geo_location = carla::geom::GeoLocation{LatitudeValue, LongitudeValue, AltitudeValue};
+    Data.position_covariance = FGnssSatelliteModel::NoiseCovariance(
+        CurrentLocation.latitude, LatitudeDeviation, LongitudeDeviation, AltitudeDeviation);
+  }
 
   auto DataStream = GetDataStream(*this);
 
@@ -59,22 +75,28 @@ void AGnssSensor::PostPhysTick(UWorld *World, ELevelTick TickType, float DeltaSe
   {
     TRACE_CPUPROFILER_EVENT_SCOPE_STR("ROS2 Send");
     auto StreamId = carla::streaming::detail::token_type(GetToken()).get_stream_id();
+    const carla::ros2::GnssFixInfo Fix = FGnssSatelliteModel::MakeRos2FixInfo(Data, SatelliteModel.IsEnabled());
     AActor* ParentActor = GetAttachParentActor();
     if (ParentActor)
     {
       FTransform LocalTransformRelativeToParent = GetActorTransform().GetRelativeTransform(ParentActor->GetActorTransform());
-      ROS2->ProcessDataFromGNSS(DataStream.GetSensorType(), StreamId, LocalTransformRelativeToParent, carla::geom::GeoLocation{LatitudeValue, LongitudeValue, AltitudeValue}, this);
+      ROS2->ProcessDataFromGNSS(DataStream.GetSensorType(), StreamId, LocalTransformRelativeToParent, Data.geo_location, Fix, this);
     }
     else
     {
-      ROS2->ProcessDataFromGNSS(DataStream.GetSensorType(), StreamId, DataStream.GetSensorTransform(), carla::geom::GeoLocation{LatitudeValue, LongitudeValue, AltitudeValue}, this);
+      ROS2->ProcessDataFromGNSS(DataStream.GetSensorType(), StreamId, DataStream.GetSensorTransform(), Data.geo_location, Fix, this);
     }
   }
   #endif
   {
     TRACE_CPUPROFILER_EVENT_SCOPE_STR("AGnssSensor Stream Send");
-    DataStream.SerializeAndSend(*this, carla::geom::GeoLocation{LatitudeValue, LongitudeValue, AltitudeValue});
+    DataStream.SerializeAndSend(*this, Data);
   }
+}
+
+void AGnssSensor::SetSatelliteModelSettings(const FGnssSatelliteModelSettings &Settings)
+{
+  SatelliteModel.Configure(Settings);
 }
 
 void AGnssSensor::SetLatitudeDeviation(float Value)

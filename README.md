@@ -208,6 +208,9 @@ CARLA uses some dependencies related to 3rd party integrations:
 - [SQLite](https://www.sqlite.org), part of the PROJ dependencies, which is [in the public domain](https://www.sqlite.org/purchase/license).
 - [Xerces-C](https://xerces.apache.org/xerces-c/), a validating XML parser, which is made available under the [Apache Software License, Version 2.0](http://www.apache.org/licenses/LICENSE-2.0.html).
 - [Eigen](https://eigen.tuxfamily.org/index.php?title=Main_Page), a C++ template library for linear algebra which uses the [MPL2 license](https://www.mozilla.org/en-US/MPL/2.0/).
+- [RTKLIB](https://github.com/rtklibexplorer/RTKLIB) (rtklibexplorer), which reads RINEX navigation files and solves the position of the GNSS sensor's satellite model, under the [BSD 2-clause license](https://github.com/rtklibexplorer/RTKLIB/blob/master/license.txt).
+
+The sample GNSS navigation file in `PythonAPI/examples/gnss/data` is IGS data merged by BKG, distributed under the [CC BY 4.0 license](https://creativecommons.org/licenses/by/4.0/).
 
 CARLA uses the Autodesk FBX SDK for converting FBX to OBJ in the import process of maps. This step is optional, and the SDK is located [here](https://www.autodesk.com/developer-network/platform-technologies/fbx-sdk-2020-0)
 

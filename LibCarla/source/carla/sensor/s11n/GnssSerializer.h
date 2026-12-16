@@ -10,6 +10,7 @@
 #include "carla/geom/GeoLocation.h"
 #include "carla/rpc/ActorId.h"
 #include "carla/sensor/RawData.h"
+#include "carla/sensor/data/GnssData.h"
 
 #include <cstdint>
 #include <cstring>
@@ -24,16 +25,27 @@ namespace s11n {
   class GnssSerializer {
   public:
 
-    static geom::GeoLocation DeserializeRawData(const RawData &message) {
-      return MsgPack::UnPack<geom::GeoLocation>(message.begin(), message.size());
+    static data::GnssData DeserializeRawData(const RawData &message) {
+      return MsgPack::UnPack<data::GnssData>(message.begin(), message.size());
     }
 
     template <typename SensorT>
     static Buffer Serialize(
         const SensorT &,
+        const data::GnssData &gnss_data
+        ) {
+      return MsgPack::Pack(gnss_data);
+    }
+
+    /// A fix with no satellite information (the noise model).
+    template <typename SensorT>
+    static Buffer Serialize(
+        const SensorT &sensor,
         const geom::GeoLocation &geo_location
         ) {
-      return MsgPack::Pack(geo_location);
+      data::GnssData gnss_data;
+      gnss_data.geo_location = geo_location;
+      return Serialize(sensor, gnss_data);
     }
 
     static SharedPtr<SensorData> Deserialize(RawData &&data);

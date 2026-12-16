@@ -50,7 +50,8 @@ bool AutowareGNSSPublisher::Write(
     std::uint32_t nanoseconds,
     float tx, float ty, float tz,
     float pitch_deg, float yaw_deg, float roll_deg,
-    double mgrs_offset_x, double mgrs_offset_y, double mgrs_offset_z) {
+    double mgrs_offset_x, double mgrs_offset_y, double mgrs_offset_z,
+    const std::array<double, 9> &position_covariance) {
   // Same CARLA-to-ROS handedness conversion as CarlaTransformPublisher
   // (tier4 copied that math into AutowareGNSSPublisher::SetData).
   const TransformQuaternion tq =
@@ -70,7 +71,13 @@ bool AutowareGNSSPublisher::Write(
   pwcs->header.stamp.nanosec = nanoseconds;
   pwcs->header.frame_id = GetFrameId();
   pwcs->pose.pose = *pose;
-  pwcs->pose.covariance = {};  // TODO(tier4 parity): meaningful covariance.
+  // Position covariance from the sensor's model (zero for the noise model); orientation is not observed.
+  pwcs->pose.covariance = {};
+  for (int r = 0; r < 3; ++r) {
+    for (int c = 0; c < 3; ++c) {
+      pwcs->pose.covariance[r * 6 + c] = position_covariance[r * 3 + c];
+    }
+  }
   return true;
 }
 
