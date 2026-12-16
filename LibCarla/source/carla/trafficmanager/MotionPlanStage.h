@@ -4,6 +4,10 @@
 
 #pragma once
 
+#include <map>
+#include <optional>
+#include <utility>
+
 #include "carla/trafficmanager/DataStructures.h"
 #include "carla/trafficmanager/InMemoryMap.h"
 #include "carla/trafficmanager/LocalizationUtils.h"
@@ -53,6 +57,14 @@ private:
   };
   std::unordered_map<ActorId, double> stuck_since;
   std::unordered_map<ActorId, RecoveryState> recovery_state;
+  // Speed-relevant landmarks ahead of a waypoint, which depend only on the static map.
+  struct CachedLandmark {
+    cg::Location location;
+    float fixed_min_velocity;
+    std::optional<float> speed_limit_kmh;
+  };
+  // Bounded by the map's waypoints times the distinct search distances (one per target speed).
+  std::map<std::pair<const SimpleWaypoint *, float>, std::vector<CachedLandmark>> landmark_cache;
   ControlFrame &output_array;
   cc::Timestamp current_timestamp;
   std::unordered_map<ActorId, std::pair<float, bool>> &large_vehicles;
@@ -81,6 +93,9 @@ private:
       const ActorId actor_id,
       const cg::Vector3D offset_direction,
       const float offset_magnitude);
+
+  const std::vector<CachedLandmark> &GetLandmarksAhead(const SimpleWaypoint &waypoint,
+                                                       float max_distance);
 
   float GetLandmarkTargetVelocity(const SimpleWaypoint& waypoint,
                                   const cg::Location vehicle_location,
