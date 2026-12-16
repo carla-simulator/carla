@@ -56,6 +56,7 @@ The converter prints what it did. The counts worth checking:
 | `signals mirrored across their approach` | Lights and signs at junctions moved to the kerb side of the approach they control. |
 | `signals moved to another approach` | Signals whose approach was a one-way road that now leaves the junction, handed to the approach that now enters it. |
 | `signals moved off a driving lane` | Lights and signs whose mirrored position fell on a driving lane, as the far-side light of a T-junction can; each has a warning with the distance it moved. |
+| `junction objects turned to face their lanes` | `Speed_N` and `Stencil_STOP` objects, which CARLA reads as a speed limit and a stop, that stayed on a junction road with lanes on one side only after the move. Their orientation is set back to that side, as an object governs the lanes on the side its orientation names: without this, the speed limit or stop governs no lane. |
 | `signs moved to the new entry of one-way roads` | Information signs (speed limits, sign posts) on one-way roads, moved to the same distance from the road's new entry. |
 | `removed N elements that make no sense under the new rule` | Listed one per line; see below. |
 | `warning: ...` | Something the converter could not place or repaired; each names the road and element. |

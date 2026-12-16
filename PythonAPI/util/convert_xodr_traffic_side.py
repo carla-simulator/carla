@@ -83,6 +83,11 @@ def flip_orientation(elem):
         elem.set('orientation', '+')
 
 
+def parsed_as_signal(name):
+    """Whether CARLA reads an object of this name as a signal: Speed_N as a speed limit, Stencil_STOP as a stop."""
+    return name[:6] in ('Speed_', 'speed_') or 'Stencil_STOP' in name
+
+
 def lane_range(from_lane, to_lane):
     """Lists the lane ids between two lanes, without lane 0."""
     low, high = sorted((from_lane, to_lane))
@@ -960,10 +965,35 @@ class Converter:
         self.warn(f"signal {elem.get('id')}: its mirrored position is on a driving lane; place it by hand")
         return px, py
 
+    @staticmethod
+    def governs_lanes(road, elem):
+        """Whether an element's orientation names a side of its road that has driving lanes at its s."""
+        sides = {1 if lane_id > 0 else -1 for lane_id, lane in road.lanes_at(attr_float(elem, 's')).items()
+                 if lane_id != 0 and (lane.get('type') or '').lower() in DRIVING_TYPES}
+        named = {'+': {1}, '-': {-1}}.get(elem.get('orientation'), {1, -1})
+        return bool(sides & named)
+
+    def face_its_lanes(self, road, elem):
+        """Turns an object CARLA reads as a signal back towards the driving lanes of its road.
+
+        Such an object governs the lanes on the side its orientation names. A junction object moved across its
+        approach often stays on its own one-sided junction road, where the flipped orientation names the side
+        with no lanes: its speed limit or stop would then govern nothing.
+        """
+        if self.governs_lanes(road, elem):
+            return
+        flip_orientation(elem)
+        if self.governs_lanes(road, elem):
+            self.stats['junction objects turned to face their lanes'] += 1
+        else:
+            flip_orientation(elem)
+
     def move_signal_across_arm(self, road, elem, old, new, heading_attr='hOffset', container='signals'):
         """Mirrors an element across one approach and moves it to another, onto the road below it."""
         geometry = road.geometry
         s = attr_float(elem, 's')
+        signal_object = (container == 'objects' and parsed_as_signal(elem.get('name') or '')
+                         and self.governs_lanes(road, elem))
         x, y, hdg = geometry.evaluate(s)
         t = attr_float(elem, 't')
         px, py = x - t * math.sin(hdg), y + t * math.cos(hdg)
@@ -995,6 +1025,8 @@ class Converter:
             inertial.set('x', fmt(ix))
             inertial.set('y', fmt(iy))
             inertial.set('hdg', fmt(ih))
+        if signal_object:
+            self.face_its_lanes(new_road, elem)
         self.record(elem, 'axis', old=list(old), new=list(new), shift=[nx - mx, ny - my])
         if new_road is not road:
             road.elem.find(container).remove(elem)

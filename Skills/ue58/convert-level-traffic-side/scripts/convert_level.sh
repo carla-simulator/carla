@@ -4,8 +4,8 @@
 # editor and verifies the result.
 #
 #   bash convert_level.sh SOURCE_MAP TARGET_MAP [--dry-run] [--force] [--map-defaults] [--keep-signals]
-#                         [--boxes auto|xodr|mirror] [--suffix S] [--xodr EDITED.xodr --ops OPS.json] [--work DIR]
-#                         [--from STEP]
+#                         [--boxes auto|xodr|mirror] [--signs mirror|xodr] [--suffix S]
+#                         [--xodr EDITED.xodr --ops OPS.json] [--work DIR] [--from STEP]
 #
 #   SOURCE_MAP / TARGET_MAP   map names under Content/Carla/Maps, e.g. Town10HD_Opt Town10HD_Opt_LHT; the new
 #                             level goes next to the source one (World Partition maps sit in a folder of their own)
@@ -17,6 +17,10 @@
 #   --boxes MODE              trigger boxes of lights, stops, yields and speed limits: auto (default) lets the server
 #                             build each actor's from its signal when that signal governs a driving lane, else mirrors
 #                             the hand-placed ones; xodr builds them all; mirror mirrors them all and adds no signals
+#   --signs MODE              stop, yield and speed-limit signs: mirror (default) moves the level's sign actors with
+#                             the conversion; xodr first writes them into the OpenDRIVE file (preconvert_signs.py)
+#                             and deletes the actors, so the server spawns the signs and builds their boxes from
+#                             the converted file; --boxes and --add-signals then apply to the lights only
 #   --suffix S                name suffix of the new marking meshes, which go to Static/RoadLine/TARGET_MAP/
 #                             (default: the part of TARGET_MAP after SOURCE_MAP, without the leading underscore)
 #   --from STEP               start at a step and reuse the earlier steps' files in --work: signals, convert,
@@ -35,10 +39,10 @@ fi
 # shellcheck disable=SC1091
 source "${HERE}/env.sh" >/dev/null
 
-usage() { sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 [ $# -ge 2 ] || usage
 SOURCE="$1"; TARGET="$2"; shift 2
-FROM=dump; DRY=0; FORCE=0; DEFAULTS=0; KEEP_SIGNALS=0; ADD_SIGNALS=stop,yield,speed; BOXES=auto; SUFFIX=""; XODR=""; OPS=""; WORK=""
+FROM=dump; DRY=0; FORCE=0; DEFAULTS=0; KEEP_SIGNALS=0; ADD_SIGNALS=stop,yield,speed; BOXES=auto; SIGNS=mirror; SUFFIX=""; XODR=""; OPS=""; WORK=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
@@ -46,6 +50,7 @@ while [ $# -gt 0 ]; do
     --map-defaults) DEFAULTS=1 ;;
     --keep-signals) KEEP_SIGNALS=1 ;;
     --boxes) BOXES="$2"; shift ;;
+    --signs) SIGNS="$2"; shift ;;
     --add-signals) ADD_SIGNALS="$2"; shift ;;
     --suffix) SUFFIX="$2"; shift ;;
     --xodr) XODR="$2"; shift ;;
@@ -57,6 +62,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "${BOXES}" in auto|xodr|mirror) ;; *) echo "error: --boxes takes auto, xodr or mirror" >&2; exit 2 ;; esac
+case "${SIGNS}" in mirror|xodr) ;; *) echo "error: --signs takes mirror or xodr" >&2; exit 2 ;; esac
 case "${FROM}" in dump) STEP=1 ;; signals) STEP=2 ;; convert) STEP=3 ;; plan) STEP=4 ;; apply) STEP=5 ;;
   *) echo "error: --from takes dump, signals, convert, plan or apply" >&2; exit 2 ;; esac
 [ "${STEP}" -eq 1 ] || [ -n "${WORK}" ] || { echo "error: --from needs the --work of an earlier run" >&2; exit 2; }
@@ -114,9 +120,15 @@ fi
 if [ "${STEP}" -le 2 ]; then
 echo "== 2/6 add the signals the level's signs lack"
 rm -f "${WORK}/signals.json"
+rm -rf "${WORK:?}/signs"
 if [ -n "${XODR}" ]; then
   [ -f "${WORK}/source.xodr" ] || cp "${SRC_XODR}" "${WORK}/source.xodr"
   echo "kept: --xodr was converted from ${WORK}/source.xodr"
+elif [ "${SIGNS}" = xodr ]; then
+  "${PYTHON}" -B "${HERE}/preconvert_signs.py" --dump "${WORK}/source" --xodr "${SRC_XODR}" --out "${WORK}/signs" \
+    --carla-root "${ROOT}"
+  cp "${WORK}/signs/signs.xodr" "${WORK}/source.xodr"
+  echo "signs moved into the OpenDRIVE file: ${WORK}/signs/report.md"
 elif [ "${KEEP_SIGNALS}" -eq 1 ] || [ "${BOXES}" = mirror ]; then
   cp "${SRC_XODR}" "${WORK}/source.xodr"; echo "kept: $([ "${BOXES}" = mirror ] && echo '--boxes mirror' || echo '--keep-signals')"
 else
@@ -139,10 +151,15 @@ fi
 
 if [ "${STEP}" -le 4 ]; then
 echo "== 4/6 plan"
+DELETIONS=()
+if [ "${SIGNS}" = xodr ]; then
+  [ -s "${WORK}/signs/deletions.json" ] || { echo "error: --signs xodr needs ${WORK}/signs/deletions.json; run from signals" >&2; exit 1; }
+  DELETIONS=(--deletions "${WORK}/signs/deletions.json")
+fi
 "${PYTHON}" -B "${HERE}/plan_level.py" --dump "${WORK}/source" --source-xodr "${WORK}/source.xodr" \
   --target-xodr "${WORK}/target.xodr" --ops "${WORK}/ops.json" --target-level "${TARGET_LEVEL}" \
   --suffix "${SUFFIX}" --boxes "${BOXES}" --added-signals "${WORK}/signals.json" --out "${WORK}/plan" \
-  --carla-root "${ROOT}"
+  --carla-root "${ROOT}" "${DELETIONS[@]}"
 echo "report: ${WORK}/plan/report.md"
 fi
 if [ "${DRY}" -eq 1 ]; then

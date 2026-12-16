@@ -612,6 +612,19 @@ class Planner:
             with open(args.added_signals, encoding='utf-8') as manifest:
                 self.added_signals = {f"signal:{a['id']}": a['actor'] for a in json.load(manifest)['added']}
         self.roles = {a['name']: self.classify(a) for a in self.level['actors']}
+        # Sign actors preconvert_signs.py moved into the OpenDRIVE file: deleted, the server spawns their signs.
+        self.signs_to_xodr = []
+        self.xodr_give_way = set()
+        if getattr(args, 'deletions', None):
+            with open(args.deletions, encoding='utf-8') as deletions:
+                moved = json.load(deletions)
+            self.signs_to_xodr = sorted(name for name in moved['delete'] if name in self.roles)
+            # The stops and yields it wrote, which no actor carries: unplaced_give_way_to_nothing judges them.
+            self.xodr_give_way = {f"signal:{sign['signal']}" for sign in moved['signs']
+                                  if sign.get('action') in ('added', 'merged') and sign.get('type') in GIVE_WAY_TYPES}
+            for name in self.signs_to_xodr:
+                self.roles[name] = 'deleted'
+            self.deletes += self.signs_to_xodr
 
     # -- helpers ---------------------------------------------------------------
 
@@ -944,6 +957,36 @@ class Planner:
                 out.add(key)
                 self.report['removed'].append(f"{self.target.elements[key]['name']} ({key}): no actor, and after "
                                               'the conversion its lanes lead to no crossing or merge')
+        # A stop or yield preconvert_signs.py referenced on ordinary roads (away from a junction): dropped when it
+        # gave way to something in the source and gives way to nothing after the conversion.
+        before = self.road_reference_spots(self.args.source_xodr, self.lanes_src)
+        after = self.road_reference_spots(self.args.target_xodr, self.lanes_dst)
+        for key in sorted(self.xodr_give_way - set(refs) - out):
+            if key not in after or key not in self.target.elements:
+                continue
+            if any(self.lanes_src.conflicts(x, y) for x, y in before.get(key, ())) and \
+                    not any(self.lanes_dst.conflicts(x, y) for x, y in after[key]):
+                out.add(key)
+                self.report['removed'].append(f"{self.target.elements[key]['name']} ({key}): its lanes led to a "
+                                              'crossing or merge, after the conversion to none')
+        return out
+
+    def road_reference_spots(self, path, lanes):
+        """Where the references on ordinary roads of the signals preconvert_signs.py wrote stand, in UE cm, one point
+        per lane: {signal key: [(x, y)]}."""
+        out = defaultdict(list)
+        for road in ET.parse(path).getroot().findall('road'):
+            if road.get('junction', '-1') != '-1':
+                continue
+            for ref in road.iter('signalReference'):
+                key = f"signal:{ref.get('id')}"
+                if key not in self.xodr_give_way:
+                    continue
+                for v in ref.findall('validity'):
+                    for lane in range(int(v.get('fromLane')), int(v.get('toLane')) + 1):
+                        w = lane and lanes.map.get_waypoint_xodr(int(road.get('id')), lane, float(ref.get('s')))
+                        if w:
+                            out[key].append((w.transform.location.x * 100.0, w.transform.location.y * 100.0))
         return out
 
     def lights_sharing_an_entry(self):
@@ -2202,6 +2245,9 @@ class Planner:
         lines.append(f"- signal actors moved: {len(rep['signals'])}")
         lines.append(f"- plates moved with their host: {len(rep['plates'])}")
         lines.append(f"- legacy stop actors reflected: {len(rep['stop_boxes'])}")
+        if self.signs_to_xodr:
+            lines.append('- sign actors deleted, their signs now come from the OpenDRIVE file: '
+                         f'{len(self.signs_to_xodr)}')
         if rep['spawn_points']:
             lines.append(f"- spawn points snapped to the new lanes: {len(rep['spawn_points'])} "
                          f"(largest move {max(rep['spawn_points']):.0f} cm)")
@@ -2243,6 +2289,8 @@ def main():
     parser.add_argument('--out', required=True)
     parser.add_argument('--recipes', help='recipes file (default: references/recipes.json)')
     parser.add_argument('--added-signals', help='manifest of the signals the preprocess added (add_missing_signals.py)')
+    parser.add_argument('--deletions', help='deletions.json of preconvert_signs.py: sign actors to delete, their '
+                                            'signs having moved into --source-xodr')
     parser.add_argument('--boxes', choices=('auto', 'xodr', 'mirror'), default='auto',
                         help='trigger boxes of lights, stops, yields and speed limits: built by the server from '
                              'their signal (xodr), the hand-placed ones mirrored (mirror), or per actor (auto)')
