@@ -1329,7 +1329,7 @@ void UCustomTerrainPhysicsComponent::BeginPlay()
   InitTexture();
   
   UE_LOG(LogCarla, Log, TEXT("MainThread Data ArraySize %d "), Data.Num());
-  UE_LOG(LogCarla, Log, TEXT("Map Size %d "), SparseMap.Map.size() );
+  UE_LOG(LogCarla, Log, TEXT("Map Size %zu "), SparseMap.Map.size() );
 
   if (TilesWorker == nullptr)
   {
@@ -1726,7 +1726,7 @@ void UCustomTerrainPhysicsComponent::GenerateBenchmarkParticles(std::vector<FPar
   GenerateBoxParticles(BboxWheel2, ParticlesWheel2);
   GenerateBoxParticles(BboxWheel3, ParticlesWheel3);
 
-  UE_LOG(LogCarla, Log, TEXT("Generated %d particles"), BenchParticles.size());
+  UE_LOG(LogCarla, Log, TEXT("Generated %zu particles"), BenchParticles.size());
 }
 
 void UCustomTerrainPhysicsComponent::RunNNPhysicsSimulation(
@@ -1797,7 +1797,7 @@ void UCustomTerrainPhysicsComponent::RunNNPhysicsSimulation(
     GenerateBenchmarkParticles(BenchParticles, 
         ParticlesWheel0, ParticlesWheel1, ParticlesWheel2, ParticlesWheel3,
         BboxWheel0, BboxWheel1, BboxWheel2, BboxWheel3);
-    UE_LOG(LogCarla, Log, TEXT("Generated %d particles"), BenchParticles.size());
+    UE_LOG(LogCarla, Log, TEXT("Generated %zu particles"), BenchParticles.size());
   }
 
   if(DrawDebugInfo)
@@ -2137,12 +2137,16 @@ void UCustomTerrainPhysicsComponent::RemoveParticlesFromOrderedContainer(
       }
       else
       {
-        UE_LOG(LogCarla, Error, TEXT("Cannot Remove more from %d, currentsize %d Tile : %s"), Index,CurrentTile.ParticlesZOrdered[Index].size(), *(TilePosition.ToString()) );
+        UE_LOG(LogCarla, Error,
+            TEXT("Cannot Remove more from %u, currentsize %zu Tile : %s"),
+            Index, CurrentTile.ParticlesZOrdered[Index].size(), *(TilePosition.ToString()));
       }
     }
     else
     {
-      UE_LOG(LogCarla, Error, TEXT("RemoveParticlesFromOrderedContainer Invalid Index %d ZOrderedSize %d Tile: %s"), Index,CurrentTile.ParticlesZOrdered.size(), *(TilePosition.ToString()) );
+      UE_LOG(LogCarla, Error,
+          TEXT("RemoveParticlesFromOrderedContainer Invalid Index %u ZOrderedSize %zu Tile: %s"),
+          Index, CurrentTile.ParticlesZOrdered.size(), *(TilePosition.ToString()));
     }
   }
 }
@@ -2179,7 +2183,9 @@ void UCustomTerrainPhysicsComponent::AddParticlesToOrderedContainer(
         CurrentTile.ParticlesZOrdered[Index].insert(P->Position.Z);
       }
     }else{
-      UE_LOG(LogCarla, Error, TEXT("RemoveParticlesFromOrderedContainer Invalid Index %d ZOrderedSize %d Tile: %s"), Index,CurrentTile.ParticlesZOrdered.size(), *(TilePosition.ToString()) );
+      UE_LOG(LogCarla, Error,
+          TEXT("RemoveParticlesFromOrderedContainer Invalid Index %u ZOrderedSize %zu Tile: %s"),
+          Index, CurrentTile.ParticlesZOrdered.size(), *(TilePosition.ToString()));
     
     }
   }

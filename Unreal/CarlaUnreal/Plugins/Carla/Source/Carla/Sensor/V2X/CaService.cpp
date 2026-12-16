@@ -110,7 +110,7 @@ void CaService::SetActor(UWorld *world, AActor *Owner)
         mStationId = static_cast<long>(mCarlaActor->GetActorId());
     }
     mStationType = GetStationType();
-    UE_LOG(LogCarla, Verbose, TEXT("CaService:Initialize station type %i"), mStationType);
+    UE_LOG(LogCarla, Verbose, TEXT("CaService:Initialize station type %ld"), mStationType);
 }
 
 void CaService::SetParams(const float GenCamMin, const float GenCamMax, const bool FixedRate)
