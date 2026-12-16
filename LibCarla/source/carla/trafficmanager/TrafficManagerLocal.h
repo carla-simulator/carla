@@ -227,6 +227,9 @@ public:
   /// Method to provide synchronous tick.
   bool SynchronousTick();
 
+  /// Blocks until this TM's client has received @a frame, or warns after @a timeout.
+  void WaitForFrame(uint64_t frame, time_duration timeout) override;
+
   /// Get CARLA episode information.
   carla::client::detail::EpisodeProxy &GetEpisodeProxy();
 

@@ -91,11 +91,13 @@ void TrafficManager::Reset(uint64_t episode_id) {
   }
 }
 
-void TrafficManager::Tick() {
+void TrafficManager::Tick(const uint64_t frame, const time_duration timeout) {
   std::vector<ActorPtr> released;
   {
     std::scoped_lock<std::mutex> lock(_mutex);
     for(auto& tm : _tm_map) {
+      // The ticking client waited for the frame, but the TM may belong to another client that is a frame behind.
+      tm.second->WaitForFrame(frame, timeout);
       tm.second->SynchronousTick();
       AppendReleased(released, *tm.second);
     }
