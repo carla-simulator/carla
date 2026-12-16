@@ -9,10 +9,13 @@
 #include "carla/AtomicList.h"
 #include "carla/nav/Navigation.h"
 #include "carla/NonCopyable.h"
+#include "carla/geom/Location.h"
 #include "carla/client/Timestamp.h"
 #include "carla/rpc/ActorId.h"
 
 #include <memory>
+#include <unordered_map>
+#include <utility>
 
 namespace carla {
 namespace client {
@@ -111,6 +114,9 @@ namespace detail {
     };
 
     AtomicList<WalkerHandle> _walkers;
+
+    /// Each vehicle's location and elapsed time at the previous crowd update.
+    std::unordered_map<ActorId, std::pair<geom::Location, double>> _vehicle_last_pose;
 
     /// check a few walkers and if they don't exist then remove from the crowd
     void CheckIfWalkerExist(std::vector<WalkerHandle> walkers, const EpisodeState &state);

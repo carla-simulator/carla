@@ -15,7 +15,9 @@
 #include "carla/rpc/DebugShape.h"
 #include "carla/rpc/WalkerControl.h"
 
+#include <algorithm>
 #include <sstream>
+#include <string>
 
 namespace carla {
 namespace client {
@@ -36,6 +38,15 @@ namespace detail {
     if (!files.empty()) {
       _nav.Load(_simulator.lock()->GetCacheFile(files[0], true));
     }
+  }
+
+  // Match the server's ECarlaServerResponse texts for WalkerDead and ActorNotFound (CarlaServerResponse.cpp).
+  static bool IsWalkerDeadError(const std::string &message) {
+    return message.find("Walker is already dead") != std::string::npos;
+  }
+
+  static bool IsWalkerMissingError(const std::string &message) {
+    return message.find("Actor could not be found") != std::string::npos;
   }
 
   void WalkerNavigation::Tick(std::shared_ptr<Episode> episode) {
@@ -64,17 +75,38 @@ namespace detail {
     carla::geom::Transform trans;
     using Cmd = rpc::Command;
     std::vector<Cmd> commands;
+    std::vector<WalkerHandle> sent;
     commands.reserve(walkers->size());
+    sent.reserve(walkers->size());
     for (auto handle : *walkers) {
       // get the transform of the walker
       if (_nav.GetWalkerTransform(handle.walker, trans)) {
         float speed = _nav.GetWalkerSpeed(handle.walker);
         commands.emplace_back(Cmd::ApplyWalkerState{ handle.walker, trans, speed });
+        sent.push_back(handle);
       }
     }
-    _simulator.lock()->ApplyBatchSync(std::move(commands), false);
+    auto responses = _simulator.lock()->ApplyBatchSync(std::move(commands), false);
 
-    // check if any agent has been killed
+    // The server kills walkers on vehicle contact; stop driving the ones it reports dead or gone.
+    if (responses.size() == sent.size()) {
+      for (size_t i = 0; i < responses.size(); ++i) {
+        if (!responses[i].HasError()) {
+          continue;
+        }
+        const std::string &error = responses[i].GetError().What();
+        if (IsWalkerDeadError(error) || IsWalkerMissingError(error)) {
+          _nav.RemoveAgent(sent[i].walker);
+          // A killed walker's controller is left to the script; a destroyed walker's goes with it, as before.
+          if (IsWalkerMissingError(error)) {
+            _simulator.lock()->DestroyActor(sent[i].controller);
+          }
+          UnregisterWalker(sent[i].walker, sent[i].controller);
+        }
+      }
+    }
+
+    // Unreachable with the carla-ue58 crowd, which the CMake guard requires; kept for a crowd that marks deaths.
     bool alive;
     for (auto handle : *walkers) {
       // get the agent state
@@ -119,16 +151,28 @@ namespace detail {
     // get current state
     std::shared_ptr<const EpisodeState> state = episode->GetState();
 
+    const double now = state->GetTimestamp().elapsed_seconds;
+    std::unordered_map<ActorId, std::pair<geom::Location, double>> poses;
+
     // get all vehicles from episode
     for (auto &&actor : episode->GetActors()) {
       // only vehicles
       if (actor.description.id.rfind("vehicle.", 0) == 0) {
         // get the snapshot
         ActorSnapshot snapshot = state->GetActorSnapshot(actor.id);
+        float speed = snapshot.velocity.Length();
+        auto last = _vehicle_last_pose.find(actor.id);
+        if (last != _vehicle_last_pose.end() && now > last->second.second) {
+          // Vehicles moved by teleport (physics off, hybrid Traffic Manager) report no velocity.
+          const double moved = snapshot.transform.location.Distance(last->second.first) / (now - last->second.second);
+          speed = std::max(speed, static_cast<float>(moved));
+        }
+        poses.emplace(actor.id, std::make_pair(snapshot.transform.location, now));
         // add to the vector
-        vehicles.emplace_back(carla::nav::VehicleCollisionInfo{actor.id, snapshot.transform, actor.bounding_box});
+        vehicles.emplace_back(carla::nav::VehicleCollisionInfo{actor.id, snapshot.transform, actor.bounding_box, speed});
       }
     }
+    _vehicle_last_pose = std::move(poses);
 
     // update the vehicles found
     _nav.UpdateVehicles(vehicles);
