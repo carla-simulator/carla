@@ -1065,14 +1065,17 @@ void ASceneCaptureSensor::BeginPlay()
   // Super Resolution, bilinear fallback on non-NVIDIA hardware) fill the
   // render target. The render target itself stays at ImageWidth x ImageHeight,
   // so client-visible output resolution is unchanged.
+  // Without temporal AA this falls back to spatial interpolation, which
+  // corrupts packed depth and label bytes. Keep those captures native.
   CaptureComponent2D->CaptureScreenPercentage =
-      bEnableDLSSUpscale ? FMath::Clamp(DLSSScreenPercentage, 25.0f, 100.0f) : 100.0f;
-  if (bEnableDLSSUpscale && !bEnablePostProcessingEffects)
+      bEnableDLSSUpscale && bEnablePostProcessingEffects
+          ? FMath::Clamp(DLSSScreenPercentage, 25.0f, 100.0f)
+          : 100.0f;
+  if (bEnableDLSSUpscale && !bEnablePostProcessingEffects && DLSSScreenPercentage < 100.0f)
   {
     UE_LOG(LogCarla, Warning, TEXT(
-        "%s: DLSS upscaling requested but post-processing effects are disabled; "
-        "the capture has no temporal AA method, so the engine will spatially "
-        "upscale instead of DLSS."), *GetName());
+        "%s: ignoring DLSS scaling without post-processing to preserve native sensor values."),
+        *GetName());
   }
 
   // Call derived classes to set up their things.
