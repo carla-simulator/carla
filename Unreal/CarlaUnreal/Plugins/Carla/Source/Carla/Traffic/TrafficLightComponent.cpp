@@ -233,9 +233,13 @@ void UTrafficLightComponent::OnEndOverlapTriggerBox(UPrimitiveComponent *Overlap
         Cast<AWheeledVehicleAIController>(Vehicle->GetController());
     if (VehicleController)
     {
+      // Each overlap adds one entry, and a vehicle can span two lanes of the same light.
+      if (Vehicles.RemoveSingle(VehicleController) == 0 || Vehicles.Contains(VehicleController))
+      {
+        return;
+      }
       VehicleController->SetTrafficLightState(ETrafficLightState::Green);
       VehicleController->SetTrafficLight(nullptr);
-      Vehicles.Remove(VehicleController);
     }
   }
 }
