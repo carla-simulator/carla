@@ -66,5 +66,4 @@ A friction trigger is an actor, so it is destroyed like any other:
 friction_trigger.destroy()
 ```
 
-!!! Warning
-    Drive the vehicles out of the box first. A trigger drops its overlap callbacks as it is destroyed, so a vehicle still inside is never restored: it keeps the trigger's friction for the rest of the simulation. Put the grip back through the vehicle's [physics control](tuto_vehicle_physics.md) if that happens.
+You can destroy a trigger while a vehicle is still inside. If other triggers still cover the vehicle, the one it entered most recently sets its grip. Once no triggers remain, each wheel regains its original grip.

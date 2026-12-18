@@ -21,8 +21,6 @@ private:
 
   void Init();
 
-  void UpdateWheelsFriction(AActor *OtherActor, TArray<float>& NewFriction);
-
 public:
 
   AFrictionTrigger(const FObjectInitializer &ObjectInitializer);
@@ -66,8 +64,8 @@ protected:
 
   virtual void Tick(float DeltaTime) override;
 
-  // Friction each vehicle had when it entered, restored when it leaves
-  TMap<TWeakObjectPtr<ACarlaWheeledVehicle>, TArray<float>> OldFrictionValues;
+  // Vehicles that need their grip restored if this trigger is destroyed.
+  TSet<TWeakObjectPtr<ACarlaWheeledVehicle>> AffectedVehicles;
 
 public:
 

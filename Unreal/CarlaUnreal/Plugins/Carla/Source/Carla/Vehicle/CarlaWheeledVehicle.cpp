@@ -785,21 +785,56 @@ TArray<float> ACarlaWheeledVehicle::GetWheelsFrictionScale()
 void ACarlaWheeledVehicle::SetWheelsFrictionScale(TArray<float>& WheelsFrictionScale)
 {
   UChaosWheeledVehicleMovementComponent* Movement = GetChaosWheeledVehicleMovementComponent();
-  if (Movement)
+  for (int32 i = 0; i < WheelsFrictionScale.Num(); ++i)
   {
-    // The runtime wheel array is empty until the Chaos vehicle finishes its
-    // physics initialization: don't crash on early or mismatched requests.
-    const int32 Count = FMath::Min(Movement->Wheels.Num(), WheelsFrictionScale.Num());
-    for (int32 i = 0; i < Count; ++i)
+    if (Movement && Movement->Wheels.IsValidIndex(i))
     {
       Movement->SetWheelFrictionMultiplier(i, WheelsFrictionScale[i]);
       Movement->Wheels[i]->FrictionForceMultiplier = WheelsFrictionScale[i];
-      if (LastPhysicsControl.Wheels.IsValidIndex(i))
-      {
-        LastPhysicsControl.Wheels[i].FrictionForceMultiplier = WheelsFrictionScale[i];
-      }
+    }
+    // The trigger can disappear while physics is off and Chaos has no live wheels.
+    if (LastPhysicsControl.Wheels.IsValidIndex(i))
+    {
+      LastPhysicsControl.Wheels[i].FrictionForceMultiplier = WheelsFrictionScale[i];
     }
   }
+}
+
+bool ACarlaWheeledVehicle::EnterFrictionTrigger(const AFrictionTrigger& Trigger)
+{
+  TArray<float> Previous = GetWheelsFrictionScale();
+  if (Previous.IsEmpty())
+  {
+    return false;
+  }
+  TArray<float> NewFriction;
+  NewFriction.Init(Trigger.Friction, Previous.Num());
+  FrictionOverrides.Add({FObjectKey(&Trigger), MoveTemp(Previous)});
+  SetWheelsFrictionScale(NewFriction);
+  return true;
+}
+
+void ACarlaWheeledVehicle::LeaveFrictionTrigger(const AFrictionTrigger& Trigger)
+{
+  const FObjectKey Key(&Trigger);
+  const int32 Index = FrictionOverrides.IndexOfByPredicate(
+      [&Key](const FFrictionOverride& Entry) { return Entry.Trigger == Key; });
+  if (Index == INDEX_NONE)
+  {
+    return;
+  }
+
+  auto& Previous = FrictionOverrides[Index].PreviousFriction;
+  if (FrictionOverrides.IsValidIndex(Index + 1))
+  {
+    // A newer trigger still applies. Pass it the values to restore when it ends.
+    FrictionOverrides[Index + 1].PreviousFriction = MoveTemp(Previous);
+  }
+  else
+  {
+    SetWheelsFrictionScale(Previous);
+  }
+  FrictionOverrides.RemoveAt(Index);
 }
 
 FVehiclePhysicsControl ACarlaWheeledVehicle::GetVehiclePhysicsControl() const

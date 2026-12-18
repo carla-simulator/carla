@@ -35,13 +35,6 @@ void AFrictionTrigger::Init()
   }
 }
 
-void AFrictionTrigger::UpdateWheelsFriction(AActor *OtherActor, TArray<float>& NewFriction)
-{
-  ACarlaWheeledVehicle *Vehicle = Cast<ACarlaWheeledVehicle>(OtherActor);
-  if (Vehicle != nullptr)
-    Vehicle->SetWheelsFrictionScale(NewFriction);
-}
-
 void AFrictionTrigger::OnTriggerBeginOverlap(
     UPrimitiveComponent * /*OverlappedComp*/,
     AActor *OtherActor,
@@ -51,17 +44,11 @@ void AFrictionTrigger::OnTriggerBeginOverlap(
     const FHitResult & /*SweepResult*/)
 {
   ACarlaWheeledVehicle *Vehicle = Cast<ACarlaWheeledVehicle>(OtherActor);
-  if(Vehicle == nullptr)
-    return;
-
-  // Save original friction of the wheels. A vehicle fires one overlap per
-  // component: save it once, but retry if its wheels did not exist yet.
-  const TArray<float> *Saved = OldFrictionValues.Find(Vehicle);
-  if (Saved == nullptr || Saved->Num() == 0)
-    OldFrictionValues.Add(Vehicle, Vehicle->GetWheelsFrictionScale());
-
-  TArray<float> TriggerFriction = {Friction, Friction, Friction, Friction};
-  UpdateWheelsFriction(Vehicle, TriggerFriction);
+  // Several components can enter. Retry until the vehicle has wheels.
+  if (Vehicle && !AffectedVehicles.Contains(Vehicle) && Vehicle->EnterFrictionTrigger(*this))
+  {
+    AffectedVehicles.Add(Vehicle);
+  }
 }
 
 void AFrictionTrigger::OnTriggerEndOverlap(
@@ -70,14 +57,11 @@ void AFrictionTrigger::OnTriggerEndOverlap(
     UPrimitiveComponent * /*OtherComp*/,
     int32 /*OtherBodyIndex*/)
 {
-  // Set back the saved friction once the vehicle's last component has left
   ACarlaWheeledVehicle *Vehicle = Cast<ACarlaWheeledVehicle>(OtherActor);
-  if(Vehicle == nullptr || TriggerVolume->IsOverlappingActor(Vehicle))
-    return;
-
-  TArray<float> SavedFriction;
-  if (OldFrictionValues.RemoveAndCopyValue(Vehicle, SavedFriction))
-    UpdateWheelsFriction(Vehicle, SavedFriction);
+  if (Vehicle && !TriggerVolume->IsOverlappingActor(Vehicle) && AffectedVehicles.Remove(Vehicle))
+  {
+    Vehicle->LeaveFrictionTrigger(*this);
+  }
 }
 
 // Called when the game starts or when spawned
@@ -100,6 +84,18 @@ void AFrictionTrigger::EndPlay(const EEndPlayReason::Type EndPlayReason)
     TriggerVolume->OnComponentEndOverlap.RemoveDynamic(this, &AFrictionTrigger::OnTriggerEndOverlap);
   }
 
+  if (EndPlayReason == EEndPlayReason::Destroyed || EndPlayReason == EEndPlayReason::RemovedFromWorld)
+  {
+    for (const auto& WeakVehicle : AffectedVehicles)
+    {
+      auto* Vehicle = WeakVehicle.Get();
+      if (Vehicle && !Vehicle->IsActorBeingDestroyed())
+      {
+        Vehicle->LeaveFrictionTrigger(*this);
+      }
+    }
+  }
+  AffectedVehicles.Reset();
   Super::EndPlay(EndPlayReason);
 }
 
