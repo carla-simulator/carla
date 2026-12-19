@@ -982,3 +982,72 @@ TEST(TrafficManagerOccupancyProbes, ProbesSpanTheBoundingBox) {
   EXPECT_EQ(GetOccupancyProbes(cg::Location(), cg::Vector3D(0.0f, 0.0f, 1.0f), cg::Vector3D(2.0f, 1.0f, 0.8f)).size(),
             1u);
 }
+
+// ---- K-turn stuck timer (#10482) ------------------------------------------
+
+namespace {
+
+namespace stuck = carla::traffic_manager::constants::StuckRecovery;
+
+constexpr float kTarget = 8.0f;  // m/s, commanded to move
+constexpr double kTick = 0.1;    // s
+
+// Runs ticks first..last (inclusive, kTick apart) in one state. Returns the
+// timer start after the last tick and sets *triggered if any tick fired.
+double RunStuckTimer(double since, int first, int last, bool emergency_stop,
+                     float speed, bool *triggered) {
+  for (int i = first; i <= last; ++i) {
+    const double now = i * kTick;
+    since = stuck::UpdateStuckSince(since, now, emergency_stop, kTarget, speed);
+    *triggered = *triggered || stuck::IsStuck(since, now);
+  }
+  return since;
+}
+
+}  // namespace
+
+TEST(TrafficManagerStuckRecovery, StuckTimer_FreeStandstillTriggersAfterStuckTime) {
+  bool triggered = false;
+  // 2.9 s standing still while free to move is not stuck yet.
+  double since = RunStuckTimer(-1.0, 0, 29, false, 0.0f, &triggered);
+  EXPECT_FALSE(triggered);
+  EXPECT_DOUBLE_EQ(since, 0.0);
+  // Past STUCK_TIME it is.
+  RunStuckTimer(since, 30, 31, false, 0.0f, &triggered);
+  EXPECT_TRUE(triggered);
+}
+
+TEST(TrafficManagerStuckRecovery, StuckTimer_RedLightRestartsTheTimer) {
+  bool triggered = false;
+  // One free standstill tick behind a slow leader starts the timer.
+  double since = RunStuckTimer(-1.0, 0, 0, false, 0.0f, &triggered);
+  EXPECT_DOUBLE_EQ(since, 0.0);
+  // A 29 s red light is an emergency stop: the vehicle waits, it is not stuck.
+  since = RunStuckTimer(since, 1, 290, true, 0.0f, &triggered);
+  EXPECT_LT(since, 0.0);
+  // The first tick of green starts a new timer and does not fire the K-turn.
+  since = RunStuckTimer(since, 291, 291, false, 0.0f, &triggered);
+  EXPECT_FALSE(triggered);
+  EXPECT_DOUBLE_EQ(since, 291 * kTick);
+}
+
+TEST(TrafficManagerStuckRecovery, StuckTimer_StandstillsAroundAnEmergencyStopDoNotAddUp) {
+  bool triggered = false;
+  // 0.5 s free standstill, a 2 s emergency stop for a vehicle ahead, then
+  // 0.5 s free standstill: 3.2 s in total, of which 0.5 s without a reason.
+  double since = RunStuckTimer(-1.0, 0, 5, false, 0.0f, &triggered);
+  since = RunStuckTimer(since, 6, 26, true, 0.0f, &triggered);
+  since = RunStuckTimer(since, 27, 32, false, 0.0f, &triggered);
+  EXPECT_FALSE(triggered);
+  EXPECT_DOUBLE_EQ(since, 27 * kTick);
+}
+
+TEST(TrafficManagerStuckRecovery, StuckTimer_MovingOrUncommandedVehicleIsNotStuck) {
+  // Moving at STUCK_SPEED or faster stops the timer.
+  EXPECT_LT(stuck::UpdateStuckSince(0.0, 5.0, false, kTarget, stuck::STUCK_SPEED), 0.0);
+  // A target speed at or below STUCK_SPEED asks the vehicle to stand still.
+  EXPECT_LT(stuck::UpdateStuckSince(0.0, 5.0, false, stuck::STUCK_SPEED, 0.0f), 0.0);
+  EXPECT_FALSE(stuck::IsStuck(-1.0, 100.0));
+  EXPECT_FALSE(stuck::IsStuck(0.0, stuck::STUCK_TIME));
+  EXPECT_TRUE(stuck::IsStuck(0.0, stuck::STUCK_TIME + kTick));
+}
