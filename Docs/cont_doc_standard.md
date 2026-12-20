@@ -71,7 +71,7 @@ Two pages are generated and must never be edited directly.
 ## Building the docs
 
 ```sh
-pip3 install mkdocs
+pip3 install -r Docs/requirements.txt
 python3 -m mkdocs serve
 ```
 
