@@ -19,6 +19,7 @@
 #include <util/disable-ue4-macros.h>
 #include <carla/geom/BoundingBox.h>
 #include <carla/geom/GeoProjection.h>
+#include <carla/gnss/Constellation.h>
 #if WITH_ROS2
     #include <carla/ros2/ROS2.h>
 #endif
@@ -149,6 +150,25 @@ public:
   const carla::geom::GeoProjection &GetGeoProjection() const
   {
     return MapGeoProjection;
+  }
+
+  /// The GNSS satellites of the episode, shared by every GNSS sensor.
+  carla::gnss::Constellation &GetGnssConstellation()
+  {
+    return GnssConstellation;
+  }
+
+  const carla::gnss::Constellation &GetGnssConstellation() const
+  {
+    return GnssConstellation;
+  }
+
+  /// The geodetic position of the map's origin (its geo-reference).
+  carla::gnss::Geodetic GetGeoReference() const
+  {
+    const carla::geom::GeoLocation Origin =
+        MapGeoProjection.TransformToGeoLocation(carla::geom::Location(0.0f, 0.0f, 0.0f));
+    return {Origin.latitude, Origin.longitude, Origin.altitude};
   }
 
   // ===========================================================================
@@ -482,6 +502,8 @@ private:
   ACarlaRecorder *Recorder = nullptr;
 
   carla::geom::GeoProjection MapGeoProjection;
+
+  carla::gnss::Constellation GnssConstellation;
 
   FIntVector CurrentMapOrigin;
 

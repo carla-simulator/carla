@@ -37,7 +37,11 @@ bool CarlaGNSSPublisher::Write(
     std::uint32_t nanoseconds,
     double latitude,
     double longitude,
-    double altitude) {
+    double altitude,
+    std::uint8_t status,
+    std::uint16_t service,
+    const std::array<double, 9> &position_covariance,
+    std::uint8_t position_covariance_type) {
   auto *message = _impl->GetMessage();
   message->header.stamp.sec = seconds;
   message->header.stamp.nanosec = nanoseconds;
@@ -46,6 +50,10 @@ bool CarlaGNSSPublisher::Write(
   message->latitude = latitude;
   message->longitude = longitude;
   message->altitude = altitude;
+  message->status.status = status;
+  message->status.service = service;
+  message->position_covariance = position_covariance;
+  message->position_covariance_type = position_covariance_type;
   return true;
 }
 

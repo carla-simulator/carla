@@ -8,6 +8,8 @@
 
 #include "carla/ros2/publishers/BasePublisher.h"
 
+#include <array>
+
 #include <cstdint>
 #include <memory>
 
@@ -39,7 +41,8 @@ public:
       std::uint32_t nanoseconds,
       float tx, float ty, float tz,
       float pitch_deg, float yaw_deg, float roll_deg,
-      double mgrs_offset_x, double mgrs_offset_y, double mgrs_offset_z);
+      double mgrs_offset_x, double mgrs_offset_y, double mgrs_offset_z,
+      const std::array<double, 9> &position_covariance = {});
 
   /// Publishes both topics.
   bool Publish() override;
