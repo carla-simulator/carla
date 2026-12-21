@@ -102,6 +102,8 @@ Pass `--map-defaults` to also copy the source level's weather entry in `Config/W
 
 To keep hand edits of the converted OpenDRIVE file (signals moved onto poles), pass that file and the `--ops` file of its conversion: `--xodr EDITED.xodr --ops OPS.json`. Lights and signs follow the edited signals.
 
+Pass `--signs xodr` to build the stop, yield and speed-limit signs from the OpenDRIVE file instead of moving the level's sign actors. Before the conversion, `scripts/preconvert_signs.py` writes each sign into a copy of the file as a `<signal>` with `<signalReference>`s that rebuild its trigger boxes, and the plan deletes the sign actors, their overlays and their plates. The server then spawns the signs and builds their boxes from the converted file, so a junction that is not symmetric (Town04, Town06) no longer leaves boxes on the wrong lanes. The signs the server spawns are CARLA's stock models, not the level's own. Speed limits stay as they were: a speed sign tied to a `Speed_N` object keeps the object, and a speed sign on a road whose `<speed>` already sets the limit changes nothing, as in the source level. Lights are planned as without the option. `signs/report.md` in the work directory lists each sign, the signal it became, its references and how far each box the server builds stands from the hand-placed one. See `references/level_conversion.md` for the rules and the checks.
+
 ### Step 4 (opt-in): Check it live
 
 Only when the user asks. Start a server on the new level with **run-carla-ue58-server**, then run the live check of **convert-map-traffic-side** and, to compare traffic with another level, seeded traffic with **spawn-vehicles**:
