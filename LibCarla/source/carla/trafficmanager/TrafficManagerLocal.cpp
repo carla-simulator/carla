@@ -303,6 +303,24 @@ bool TrafficManagerLocal::SynchronousTick() {
   return true;
 }
 
+void TrafficManagerLocal::WaitForFrame(const uint64_t frame, const time_duration timeout) {
+  if (frame == 0u || !parameters.GetSynchronousMode()) {
+    return;
+  }
+  const auto simulator = episode_proxy.TryLock();
+  if (simulator == nullptr) {
+    return;
+  }
+  const auto deadline = chr::steady_clock::now() + timeout.to_chrono();
+  while (simulator->GetWorldSnapshot().GetFrame() < frame) {
+    if (chr::steady_clock::now() > deadline) {
+      log_warning("Traffic Manager: its client has not received frame", frame, "yet, stepping on an older snapshot");
+      return;
+    }
+    std::this_thread::sleep_for(chr::microseconds(100));
+  }
+}
+
 void TrafficManagerLocal::Stop() {
   run_traffic_manger.store(false);
 

@@ -11,6 +11,7 @@
 #include <mutex>
 #include <vector>
 
+#include "carla/Time.h"
 #include "carla/client/Actor.h"
 #include "carla/trafficmanager/Constants.h"
 #include "carla/trafficmanager/TrafficManagerBase.h"
@@ -50,7 +51,8 @@ public:
   /// Non-blocking: reset all TMs once per episode on the reset thread, then call @a on_done.
   static void RequestReset(uint64_t episode_id, std::function<void()> on_done);
 
-  static void Tick();
+  /// Steps every synchronous TM once its own client has received @a frame (0: no wait).
+  static void Tick(uint64_t frame = 0u, time_duration timeout = time_duration::seconds(10u));
 
   uint16_t Port() const {
     return _port;
