@@ -173,8 +173,7 @@ namespace road {
     std::vector<Rtree::TreeElement> query_result =
         _rtree.GetNearestNeighboursWithFilter(Rtree::BPoint(pos.x, pos.y, pos.z),
         [&](Rtree::TreeElement const &element) {
-          const Lane &lane = GetLane(element.second.first);
-          return (lane_type & static_cast<int32_t>(lane.GetType())) > 0;
+          return (lane_type & GetLaneTypeMask(element.second.first)) > 0;
         });
 
     if (query_result.size() == 0) {
@@ -1037,6 +1036,37 @@ namespace road {
       }
     }
     return conflicts;
+  }
+
+  void Map::CreateLaneTypeTable() {
+    size_t lane_count = 0u;
+    for (const auto &road : _data.GetRoads()) {
+      for (const auto &section : road.second.GetLaneSections()) {
+        lane_count += section.GetLanes().size();
+      }
+    }
+    _lane_types.reserve(lane_count);
+    for (const auto &road : _data.GetRoads()) {
+      for (const auto &section : road.second.GetLaneSections()) {
+        for (const auto &lane : section.GetLanes()) {
+          if (section.GetId() > 0xFFFFu || lane.first < -32768 || lane.first > 32767) {
+            _lane_types.clear();
+            return;
+          }
+          _lane_types.emplace(LaneTypeKey(road.first, section.GetId(), lane.first),
+              static_cast<int32_t>(lane.second.GetType()));
+        }
+      }
+    }
+  }
+
+  int32_t Map::GetLaneTypeMask(const Waypoint &waypoint) const {
+    // One hash lookup instead of the road, section and lane lookups of GetLane.
+    const auto it = _lane_types.find(LaneTypeKey(waypoint.road_id, waypoint.section_id, waypoint.lane_id));
+    if (it != _lane_types.end()) {
+      return it->second;
+    }
+    return static_cast<int32_t>(GetLane(waypoint).GetType());
   }
 
   const Lane &Map::GetLane(Waypoint waypoint) const {
