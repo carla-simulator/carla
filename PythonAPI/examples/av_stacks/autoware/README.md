@@ -249,13 +249,16 @@ Under the hood the script sequences, in order:
    (ground-truth localization + image republish nodes).
 6. *(classical only)* **CARLA-specific Autoware overrides** (applied via
    `docker exec`/`sed` in the container, or in the workspace install tree):
-   - `ndt_scan_matcher.param.yaml`:
+   - every `ndt_scan_matcher.param.yaml` (the package template and the
+     `autoware_localization_config` copy that `autoware_launch` loads):
      `converged_param_nearest_voxel_transformation_likelihood: 2.3 → 1.0`.
      The UE4-era prebuilt pcd maps score low against UE5.8 geometry; without
      this NDT never reports convergence. Regenerating the pcd with
      `map_tools` (step 2, option B) removes the need for this override.
-   - `tier4_localization_launch` `pose_twist_estimator.launch.xml`:
-     `stop_check_enabled → false`. The sim runs below real time, so the
+   - the localization launch files that set `stop_check_enabled`
+     (`tier4_localization_launch` `pose_twist_estimator.launch.xml` in older
+     Autoware, `autoware_localization_launch` `util/util.launch.xml` in newer
+     images): `stop_check_enabled → false`. The sim runs below real time, so the
      stopped-vehicle check never passes and initialization hangs.
    - `diagnostics/autoware-carla.yaml`: the `/autoware/localization/state`
      and `/adapi/mrm_request/delegate` diag units get `timeout: 30.0`. These
