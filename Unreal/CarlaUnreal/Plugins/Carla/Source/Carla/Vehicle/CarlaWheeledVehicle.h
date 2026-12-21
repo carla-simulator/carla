@@ -30,6 +30,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "WheeledVehiclePawn.h"
 #include "PhysicsEngine/PhysicsConstraintComponent.h"
+#include "UObject/ObjectKey.h"
 #include "VehicleAnimationInstance.h"
 #include "FoliageInstancedStaticMeshComponent.h"
 #include "CoreMinimal.h"
@@ -44,6 +45,7 @@
 
 class UBoxComponent;
 class UChaosVehicleWheel;
+class AFrictionTrigger;
 
 UENUM()
 enum class EVehicleWheelLocation : uint8 {
@@ -511,6 +513,10 @@ public:
 
   void SetWheelsFrictionScale(TArray<float> &WheelsFrictionScale);
 
+  bool EnterFrictionTrigger(const AFrictionTrigger& Trigger);
+
+  void LeaveFrictionTrigger(const AFrictionTrigger& Trigger);
+
   void SetCarlaMovementComponent(UBaseCarlaMovementComponent* MoementComponent);
 
   template<typename T = UBaseCarlaMovementComponent>
@@ -571,6 +577,13 @@ private:
   FVehicleControl LastAppliedControl;
   FVehicleAckermannControl LastAppliedAckermannControl;
   FVehiclePhysicsControl LastPhysicsControl;
+
+  struct FFrictionOverride
+  {
+    FObjectKey Trigger;
+    TArray<float> PreviousFriction;
+  };
+  TArray<FFrictionOverride> FrictionOverrides;
 
   /// Applies LastPhysicsControl.Wheels to the live Chaos wheels. Call it after
   /// every RecreatePhysicsState(), which resets them to the class defaults.
