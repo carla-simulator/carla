@@ -172,7 +172,7 @@ bool UMapPreviewUserWidget::SendStr(FString Msg)
   }
   else
   {
-    UE_LOG(LogTemp, Log, TEXT("Sent %d bytes"), BytesSent);
+    UE_LOG(LogTemp, Log, TEXT("Sent %zu bytes"), BytesSent);
     return true;
   }
 }

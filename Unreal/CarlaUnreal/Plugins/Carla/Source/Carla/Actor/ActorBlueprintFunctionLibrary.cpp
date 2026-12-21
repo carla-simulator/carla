@@ -89,12 +89,12 @@ private:
   template <typename T>
   FString GetDisplayId(const FString &Type, size_t Index, const T &Item)
   {
-    return FString::Printf(TEXT("[%s %d : %s]"), *Type, Index, *Item.Id);
+    return FString::Printf(TEXT("[%s %zu : %s]"), *Type, Index, *Item.Id);
   }
 
   FString GetDisplayId(const FString &Type, size_t Index, const FString &Item)
   {
-    return FString::Printf(TEXT("[%s %d : %s]"), *Type, Index, *Item);
+    return FString::Printf(TEXT("[%s %zu : %s]"), *Type, Index, *Item);
   }
 
   /// Applies @a Validator to each item in @a Array. Pushes a new context to the

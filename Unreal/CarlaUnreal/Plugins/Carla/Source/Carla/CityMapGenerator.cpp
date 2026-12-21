@@ -120,7 +120,7 @@ void ACityMapGenerator::GenerateGraph()
 #endif // CARLA_ROAD_GENERATOR_EXTRA_LOG
   Dcel = MapGen::GraphGenerator::Generate(MapSizeX, MapSizeY, Seed);
   UE_LOG(LogCarla, Log,
-      TEXT("Generated DCEL with: { %d vertices, %d half-edges, %d faces }"),
+      TEXT("Generated DCEL with: { %zu vertices, %zu half-edges, %zu faces }"),
       Dcel->CountNodes(),
       Dcel->CountHalfEdges(),
       Dcel->CountFaces());
