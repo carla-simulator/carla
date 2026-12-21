@@ -1745,6 +1745,13 @@ void ACarlaWheeledVehicle::CloseDoor(const EVehicleDoor DoorIdx) {
 
 void ACarlaWheeledVehicle::OpenDoorPhys(const EVehicleDoor DoorIdx)
 {
+  const uint8 DoorBit = static_cast<uint8>(1u << static_cast<int>(DoorIdx));
+  // ResetConstraints needs to rebuild the joints even for doors that are already open.
+  if (!bResettingDoorConstraints && (OpenDoorMask & DoorBit) != 0u)
+  {
+    return;
+  }
+
   UPhysicsConstraintComponent* Constraint = ConstraintsComponents[static_cast<int>(DoorIdx)];
   UPrimitiveComponent* DoorComponent = ConstraintDoor[Constraint];
   DoorComponent->DetachFromComponent(
@@ -1773,7 +1780,7 @@ void ACarlaWheeledVehicle::OpenDoorPhys(const EVehicleDoor DoorIdx)
     (*CollisionDisable)->InitComponentConstraint();
   }
 
-  OpenDoorMask |= static_cast<uint8>(1u << static_cast<int>(DoorIdx));
+  OpenDoorMask |= DoorBit;
   RecordDoorChange(DoorIdx, true);
 }
 
