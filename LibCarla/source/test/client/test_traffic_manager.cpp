@@ -933,6 +933,56 @@ TEST(TrafficManagerActuationSmoothing, Deadband_SteeringBandShrinksWithSpeed) {
       0.1005f);
 }
 
+// ---- Grid registration of vehicles Traffic Manager does not control ---------
+
+TEST(TrafficManagerOccupancyProbes, VehicleReachingIntoTheNextLaneIsProbedThere) {
+  using carla::traffic_manager::GetOccupancyProbes;
+  // Lane A along x = 0 and lane B along x = 3.5, both heading +y. A bus
+  // 2.9 m wide stands with its centre 1.55 m right of lane A's centreline:
+  // nearer lane A, with its right side 1.25 m into lane B.
+  const float lane_a = 0.0f;
+  const float lane_b = 3.5f;
+  const cg::Location centre(1.55f, 20.0f, 0.0f);
+  const cg::Vector3D heading(0.0f, 1.0f, 0.0f);
+  const cg::Vector3D extent(6.0f, 1.45f, 1.6f);
+  auto nearer_b = [&](const cg::Location &p) {
+    return std::abs(p.x - lane_b) < std::abs(p.x - lane_a);
+  };
+  // The three centreline points used before all lie nearer lane A.
+  for (const float s : {-1.0f, 0.0f, 1.0f}) {
+    EXPECT_FALSE(nearer_b(centre + cg::Location(heading * (s * extent.x))));
+  }
+  const auto probes = GetOccupancyProbes(centre, heading, extent);
+  ASSERT_EQ(probes.size(), 5u);
+  int in_b = 0;
+  for (const auto &p : probes) {
+    in_b += nearer_b(p) ? 1 : 0;
+  }
+  // The front and rear corners of the right side.
+  EXPECT_EQ(in_b, 2);
+}
+
+TEST(TrafficManagerOccupancyProbes, ProbesSpanTheBoundingBox) {
+  using carla::traffic_manager::GetOccupancyProbes;
+  const auto probes = GetOccupancyProbes(cg::Location(5.0f, -3.0f, 1.0f), cg::Vector3D(2.0f, 0.0f, 0.0f),
+                                         cg::Vector3D(2.0f, 1.0f, 0.8f));
+  ASSERT_EQ(probes.size(), 5u);
+  float min_x = 1e9f, max_x = -1e9f, min_y = 1e9f, max_y = -1e9f;
+  for (const auto &p : probes) {
+    min_x = std::min(min_x, p.x);
+    max_x = std::max(max_x, p.x);
+    min_y = std::min(min_y, p.y);
+    max_y = std::max(max_y, p.y);
+  }
+  EXPECT_NEAR(min_x, 3.0f, 1e-4f);
+  EXPECT_NEAR(max_x, 7.0f, 1e-4f);
+  EXPECT_NEAR(min_y, -4.0f, 1e-4f);
+  EXPECT_NEAR(max_y, -2.0f, 1e-4f);
+  // A vehicle without a planar heading keeps its centre as the only probe.
+  EXPECT_EQ(GetOccupancyProbes(cg::Location(), cg::Vector3D(0.0f, 0.0f, 1.0f), cg::Vector3D(2.0f, 1.0f, 0.8f)).size(),
+            1u);
+}
+
 // ---- K-turn stuck timer (#10482) ------------------------------------------
 
 namespace {

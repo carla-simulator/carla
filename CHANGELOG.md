@@ -279,6 +279,7 @@
 
 #### Traffic Manager and agents
 
+* Fixed Traffic Manager vehicles driving into a vehicle it does not control whose centre stands in the next lane and whose side reaches into theirs. Such vehicles were placed in the collision grid at three points on their centreline and were no collision candidates in the lane they reach into. The centre and the four bounding box corners now place them.
 * Fixed the Traffic Manager's K-turn recovery reversing on the first tick after a red light or a stop for a vehicle ahead (#10482). The stuck timer kept running through emergency stops, so a vehicle that had stood still for one tick before the stop counted the whole wait as stuck time. An emergency stop now restarts the timer.
 * Fixed autopilot vehicles accelerating hard away from stops, junctions and roundabouts, and cutting tight corners too fast; both now stay within a comfortable acceleration bound. Also fixed the Traffic Manager's asynchronous loop drifting off the server frame rate, lights flickering on vehicles the server does not report, and an unbounded command queue on a slow server.
 * Fixed a Traffic Manager segfault when reaching a vehicle that is no longer available.
