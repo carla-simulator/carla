@@ -54,11 +54,15 @@ class TestEncodingCameras(SyncSmokeTest):
 
     # -- helpers --------------------------------------------------------
 
-    def _spawn_camera(self, sensor_id, width=320, height=240, fov=90):
+    def _spawn_camera(self, sensor_id, width=320, height=240, fov=90,
+                      enable_dlss=False):
         bp = self.world.get_blueprint_library().find(sensor_id)
         bp.set_attribute("image_size_x", str(width))
         bp.set_attribute("image_size_y", str(height))
         bp.set_attribute("fov", str(fov))
+        if enable_dlss:
+            bp.set_attribute("enable_dlss", "true")
+            bp.set_attribute("dlss_screen_percentage", "50")
         # Use the first map spawn point lifted by 1.5 m. In Town10HD_Opt
         # this points the camera along a city street with road, building
         # facades and sky in view, which gives the encoding sensors a
@@ -104,6 +108,31 @@ class TestEncodingCameras(SyncSmokeTest):
         return float(np.mean(diffs))
 
     # -- tests ----------------------------------------------------------
+
+    def test_dlss_request_preserves_semantic_labels(self):
+        """Scaling must not interpolate class IDs when post-processing is off."""
+        cameras = []
+        queues = []
+        try:
+            for enabled in (False, True):
+                camera = self._spawn_camera(
+                    "sensor.camera.semantic_segmentation", enable_dlss=enabled)
+                cameras.append(camera)
+                queue = Queue()
+                queues.append(queue)
+                camera.listen(queue.put)
+            for _ in range(5):
+                self.world.tick()
+                native, requested = [q.get(timeout=5.0) for q in queues]
+            self.assertEqual(native.frame, requested.frame)
+            labels = _frame_to_bgra(native)[:, :, 2]
+            self.assertGreater(np.unique(labels).size, 1)
+            np.testing.assert_array_equal(
+                labels, _frame_to_bgra(requested)[:, :, 2])
+        finally:
+            for camera in cameras:
+                camera.stop()
+                camera.destroy()
 
     def test_depth_camera_emits_stable_encoded_pixels(self):
         frames = self._capture_frames("sensor.camera.depth")
