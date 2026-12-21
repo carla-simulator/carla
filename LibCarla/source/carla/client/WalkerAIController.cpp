@@ -12,6 +12,7 @@
 #include "carla/client/detail/WalkerNavigation.h"
 
 #include <stdexcept>
+#include <string>
 
 namespace carla {
 namespace client {
@@ -75,7 +76,12 @@ namespace client {
         try {
           simulator->SetActorSimulatePhysics(*walker, true);
         } catch (const std::exception &e) {
-          log_warning("NAV: could not restore movement of walker", walker->GetId(), ":", e.what());
+          // A destroyed walker has nothing to restore.
+          if (walker->IsAlive() && std::string(e.what()).find("could not be found") == std::string::npos) {
+            log_warning("NAV: could not restore movement of walker", walker->GetId(), ":", e.what());
+          } else {
+            log_debug("NAV: walker", walker->GetId(), "no longer exists:", e.what());
+          }
         }
       }
     }

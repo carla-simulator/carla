@@ -40,6 +40,8 @@ namespace nav {
   static const float AGENT_UNBLOCK_DISTANCE = 0.5f;
   static const float AGENT_UNBLOCK_DISTANCE_SQUARED = AGENT_UNBLOCK_DISTANCE * AGENT_UNBLOCK_DISTANCE;
   static const float AGENT_UNBLOCK_TIME = 4.0f;
+  // Vehicles at or above this speed (m/s) no longer push walkers out of their box, so they reach them.
+  static const float VEHICLE_PUSH_MAX_SPEED = 2.0f;
   // Longest simulation time the crowd catches up in one update, and its largest Detour step.
   static const double MAX_NAV_CATCH_UP = 1.0;
   static const double MAX_NAV_STEP = 0.1;
@@ -566,6 +568,8 @@ namespace nav {
     box_corner2 += vehicle.transform.location;
     box_corner3 += vehicle.transform.location;
     box_corner4 += vehicle.transform.location;
+    // A slow vehicle pushes walkers out of its box; a faster one does not, and the server's contact check kills.
+    const float push_weight = vehicle.speed < VEHICLE_PUSH_MAX_SPEED ? 1.0f : 0.0f;
 
     // check if this actor exists
     auto it = _mapped_vehicles_id.find(vehicle.id);
@@ -598,6 +602,7 @@ namespace nav {
           agent->params.obb[9]  = box_corner4.x;
           agent->params.obb[10] = box_corner4.z;
           agent->params.obb[11] = box_corner4.y;
+          agent->params.pushWeight = push_weight;
         }
         return true;
       }
@@ -632,6 +637,7 @@ namespace nav {
     params.obb[9]  = box_corner4.x;
     params.obb[10] = box_corner4.z;
     params.obb[11] = box_corner4.y;
+    params.pushWeight = push_weight;
 
     // from Unreal coordinates (vertical is Z) to Recast coordinates (vertical is Y)
     float point_from[3] = { vehicle.transform.location.x,
@@ -684,8 +690,8 @@ namespace nav {
       }
       _walker_manager.RemoveWalker(id);
       // remove from mapping
-      _mapped_walkers_id.erase(it);
       _mapped_by_index.erase(it->second);
+      _mapped_walkers_id.erase(it);
 
       return true;
     }
@@ -700,8 +706,8 @@ namespace nav {
         _crowd->removeAgent(it->second);
       }
       // remove from mapping
-      _mapped_vehicles_id.erase(it);
       _mapped_by_index.erase(it->second);
+      _mapped_vehicles_id.erase(it);
 
       return true;
     }
