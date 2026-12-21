@@ -196,10 +196,11 @@ debug.clear_debug_string()    # every HUD string
 
 ## World snapshots
 
-Contains the state of every actor in the simulation at a single frame. A sort of still image of the world with a time reference. The information comes from the same simulation step, even in asynchronous mode.
+`world.get_snapshot()` returns the latest snapshot received by this client. All entries describe the same simulation step, even in asynchronous mode. Some actors are [omitted from the snapshot](#static-actors-and-the-snapshot).
+
+When a client joins a [synchronous simulation](core_synchrony.md#client-server-synchrony), `client.get_world()` can return before the first snapshot arrives. Until then, the snapshot can be empty and `world.get_actors()` can miss actors already in the scene. On an observing client, use `world.wait_for_tick()` before listing actors. The client responsible for advancing the simulation must keep calling `world.tick()` while the observer waits.
 
 ```py
-# Retrieve a snapshot of the world at current frame.
 world_snapshot = world.get_snapshot()
 ```
 
@@ -208,14 +209,14 @@ A [carla.WorldSnapshot](python_api.md#carla.WorldSnapshot) contains a [carla.Tim
 ```py
 timestamp = world_snapshot.timestamp # Get the time reference 
 
-for actor_snapshot in world_snapshot: # Get the actor and the snapshot information
-    actual_actor = world.get_actor(actor_snapshot.id)
+for actor_snapshot in world_snapshot:
     actor_snapshot.get_transform()
     actor_snapshot.get_velocity()
     actor_snapshot.get_angular_velocity()
     actor_snapshot.get_acceleration()  
 
-actor_snapshot = world_snapshot.find(actual_actor.id) # Get an actor's snapshot
+# Look up an actor by ID. find() returns None if the actor is absent.
+spectator_snapshot = world_snapshot.find(world.get_spectator().id)
 ```
 
 ### Static actors and the snapshot
