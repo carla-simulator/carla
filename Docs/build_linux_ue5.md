@@ -210,7 +210,7 @@ Before building CARLA, ensure the prerequisites are installed with the following
 
 ```sh
 sudo apt update
-sudo apt install build-essential make ninja-build libvulkan1 libpng-dev libtiff-dev libjpeg-dev tzdata sed curl libtool rsync libxml2-dev git git-lfs libnss3-dev libatk-bridge2.0-dev libxkbcommon-dev libgbm-dev libpango1.0-dev libasound2-dev libsdl2-dev libfreetype-dev python3 python3-dev python3-pip
+sudo apt install build-essential make ninja-build nasm libvulkan1 libpng-dev libtiff-dev libjpeg-dev tzdata sed curl libtool rsync libxml2-dev git git-lfs libnss3-dev libatk-bridge2.0-dev libxkbcommon-dev libgbm-dev libpango1.0-dev libasound2-dev libsdl2-dev libfreetype-dev python3 python3-dev python3-pip
 git lfs install
 ```
 

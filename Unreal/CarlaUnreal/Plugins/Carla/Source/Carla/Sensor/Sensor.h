@@ -18,6 +18,7 @@
 #include <carla/sensor/SensorRegistry.h>
 #include <carla/multigpu/sensorOwnership.h>
 #include <carla/multigpu/sensorSync.h>
+#include <carla/streaming/detail/ImageCodec.h>
 #include <util/enable-ue4-macros.h>
 
 #include <util/ue-header-guard-begin.h>
@@ -313,8 +314,29 @@ protected:
     }
 #endif
 
-    if (Sensor.AreClientsListening())
-      Stream.Send(Sensor, BufferView);
+    if (!Sensor.AreClientsListening())
+      return;
+
+    using Serializer = typename SensorRegistry::get<SensorT*>::type;
+    if constexpr (
+        std::is_same_v<Serializer, carla::sensor::s11n::ImageSerializer> &&
+        sizeof(ElementType) == 4u)
+    {
+      if (Sensor.StreamCompression != carla::streaming::detail::ImageCompressionType::None)
+      {
+        // Sessions whose client takes it send the BGRA8 pixels compressed.
+        carla::streaming::detail::ImageCompression Compression;
+        Compression.type = Sensor.StreamCompression;
+        Compression.pixels_offset = static_cast<uint32_t>(
+            carla::sensor::s11n::SensorHeaderSerializer::header_offset + HeaderOffset);
+        Compression.width = Sensor.GetImageWidth();
+        Compression.height = Sensor.GetImageHeight();
+        Compression.quality = Sensor.StreamCompressionQuality;
+        Stream.SendImage(BufferView, Compression);
+        return;
+      }
+    }
+    Stream.Send(Sensor, BufferView);
   }
 
   /// Seed of the pseudo-random engine.
@@ -332,6 +354,13 @@ protected:
   bool bSavingDataToDisk = false;
 
   bool bHasInProcessConsumer = false;
+
+  /// How the images go to clients that take compression (stream_compression).
+  carla::streaming::detail::ImageCompressionType StreamCompression =
+      carla::streaming::detail::ImageCompressionType::None;
+
+  /// JPEG quality of stream_compression=jpeg, 40 to 100.
+  uint8 StreamCompressionQuality = 90u;
 
 private:
 

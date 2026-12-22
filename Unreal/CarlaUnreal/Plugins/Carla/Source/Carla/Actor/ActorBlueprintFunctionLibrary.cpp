@@ -501,6 +501,34 @@ void UActorBlueprintFunctionLibrary::MakeCameraDefinition(
   DLSSScreenPercentage.RecommendedValues = {TEXT("50.0")};
   DLSSScreenPercentage.bRestrictToRecommended = false;
 
+  // How the images go to the clients: as they are (none), compressed
+  // losslessly, or as JPEGs at stream_compression_quality (40-100), for a
+  // client on another machine. A client restores them before the API sees
+  // them, and one that cannot (an older one) gets them as they are. Only the
+  // cameras that send BGRA8 images offer it, and JPEG, which changes the
+  // pixels, only the RGB camera.
+  if (Id == TEXT("rgb") || Id == TEXT("depth") ||
+      Id == TEXT("semantic_segmentation") || Id == TEXT("instance_segmentation"))
+  {
+    FActorVariation StreamCompression;
+    StreamCompression.Id = TEXT("stream_compression");
+    StreamCompression.Type = EActorAttributeType::String;
+    StreamCompression.RecommendedValues = {TEXT("none"), TEXT("lossless")};
+    if (Id == TEXT("rgb"))
+    {
+      StreamCompression.RecommendedValues.Add(TEXT("jpeg"));
+    }
+    StreamCompression.bRestrictToRecommended = true;
+
+    FActorVariation StreamCompressionQuality;
+    StreamCompressionQuality.Id = TEXT("stream_compression_quality");
+    StreamCompressionQuality.Type = EActorAttributeType::Int;
+    StreamCompressionQuality.RecommendedValues = {TEXT("90")};
+    StreamCompressionQuality.bRestrictToRecommended = false;
+
+    Definition.Variations.Append({StreamCompression, StreamCompressionQuality});
+  }
+
   Definition.Variations.Append({ResX,
                                 ResY,
                                 FOV,

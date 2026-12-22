@@ -190,6 +190,17 @@ macro (carla_image_library NAME EXTERNAL_TARGET INSTALL_DIR)
 endmacro ()
 
 if (jpeg IN_LIST LIBCARLA_IMAGE_SUPPORTED_FORMATS)
+  # libjpeg-turbo assembles its x86 SIMD code with NASM (or Yasm); without it
+  # the library still builds, but JPEG coding is about twice as slow.
+  if (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i.86|x86)$")
+    find_program (CARLA_NASM_EXECUTABLE NAMES nasm yasm)
+    if (NOT CARLA_NASM_EXECUTABLE)
+      carla_warning (
+        "NASM was not found: libjpeg-turbo is built without SIMD, so JPEG "
+        "encoding and decoding (camera stream_compression=jpeg, image I/O) "
+        "take about twice as long. Install nasm and configure again.")
+    endif ()
+  endif ()
   set (CARLA_LIBJPEG_TURBO_INSTALL_DIR ${CMAKE_BINARY_DIR}/_deps/libjpeg-turbo-install)
   if (WIN32)
     set (CARLA_LIBJPEG_TURBO_LIBRARY ${CARLA_LIBJPEG_TURBO_INSTALL_DIR}/lib/jpeg-static.lib)

@@ -454,6 +454,11 @@ if (BUILD_CARLA_CLIENT)
     ${LIBCARLA_SOURCE_PATH}
   )
 
+  if (jpeg IN_LIST LIBCARLA_IMAGE_SUPPORTED_FORMATS)
+    # The streaming client restores JPEG-compressed sensor images.
+    target_compile_definitions (carla-client PUBLIC LIBCARLA_STREAMING_WITH_JPEG=1)
+  endif ()
+
   target_compile_definitions (
     carla-client PUBLIC
     ${CARLA_COMMON_DEFINITIONS}

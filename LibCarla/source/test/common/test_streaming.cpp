@@ -5,6 +5,7 @@
 // For a copy, see <https://opensource.org/licenses/MIT>.
 
 #include "test.h"
+#include "io_context_running.h"
 
 #include <carla/ThreadGroup.h>
 #include <carla/streaming/Client.h>
@@ -28,34 +29,6 @@
 #include <vector>
 
 using namespace std::chrono_literals;
-
-// This is required for low level to properly stop the threads in case of
-// exception/assert.
-class io_context_running {
-public:
-
-  boost::asio::io_context service;
-
-  explicit io_context_running(size_t threads = 2u)
-    : _work_to_do(boost::asio::make_work_guard(service)) {
-    _threads.CreateThreads(threads, [this]() { service.run(); });
-  }
-
-  ~io_context_running() {
-    stop();
-  }
-
-  void stop() {
-    service.stop();
-    _threads.JoinAll();
-  }
-
-private:
-
-  boost::asio::executor_work_guard<boost::asio::io_context::executor_type> _work_to_do;
-
-  carla::ThreadGroup _threads;
-};
 
 TEST(streaming, low_level_sending_strings) {
   using namespace util::buffer;

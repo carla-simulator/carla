@@ -49,6 +49,7 @@ sudo apt-get -y install \
     build-essential \
     make \
     ninja-build \
+    nasm \
     libvulkan1 \
     libpng-dev \
     "$LIBTIFF_PKG" \

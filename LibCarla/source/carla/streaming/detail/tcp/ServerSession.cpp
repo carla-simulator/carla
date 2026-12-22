@@ -60,6 +60,7 @@ namespace tcp {
         if (!ec) {
           DEBUG_ASSERT_EQ(bytes_received, sizeof(_stream_id));
           log_debug("session", _session_id, "for stream", _stream_id, " started");
+          ReadClientFeatures();
           boost::asio::post(_strand.context(), [=]() { callback(self); });
         } else {
           log_error("session", _session_id, ": error retrieving stream id :", ec.message());
@@ -74,6 +75,19 @@ namespace tcp {
           boost::asio::buffer(&_stream_id, sizeof(_stream_id)),
           boost::asio::bind_executor(_strand, handle_query));
     });
+  }
+
+  void ServerSession::ReadClientFeatures() {
+    boost::asio::async_read(
+        _socket,
+        boost::asio::buffer(&_client_features, sizeof(_client_features)),
+        boost::asio::bind_executor(_strand, [this, self=shared_from_this()](
+            const boost::system::error_code &ec, size_t) {
+          // An error is left for the writes to find: an older client sends nothing here.
+          if (!ec && (_client_features & CLIENT_FEATURES_MASK) == CLIENT_FEATURES_MAGIC) {
+            _client_decodes = _client_features & ~CLIENT_FEATURES_MASK;
+          }
+        }));
   }
 
   void ServerSession::Write(std::shared_ptr<const Message> message) {
@@ -119,14 +133,17 @@ namespace tcp {
     }
     _is_writing = true;
 
-    auto handle_sent = [this, self, message](const boost::system::error_code &ec, size_t DEBUG_ONLY(bytes)) {
+    auto handle_sent = [this, self](
+        const std::shared_ptr<const Message> &DEBUG_ONLY(sent),
+        const boost::system::error_code &ec,
+        size_t DEBUG_ONLY(bytes)) {
       _is_writing = false;
       if (ec) {
         log_info("session", _session_id, ": error sending data :", ec.message());
         CloseNow(ec);
       } else {
         DEBUG_ONLY(log_debug("session", _session_id, ": successfully sent", bytes, "bytes"));
-        DEBUG_ASSERT_EQ(bytes, sizeof(message_size_type) + message->size());
+        DEBUG_ASSERT_EQ(bytes, sizeof(message_size_type) + sent->size());
       }
     };
 
@@ -134,14 +151,22 @@ namespace tcp {
 
     // Start the write on the session's strand: the socket and the timer are
     // not thread-safe, and CloseNow() runs on the strand.
-    boost::asio::post(_strand, [this, self, message, handle_sent]() mutable {
+    boost::asio::post(_strand, [this, self, message, handle_sent=std::move(handle_sent)]() mutable {
       if (_is_closed || !_socket.is_open()) {
         _is_writing = false;
         return;
       }
+      // Compressed here, not by the caller, which is the game or the render thread.
+      if (auto compressed = message->GetCompressed(_client_decodes)) {
+        message = std::move(compressed);
+      }
       _deadline.expires_after(_timeout.to_chrono());
-      boost::asio::async_write(_socket, message->GetBufferSequence(),
-        boost::asio::bind_executor(_strand, std::move(handle_sent)));
+      const auto buffers = message->GetBufferSequence();
+      boost::asio::async_write(_socket, buffers,
+        boost::asio::bind_executor(_strand, [message=std::move(message), handle_sent=std::move(handle_sent)](
+            const boost::system::error_code &ec, size_t bytes) {
+          handle_sent(message, ec, bytes);
+        }));
     });
   }
 

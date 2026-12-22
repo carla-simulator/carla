@@ -107,6 +107,9 @@ public class Carla :
     TestOptionalFeature(EnableChrono, "Chrono support", "WITH_CHRONO");
     TestOptionalFeature(EnablePytorch, "PyTorch support", "WITH_PYTORCH");
 
+    // The JPEG encoder of the sensor streams (stream_compression=jpeg).
+    AddEngineThirdPartyPrivateStaticDependencies(Target, "LibJpegTurbo");
+
     PrivateDependencyModuleNames.AddRange(new string[]
     {
       "AssetRegistry",

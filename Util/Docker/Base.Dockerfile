@@ -30,6 +30,7 @@ USER root
 
 # Core build tools and UE5-specific dependencies:
 # - build-essential make ninja-build: core compilation tools
+# - nasm: assembles libjpeg-turbo's SIMD code (JPEG coding twice as fast)
 # - libvulkan1: Vulkan runtime needed by Unreal Engine for rendering
 # - python3 python3-dev python3-pip python-is-python3: Python runtime, headers, package manager
 # - autoconf libtool: required for building dependencies from source
@@ -43,6 +44,7 @@ RUN apt-get update && \
         build-essential \
         make \
         ninja-build \
+        nasm \
         libvulkan1 \
         python3 \
         python3-dev \

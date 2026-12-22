@@ -125,6 +125,8 @@ raw_image.save_to_disk("path/to/save/converted/image", carla.ColorConverter.Dept
 | `image_size_y`            | int     | 600     | Image height in pixels.     |
 | `fov`   | float   | 90.0   | Horizontal field of view in degrees.    |
 | `sensor_tick` | float   | 0.0    | Simulation seconds between sensor captures (ticks). |
+| `stream_compression` | str | none | How the images travel to the clients: `none`, `lossless` or (RGB camera only) `jpeg`. See [Compressing the image stream](#compressing-the-image-stream). |
+| `stream_compression_quality` | int | 90 | JPEG quality with `stream_compression=jpeg`, clamped to [40, 100]. |
 
 
 
@@ -569,6 +571,25 @@ A value of 1.5 means that we want the sensor to capture data each second and a h
 | `use_ray_tracing` | bool | True | Let this camera use the hardware ray tracing effects the project enables (see [Ray tracing defaults](core_rendering.md#ray-tracing-defaults); by default Lumen traces in software and shadows come from virtual shadow maps). Set it to `False` to save the per-camera VRAM cost on sensors that do not need it. The console variable `carla.Camera.UseRayTracing` forces it on or off globally, overriding the attribute. |
 | `enable_dlss` | bool | False | Enable NVIDIA DLSS Super Resolution: the image renders internally at `dlss_screen_percentage` of the output resolution and is reconstructed to full size, keeping its `image_size_x`&times;`image_size_y` output. Requires `enable_postprocess_effects=True`, and falls back to a bilinear upscale on non-NVIDIA hardware. Not for ground-truth cameras: reconstructed pixels corrupt label and depth maps. |
 | `dlss_screen_percentage` | float | 50.0 | Internal rendering resolution as a percentage of the output, when `enable_dlss` is on. Clamped to [25.0, 100.0]. `50.0` renders a quarter of the pixels (DLSS "Performance"), `33.0` about one ninth ("Ultra Performance"). |
+
+| `stream_compression` | str | none | How the images travel to the clients: `none`, `lossless` or `jpeg`. See [Compressing the image stream](#compressing-the-image-stream). |
+| `stream_compression_quality` | int | 90 | JPEG quality with `stream_compression=jpeg`, clamped to [40, 100]. |
+
+#### Compressing the image stream
+
+A 1920&times;1080 image is 8.3 MB, about 75 ms on a 1 Gb/s link, so a client on another machine than the server can fall behind the simulation. `stream_compression` makes the server compress the images of that camera before it sends them, on its streaming threads; the client restores them before your callback, so a [carla.Image](python_api.md#carla.Image) looks the same as before:
+
+* `none` (default): the images are sent as they are.
+* `lossless`: every pixel comes back exactly (alpha comes back as 255, as always). At 1920&times;1080, an RGB image gets about 3&times; smaller (2.8 MB), a depth image about 3&times; (2.6 MB) and a semantic segmentation image about 19&times; (0.44 MB), for a few milliseconds of work on each side. Use it for the depth and segmentation cameras, whose values must not change.
+* `jpeg` (RGB camera only): the pixels change slightly. At the default quality 90, a 1920&times;1080 image is about 0.5 MB (17&times; smaller), and compressing and restoring it takes about 10 ms, against about 75 ms to send it as it is on 1 Gb/s. The client needs a LibCarla built with NASM installed for that (see the build prerequisites); without it, its libjpeg has no SIMD and restoring takes about twice as long.
+
+The setting is negotiated per client: a client built before this option gets the images as they are, whatever the camera says, and a client built without JPEG support gets `jpeg` cameras' images as they are. When nothing is gained (a small, noisy image), the image is sent as it is too. On one machine sending is cheap, so leave it at `none` there.
+
+```py
+camera_bp = world.get_blueprint_library().find('sensor.camera.rgb')
+camera_bp.set_attribute('stream_compression', 'jpeg')
+camera_bp.set_attribute('stream_compression_quality', '90')
+```
 
 __The look of the camera comes from its preset__, not from individual attributes. Exposure, tonemapper, white balance, bloom, lens flare, depth of field, motion blur and chromatic aberration all live in the post-process profile, and are changed by picking another preset or writing one. See [Camera post-process presets](core_camera_presets.md) for what each preset contains and how to author one.
 
