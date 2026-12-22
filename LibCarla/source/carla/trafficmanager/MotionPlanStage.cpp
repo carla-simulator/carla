@@ -256,16 +256,10 @@ void MotionPlanStage::Update(const unsigned long index) {
           pid_state_map[actor_id] = StateEntry{current_timestamp, angular_deviation, 0.0f, 0.0f};
         } else {
           recovering = true;
-          // A phase ends by time, or early when something enters the space
-          // behind a reversing vehicle. The vehicle brakes to a stop before
-          // the next phase drives the other way.
-          RecoveryState &rs = rec_it->second;
-          const KTurnPhase phase = AdvanceKTurnPhase(
-              KTurnPhase{rs.phase_until, rs.reversing, rs.braking}, now, vehicle_speed,
-              IsSpaceBehindBlocked(actor_id, vehicle_location, vehicle_heading));
-          rs.phase_until = phase.phase_until;
-          rs.reversing = phase.reversing;
-          rs.braking = phase.braking;
+          rec_it->second.phase = AdvanceKTurnPhase(
+              rec_it->second.phase, now, vehicle_speed,
+              IsPhaseBlocked(actor_id, vehicle_location, -1.0f * vehicle_heading),
+              IsPhaseBlocked(actor_id, vehicle_location, vehicle_heading));
           // Refresh the latched direction only once the deviation sign is
           // unambiguous (target no longer near dead-astern).
           if (abs_deviation < 0.5f) {
@@ -292,9 +286,10 @@ void MotionPlanStage::Update(const unsigned long index) {
                                 abs_deviation > ALIGN_ENTER_DEVIATION &&
                                 vehicle_speed < MISALIGN_MAX_SPEED;
         if (stuck_trigger || misaligned) {
+          // Brake first. The next tick at standstill picks the direction.
           recovery_state[actor_id] = RecoveryState{
-              now + PHASE_DURATION,
-              !IsSpaceBehindBlocked(actor_id, vehicle_location, vehicle_heading),
+              KTurnPhase{now, /*reversing=*/false, /*braking=*/true,
+                         stuck_trigger ? WedgedSide::Front : WedgedSide::None},
               (angular_deviation > 0.0f) ? 1.0f : -1.0f};
           recovering = true;
         }
@@ -302,11 +297,12 @@ void MotionPlanStage::Update(const unsigned long index) {
       if (recovering) {
         const RecoveryState &rs = recovery_state.at(actor_id);
         carla::rpc::VehicleControl recovery_control;
-        recovery_control.reverse = rs.reversing;
-        recovery_control.throttle = rs.braking ? 0.0f : (rs.reversing ? REVERSE_THROTTLE : FORWARD_THROTTLE);
-        recovery_control.brake = rs.braking ? 1.0f : 0.0f;
+        recovery_control.reverse = rs.phase.reversing;
+        recovery_control.throttle =
+            rs.phase.braking ? 0.0f : (rs.phase.reversing ? REVERSE_THROTTLE : FORWARD_THROTTLE);
+        recovery_control.brake = rs.phase.braking ? 1.0f : 0.0f;
         recovery_control.steer =
-            (rs.reversing ? -rs.steer_direction : rs.steer_direction) * RECOVERY_STEER;
+            (rs.phase.reversing ? -rs.steer_direction : rs.steer_direction) * RECOVERY_STEER;
         output_array.at(index) = carla::rpc::Command::ApplyVehicleControl(actor_id, recovery_control);
         return;
       }
@@ -594,10 +590,10 @@ bool MotionPlanStage::IsWideTurnSideOccupied(
       neighbours);
 }
 
-bool MotionPlanStage::IsSpaceBehindBlocked(
+bool MotionPlanStage::IsPhaseBlocked(
     const ActorId actor_id,
     const cg::Location vehicle_location,
-    const cg::Vector3D vehicle_heading) const {
+    const cg::Vector3D direction) const {
 
   using namespace constants::StuckRecovery;
   std::vector<std::pair<cg::Location, float>> neighbours;
@@ -608,7 +604,7 @@ bool MotionPlanStage::IsSpaceBehindBlocked(
     const cg::Vector3D other_dimensions{simulation_state.GetDimensions(other_id)};
     const float radius{std::max(other_dimensions.x, other_dimensions.y)};
     const cg::Location other_location{simulation_state.GetLocation(other_id)};
-    const float reach{REVERSE_NEIGHBOUR_RANGE + radius};
+    const float reach{PHASE_NEIGHBOUR_RANGE + radius};
     const float dx{other_location.x - vehicle_location.x};
     const float dy{other_location.y - vehicle_location.y};
     if (dx * dx + dy * dy <= reach * reach) {
@@ -617,13 +613,13 @@ bool MotionPlanStage::IsSpaceBehindBlocked(
   }
 
   const cg::Vector3D dimensions{simulation_state.GetDimensions(actor_id)};
-  return IsReverseBlocked(
+  return IsSpaceBlocked(
       vehicle_location,
-      vehicle_heading,
+      direction,
       dimensions.x,
-      dimensions.y + REVERSE_LATERAL_MARGIN,
-      REVERSE_CLEARANCE,
-      REVERSE_VERTICAL_RANGE,
+      dimensions.y + PHASE_LATERAL_MARGIN,
+      PHASE_CLEARANCE,
+      PHASE_VERTICAL_RANGE,
       neighbours);
 }
 

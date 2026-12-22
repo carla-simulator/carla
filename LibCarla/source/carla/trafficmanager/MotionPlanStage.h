@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "carla/trafficmanager/Constants.h"
 #include "carla/trafficmanager/DataStructures.h"
 #include "carla/trafficmanager/InMemoryMap.h"
 #include "carla/trafficmanager/LocalizationUtils.h"
@@ -40,18 +41,14 @@ private:
   // in hybrid physics mode.
   std::unordered_map<ActorId, cc::Timestamp> teleportation_instance;
   // Stuck/misaligned-vehicle recovery bookkeeping: when the vehicle first
-  // stopped making commanded progress, and the K-turn maneuver state
-  // (current phase deadline + whether the phase reverses).
+  // stopped making commanded progress, and the K-turn maneuver state.
   struct RecoveryState {
-    double phase_until;
-    bool reversing;
+    constants::StuckRecovery::KTurnPhase phase;
     // Turn direction latched at maneuver entry. Recomputing it from the
     // instantaneous deviation sign every tick makes the maneuver cancel
     // itself when the target sits near dead-astern: each rock past 180 deg
     // flips the sign and the phases undo each other.
     float steer_direction;
-    // Braking to a stop before the next phase changes direction.
-    bool braking = false;
   };
   std::unordered_map<ActorId, double> stuck_since;
   std::unordered_map<ActorId, RecoveryState> recovery_state;
@@ -84,14 +81,15 @@ private:
       const cg::Vector3D offset_direction,
       const float offset_magnitude);
 
-  /// Returns true when another actor occupies the space a reverse phase of
-  /// `actor_id` would sweep. Gathers the actors near the vehicle from
+  /// Returns true when another actor occupies the space a K-turn phase of
+  /// `actor_id` would sweep along `direction` (the heading, or its opposite
+  /// for a reverse phase). Gathers the actors near the vehicle from
   /// simulation_state and delegates the geometric decision to the pure
-  /// IsReverseBlocked helper.
-  [[nodiscard]] bool IsSpaceBehindBlocked(
+  /// IsSpaceBlocked helper.
+  [[nodiscard]] bool IsPhaseBlocked(
       const ActorId actor_id,
       const cg::Location vehicle_location,
-      const cg::Vector3D vehicle_heading) const;
+      const cg::Vector3D direction) const;
 
   float GetLandmarkTargetVelocity(const SimpleWaypoint& waypoint,
                                   const cg::Location vehicle_location,
