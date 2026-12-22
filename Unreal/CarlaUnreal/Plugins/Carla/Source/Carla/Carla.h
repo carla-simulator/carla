@@ -44,6 +44,7 @@ class FCarlaModule : public IModuleInterface
     void MountExternalPackageRoots();
     void MountEditorContentPacks();
 	void RegisterSettings();
+	void RegisterStreamJpegEncoder();
 	void UnregisterSettings();
 	bool HandleSettingsSaved();
 	void LoadChronoDll();

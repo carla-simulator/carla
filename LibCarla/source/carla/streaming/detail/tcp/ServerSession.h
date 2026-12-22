@@ -94,6 +94,9 @@ namespace tcp {
 
     void StartTimer();
 
+    /// Wait for the client to say that it takes compressed messages. Older ones never do.
+    void ReadClientFeatures();
+
     void CloseNow(boost::system::error_code ec = boost::system::error_code());
 
     friend class Server;
@@ -103,6 +106,10 @@ namespace tcp {
     const size_t _session_id;
 
     stream_id_type _stream_id = 0u;
+
+    /// Where the client's feature word is read to; apart from _client_decodes,
+    /// which the strand reads while the read is in flight.
+    uint32_t _client_features = 0u;
 
     socket_type _socket;
 
@@ -118,6 +125,9 @@ namespace tcp {
     std::atomic_bool _is_writing{false};
     std::atomic_bool _is_closed{false};
     std::atomic_bool _missed{true};
+
+    /// The compression types the client restores (1 << type). Only used on the strand.
+    uint32_t _client_decodes = 0u;
   };
 
 } // namespace tcp

@@ -63,6 +63,12 @@ public:
   template <typename SensorT, typename... ArgsT>
   void SerializeAndSend(SensorT &Sensor, ArgsT &&... Args);
 
+  /// Like Send, but the sessions whose client takes it send the image in @a Data compressed.
+  void SendImage(carla::SharedBufferView Data, const carla::streaming::detail::ImageCompression &Compression)
+  {
+    Stream.WriteImage(carla::BufferView::CreateFrom(std::move(Header)), std::move(Data), Compression);
+  }
+
   /// Send the header with @a Delta, or with @a Full to the clients that missed the previous message.
   void SendDelta(carla::SharedBufferView Full, carla::SharedBufferView Delta)
   {

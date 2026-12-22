@@ -53,6 +53,17 @@ void ASensor::Set(const FActorDescription &Description)
   // make a copy
   SensorDescription = Description;
 
+  const FString Compression = UActorBlueprintFunctionLibrary::RetrieveActorAttributeToString(
+      "stream_compression", Description.Variations, TEXT("none"));
+  StreamCompression =
+      Compression == TEXT("lossless") ? carla::streaming::detail::ImageCompressionType::Lossless :
+      Compression == TEXT("jpeg") ? carla::streaming::detail::ImageCompressionType::Jpeg :
+      carla::streaming::detail::ImageCompressionType::None;
+  StreamCompressionQuality = static_cast<uint8>(FMath::Clamp(
+      UActorBlueprintFunctionLibrary::RetrieveActorAttributeToInt(
+          "stream_compression_quality", Description.Variations, 90),
+      40, 100));
+
   // set the tick interval of the sensor
   if (Description.Variations.Contains("sensor_tick"))
   {

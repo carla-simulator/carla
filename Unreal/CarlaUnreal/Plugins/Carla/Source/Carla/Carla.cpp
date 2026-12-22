@@ -5,11 +5,18 @@
 #include "Lights/LightDefaultsEditorPanel.h"
 #include "BlueprintLibary/LightDefaultsJsonUtils.h"
 
+#include <util/disable-ue4-macros.h>
+#include <carla/streaming/detail/ImageCodec.h>
+#include <util/enable-ue4-macros.h>
+
 #include <util/ue-header-guard-begin.h>
 #include "Developer/Settings/Public/ISettingsModule.h"
 #include "Developer/Settings/Public/ISettingsSection.h"
 #include "Developer/Settings/Public/ISettingsContainer.h"
 #include "Interfaces/IPluginManager.h"
+THIRD_PARTY_INCLUDES_START
+#include "turbojpeg.h"
+THIRD_PARTY_INCLUDES_END
 #include "Misc/PackageName.h"
 #include "HAL/FileManager.h"
 #include "ShaderCore.h"
@@ -22,6 +29,7 @@ DEFINE_LOG_CATEGORY(LogCarlaServer);
 
 void FCarlaModule::StartupModule()
 {
+	RegisterStreamJpegEncoder();
     MountExternalPackageRoots();
     MountEditorContentPacks();
 	AddShaderSearchPaths();
@@ -218,8 +226,42 @@ void FCarlaModule::LoadChronoDll()
 	#endif
 }
 
+void FCarlaModule::RegisterStreamJpegEncoder()
+{
+	// Sensor streams compress an RGB camera's images with it on
+	// stream_compression=jpeg; it runs on the streaming threads, each with a
+	// compressor and an output buffer of its own, kept for the next image.
+	carla::streaming::detail::ImageCodec::SetJpegEncoder(
+		[](const uint8_t *Pixels, uint32_t Width, uint32_t Height, uint8_t Quality, size_t Offset, carla::Buffer &Out)
+	{
+		struct FCompressor
+		{
+			tjhandle Handle = tjInitCompress();
+			TArray64<uint8> Jpeg;
+			~FCompressor() { if (Handle != nullptr) { tjDestroy(Handle); } }
+		};
+		thread_local FCompressor Compressor;
+		if (Compressor.Handle == nullptr)
+		{
+			return false;
+		}
+		Compressor.Jpeg.SetNumUninitialized(tjBufSize(Width, Height, TJSAMP_420), EAllowShrinking::No);
+		unsigned char *Jpeg = Compressor.Jpeg.GetData();
+		unsigned long Size = static_cast<unsigned long>(Compressor.Jpeg.Num());
+		if (tjCompress2(Compressor.Handle, Pixels, static_cast<int>(Width), 0, static_cast<int>(Height),
+				TJPF_BGRA, &Jpeg, &Size, TJSAMP_420, Quality, TJFLAG_NOREALLOC) != 0)
+		{
+			return false;
+		}
+		Out.reset(static_cast<uint64_t>(Offset + Size));
+		FMemory::Memcpy(Out.data() + Offset, Jpeg, Size);
+		return true;
+	});
+}
+
 void FCarlaModule::ShutdownModule()
 {
+	carla::streaming::detail::ImageCodec::SetJpegEncoder(nullptr);
 	ULightDefaultsJsonUtils::UnregisterRuntimeBuildingDefaultsHooks();
 #if WITH_EDITOR
 	UnregisterLightDefaultsMapOpenedHook();

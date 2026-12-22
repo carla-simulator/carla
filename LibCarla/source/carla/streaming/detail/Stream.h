@@ -10,6 +10,7 @@
 #include "carla/BufferView.h"
 #include "carla/Debug.h"
 #include "carla/streaming/Token.h"
+#include "carla/streaming/detail/ImageCodec.h"
 
 #include <memory>
 
@@ -57,6 +58,12 @@ namespace detail {
     /// Flush @a delta down the stream, or @a full to a session that missed the previous message. No copies are made.
     void WriteDelta(SharedBufferView header, SharedBufferView full, SharedBufferView delta) {
       _shared_state->WriteDelta(std::move(header), std::move(full), std::move(delta));
+    }
+
+    /// Flush @a header and @a data, which holds an image, down the stream. A
+    /// client that takes it gets the image compressed. No copies are made.
+    void WriteImage(SharedBufferView header, SharedBufferView data, const ImageCompression &compression) {
+      _shared_state->WriteImage(std::move(header), std::move(data), compression);
     }
 
     /// Make a copy of @a data and flush it down the stream.

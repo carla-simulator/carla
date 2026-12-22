@@ -34,35 +34,17 @@ namespace detail {
 
     template <typename... Buffers>
     void Write(Buffers... buffers) {
-      // try write single stream
-      auto session = _session.load();
-      if (session != nullptr) {
-        auto message = Session::MakeMessage(buffers...);
-        session->Write(std::move(message));
-        log_debug("sensor ", session->get_stream_id()," data sent");
-        // Return here, _session is only valid if we have a
-        // single session.
-        return;
-      }
+      WriteToSessions([&]() { return Session::MakeMessage(buffers...); });
+    }
 
-      // try write multiple stream. Copy the sessions and write without the
-      // lock: a synchronous-mode write may block on a slow client, and the
-      // streaming io threads take this lock (under the Dispatcher's) to
-      // connect or disconnect sessions (#10233).
-      std::vector<std::shared_ptr<Session>> sessions;
-      {
-        std::scoped_lock<std::mutex> lock(_mutex);
-        sessions = _sessions;
-      }
-      if (sessions.size() > 0) {
-        auto message = Session::MakeMessage(buffers...);
-        for (auto &s : sessions) {
-          if (s != nullptr) {
-            s->Write(message);
-            log_debug("sensor ", s->get_stream_id()," data sent ");
-         }
-        }
-      }
+    /// Like Write, but the sessions whose client takes it get the image in
+    /// @a data compressed.
+    void WriteImage(SharedBufferView header, SharedBufferView data, const ImageCompression &compression) {
+      WriteToSessions([&]() {
+        auto message = std::make_shared<tcp::Message>(header, data);
+        message->SetCompression(compression);
+        return std::shared_ptr<const tcp::Message>(std::move(message));
+      });
     }
 
     /// Like Write, but a session that missed the previous message gets @a full instead of @a delta.
@@ -86,6 +68,43 @@ namespace detail {
         s->Write(messages[missed]);
       }
     }
+
+  private:
+
+    /// Write the message @a make_message builds, if there is a session, to every session.
+    template <typename MakeMessage>
+    void WriteToSessions(MakeMessage &&make_message) {
+      // try write single stream
+      auto session = _session.load();
+      if (session != nullptr) {
+        session->Write(make_message());
+        log_debug("sensor ", session->get_stream_id()," data sent");
+        // Return here, _session is only valid if we have a
+        // single session.
+        return;
+      }
+
+      // try write multiple stream. Copy the sessions and write without the
+      // lock: a synchronous-mode write may block on a slow client, and the
+      // streaming io threads take this lock (under the Dispatcher's) to
+      // connect or disconnect sessions (#10233).
+      std::vector<std::shared_ptr<Session>> sessions;
+      {
+        std::scoped_lock<std::mutex> lock(_mutex);
+        sessions = _sessions;
+      }
+      if (sessions.size() > 0) {
+        auto message = make_message();
+        for (auto &s : sessions) {
+          if (s != nullptr) {
+            s->Write(message);
+            log_debug("sensor ", s->get_stream_id()," data sent ");
+         }
+        }
+      }
+    }
+
+  public:
 
     void ForceActive() {
       _force_active = true;

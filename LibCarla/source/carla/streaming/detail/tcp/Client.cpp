@@ -11,6 +11,7 @@
 #include "carla/Exception.h"
 #include "carla/Logging.h"
 #include "carla/Time.h"
+#include "carla/streaming/detail/ImageCodec.h"
 
 #include <boost/asio/connect.hpp>
 #include <boost/asio/post.hpp>
@@ -18,6 +19,7 @@
 #include <boost/asio/write.hpp>
 #include <boost/asio/bind_executor.hpp>
 
+#include <array>
 #include <exception>
 
 namespace carla {
@@ -41,13 +43,17 @@ namespace tcp {
     }
 
     boost::asio::mutable_buffer buffer() {
-      DEBUG_ASSERT(_size > 0u);
-      _message.reset(_size);
+      DEBUG_ASSERT(size() > 0u);
+      _message.reset(size());
       return _message.buffer();
     }
 
-    auto size() const {
-      return _size;
+    message_size_type size() const {
+      return _size & ~COMPRESSED_MESSAGE_FLAG;
+    }
+
+    bool is_compressed() const {
+      return (_size & COMPRESSED_MESSAGE_FLAG) != 0u;
     }
 
     auto pop() {
@@ -112,16 +118,20 @@ namespace tcp {
           // Send the stream id to subscribe to the stream.
           const auto &stream_id = _token.get_stream_id();
           log_debug("streaming client: sending stream id", stream_id);
+          // And that this client takes compressed messages.
+          const auto request = std::make_shared<const std::array<uint32_t, 2u>>(
+              std::array<uint32_t, 2u>{stream_id, CLIENT_FEATURES_MAGIC | ImageCodec::DecodableTypes()});
+          static_assert(std::is_same<stream_id_type, uint32_t>::value, "uint type mismatch!");
           boost::asio::async_write(
               _socket,
-              boost::asio::buffer(&stream_id, sizeof(stream_id)),
-              boost::asio::bind_executor(_strand, [=, this](error_code ec, size_t DEBUG_ONLY(bytes)) {
+              boost::asio::buffer(*request),
+              boost::asio::bind_executor(_strand, [this, self, request](error_code ec, size_t DEBUG_ONLY(bytes)) {
                 // Ensures to stop the execution once the connection has been stopped.
                 if (_done) {
                   return;
                 }
                 if (!ec) {
-                  DEBUG_ASSERT_EQ(bytes, sizeof(stream_id));
+                  DEBUG_ASSERT_EQ(bytes, sizeof(*request));
                   // If succeeded start reading data.
                   ReadData();
                 } else {
@@ -202,7 +212,17 @@ namespace tcp {
 #ifndef LIBCARLA_NO_EXCEPTIONS
           try {
 #endif // LIBCARLA_NO_EXCEPTIONS
-            _callback(message->pop());
+            if (message->is_compressed()) {
+              const Buffer compressed = message->pop();
+              Buffer restored = _buffer_pool->Pop();
+              if (ImageCodec::Decode(compressed.data(), compressed.size(), restored)) {
+                _callback(std::move(restored));
+              } else {
+                log_error("streaming client: dropping a compressed message that cannot be restored");
+              }
+            } else {
+              _callback(message->pop());
+            }
 #ifndef LIBCARLA_NO_EXCEPTIONS
           } catch (const std::exception &e) {
             log_error("streaming client: exception in stream callback:", e.what());
