@@ -1001,3 +1001,251 @@ TEST(TrafficManagerStuckRecovery, StuckTimer_MovingOrUncommandedVehicleIsNotStuc
   EXPECT_FALSE(stuck::IsStuck(0.0, stuck::STUCK_TIME));
   EXPECT_TRUE(stuck::IsStuck(0.0, stuck::STUCK_TIME + kTick));
 }
+
+// ---- K-turn clearance and phases --------------------------------------------
+
+namespace {
+
+namespace kturn = carla::traffic_manager::constants::StuckRecovery;
+using Neighbours = std::vector<std::pair<cg::Location, float>>;
+
+// Ego at the origin heading +x. Half length 2.5 m, half width 1 m. The box of
+// a reverse phase spans x in [-5.5, -2.5] and the box of a forward phase
+// spans x in [2.5, 5.5], both with |y| <= 2.
+bool SpaceBlocked(float direction_x, const Neighbours &neighbours) {
+  return carla::traffic_manager::IsSpaceBlocked(
+      cg::Location(0.0f, 0.0f, 0.0f), cg::Vector3D(direction_x, 0.0f, 0.0f), 2.5f,
+      1.0f + kturn::PHASE_LATERAL_MARGIN, kturn::PHASE_CLEARANCE,
+      kturn::PHASE_VERTICAL_RANGE, neighbours);
+}
+
+bool ReverseBlocked(const Neighbours &neighbours) {
+  return SpaceBlocked(-1.0f, neighbours);
+}
+
+bool ForwardBlocked(const Neighbours &neighbours) {
+  return SpaceBlocked(1.0f, neighbours);
+}
+
+}  // namespace
+
+TEST(TrafficManagerKTurnClearance, ActorBehindWithinClearanceBlocks) {
+  EXPECT_TRUE(ReverseBlocked({{cg::Location(-4.0f, 0.0f, 0.0f), 1.0f}}));
+  // Just inside the far end of the box, with a point-like neighbour.
+  EXPECT_TRUE(ReverseBlocked({{cg::Location(-5.4f, 0.5f, 0.0f), 0.1f}}));
+}
+
+TEST(TrafficManagerKTurnClearance, ActorBeyondClearanceDoesNotBlock) {
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(-8.0f, 0.0f, 0.0f), 1.0f}}));
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(-5.7f, 0.0f, 0.0f), 0.1f}}));
+}
+
+TEST(TrafficManagerKTurnClearance, ActorAheadOrBesideTheVehicleDoesNotBlock) {
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(6.0f, 0.0f, 0.0f), 1.0f}}));
+  // Alongside the ego, in front of the rear bumper.
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(0.0f, 1.0f, 0.0f), 0.5f}}));
+  // Empty neighbourhood.
+  EXPECT_FALSE(ReverseBlocked({}));
+}
+
+TEST(TrafficManagerKTurnClearance, ActorOutsideTheLateralMarginDoesNotBlock) {
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(-4.0f, 3.5f, 0.0f), 0.5f}}));
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(-4.0f, -3.5f, 0.0f), 0.5f}}));
+  // Inside the margin on both sides.
+  EXPECT_TRUE(ReverseBlocked({{cg::Location(-4.0f, 1.8f, 0.0f), 0.1f}}));
+  EXPECT_TRUE(ReverseBlocked({{cg::Location(-4.0f, -1.8f, 0.0f), 0.1f}}));
+}
+
+TEST(TrafficManagerKTurnClearance, LargeRadiusReachingIntoTheBoxBlocks) {
+  // A bus centre 8 m behind the ego and 4 m to the side. Its nearest box
+  // point is the corner (-5.5, 2), 3.2 m away.
+  const cg::Location centre(-8.0f, 4.0f, 0.0f);
+  EXPECT_FALSE(ReverseBlocked({{centre, 2.0f}}));
+  EXPECT_FALSE(ReverseBlocked({{centre, 3.0f}}));
+  EXPECT_TRUE(ReverseBlocked({{centre, 3.3f}}));
+  EXPECT_TRUE(ReverseBlocked({{centre, 6.0f}}));
+}
+
+TEST(TrafficManagerKTurnClearance, VerticalSeparationDoesNotBlock) {
+  EXPECT_TRUE(ReverseBlocked({{cg::Location(-4.0f, 0.0f, 2.5f), 1.0f}}));
+  // An overpass or a lower road.
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(-4.0f, 0.0f, 6.0f), 1.0f}}));
+  EXPECT_FALSE(ReverseBlocked({{cg::Location(-4.0f, 0.0f, -6.0f), 1.0f}}));
+}
+
+TEST(TrafficManagerKTurnClearance, BoxFollowsTheHeading) {
+  // Ego heading +y: "behind" is -y.
+  const auto blocked = [](const cg::Location &other) {
+    return carla::traffic_manager::IsSpaceBlocked(
+        cg::Location(10.0f, 20.0f, 0.0f), cg::Vector3D(0.0f, -2.0f, 0.0f), 2.5f,
+        2.0f, kturn::PHASE_CLEARANCE, kturn::PHASE_VERTICAL_RANGE,
+        Neighbours{{other, 0.5f}});
+  };
+  EXPECT_TRUE(blocked(cg::Location(10.0f, 16.0f, 0.0f)));
+  EXPECT_FALSE(blocked(cg::Location(10.0f, 24.0f, 0.0f)));
+  EXPECT_FALSE(blocked(cg::Location(14.0f, 16.0f, 0.0f)));
+  // Without a planar heading nothing is blocked.
+  EXPECT_FALSE(carla::traffic_manager::IsSpaceBlocked(
+      cg::Location(), cg::Vector3D(0.0f, 0.0f, 1.0f), 2.5f, 2.0f, 3.0f, 3.0f,
+      Neighbours{{cg::Location(-4.0f, 0.0f, 0.0f), 1.0f}}));
+}
+
+TEST(TrafficManagerKTurnClearance, ForwardPhaseUsesTheBoxAhead) {
+  EXPECT_TRUE(ForwardBlocked({{cg::Location(4.0f, 0.0f, 0.0f), 1.0f}}));
+  EXPECT_FALSE(ForwardBlocked({{cg::Location(8.0f, 0.0f, 0.0f), 1.0f}}));
+  EXPECT_FALSE(ForwardBlocked({{cg::Location(4.0f, 3.5f, 0.0f), 0.5f}}));
+  EXPECT_FALSE(ForwardBlocked({{cg::Location(-4.0f, 0.0f, 0.0f), 1.0f}}));
+}
+
+namespace {
+
+constexpr double kPhaseNow = 10.0;
+constexpr double kPhaseEnd = kPhaseNow + 1.0;
+constexpr bool kForward = false;
+constexpr bool kReverse = true;
+constexpr bool kBlocked = true;
+constexpr bool kFree = false;
+
+kturn::KTurnPhase Driving(bool reversing, double phase_until) {
+  return {phase_until, reversing, /*braking=*/false, kturn::WedgedSide::None};
+}
+
+kturn::KTurnPhase Braking(bool reversing, kturn::WedgedSide wedged = kturn::WedgedSide::None) {
+  return {kPhaseNow, reversing, /*braking=*/true, wedged};
+}
+
+}  // namespace
+
+TEST(TrafficManagerKTurnPhase, PhaseEndsWithABrakeAtSpeed) {
+  // A reverse phase whose time is up brakes. It does not flip direction.
+  auto phase = kturn::AdvanceKTurnPhase(Driving(kReverse, kPhaseNow), kPhaseNow, 1.5f, kFree, kFree);
+  EXPECT_TRUE(phase.braking);
+  EXPECT_TRUE(phase.reversing);
+  // Still moving: keeps braking in the same direction.
+  phase = kturn::AdvanceKTurnPhase(phase, kPhaseNow + 0.1, 1.0f, kFree, kFree);
+  EXPECT_TRUE(phase.braking);
+  EXPECT_TRUE(phase.reversing);
+  // Below PHASE_STOP_SPEED: the forward phase starts.
+  phase = kturn::AdvanceKTurnPhase(phase, kPhaseNow + 0.5, kturn::PHASE_STOP_SPEED - 0.01f, kFree, kFree);
+  EXPECT_FALSE(phase.braking);
+  EXPECT_FALSE(phase.reversing);
+  EXPECT_DOUBLE_EQ(phase.phase_until, kPhaseNow + 0.5 + kturn::PHASE_DURATION);
+}
+
+TEST(TrafficManagerKTurnPhase, SpeedAtTheStopThresholdKeepsBraking) {
+  const auto phase =
+      kturn::AdvanceKTurnPhase(Braking(kForward), kPhaseNow + 1.0, kturn::PHASE_STOP_SPEED, kFree, kFree);
+  EXPECT_TRUE(phase.braking);
+  EXPECT_FALSE(phase.reversing);
+}
+
+TEST(TrafficManagerKTurnPhase, PhaseEndsEarlyOnlyWhenTheSpaceItDrivesIntoIsBlocked) {
+  auto phase = kturn::AdvanceKTurnPhase(Driving(kReverse, kPhaseEnd), kPhaseNow, 0.8f, kBlocked, kFree);
+  EXPECT_TRUE(phase.braking);
+  EXPECT_TRUE(phase.reversing);
+  phase = kturn::AdvanceKTurnPhase(Driving(kForward, kPhaseEnd), kPhaseNow, 0.8f, kFree, kBlocked);
+  EXPECT_TRUE(phase.braking);
+  EXPECT_FALSE(phase.reversing);
+  // The space on the other side does not end a phase.
+  EXPECT_FALSE(
+      kturn::AdvanceKTurnPhase(Driving(kReverse, kPhaseEnd), kPhaseNow, 0.8f, kFree, kBlocked).braking);
+  EXPECT_FALSE(
+      kturn::AdvanceKTurnPhase(Driving(kForward, kPhaseEnd), kPhaseNow, 0.8f, kBlocked, kFree).braking);
+}
+
+TEST(TrafficManagerKTurnPhase, NextPhaseDrivesTheOtherWayIfItIsFree) {
+  EXPECT_TRUE(kturn::AdvanceKTurnPhase(Braking(kForward), kPhaseNow, 0.0f, kFree, kFree).reversing);
+  EXPECT_FALSE(kturn::AdvanceKTurnPhase(Braking(kReverse), kPhaseNow, 0.0f, kFree, kFree).reversing);
+  // Only one way is free: that way, whatever the last phase was.
+  for (const bool last : {kForward, kReverse}) {
+    const auto rear_blocked = kturn::AdvanceKTurnPhase(Braking(last), kPhaseNow, 0.0f, kBlocked, kFree);
+    EXPECT_FALSE(rear_blocked.braking);
+    EXPECT_FALSE(rear_blocked.reversing);
+    const auto front_blocked = kturn::AdvanceKTurnPhase(Braking(last), kPhaseNow, 0.0f, kFree, kBlocked);
+    EXPECT_FALSE(front_blocked.braking);
+    EXPECT_TRUE(front_blocked.reversing);
+  }
+}
+
+TEST(TrafficManagerKTurnPhase, VehicleWaitsWhileNeitherWayIsFree) {
+  auto phase = Braking(kForward);
+  for (int i = 0; i < 100; ++i) {
+    phase = kturn::AdvanceKTurnPhase(phase, kPhaseNow + i, 0.0f, kBlocked, kBlocked);
+    ASSERT_TRUE(phase.braking);
+  }
+  phase = kturn::AdvanceKTurnPhase(phase, kPhaseNow + 100.0, 0.0f, kFree, kBlocked);
+  EXPECT_FALSE(phase.braking);
+  EXPECT_TRUE(phase.reversing);
+  EXPECT_DOUBLE_EQ(phase.phase_until, kPhaseNow + 100.0 + kturn::PHASE_DURATION);
+}
+
+TEST(TrafficManagerKTurnPhase, WedgedVehicleWaitsUntilTheOtherWayIsFree) {
+  // A wall ahead is not an actor: the space ahead counts as free.
+  auto phase = Braking(kForward, kturn::WedgedSide::Front);
+  for (int i = 0; i < 100; ++i) {
+    phase = kturn::AdvanceKTurnPhase(phase, kPhaseNow + i, 0.0f, kBlocked, kFree);
+    ASSERT_TRUE(phase.braking);
+  }
+  phase = kturn::AdvanceKTurnPhase(phase, kPhaseNow + 100.0, 0.0f, kFree, kFree);
+  EXPECT_FALSE(phase.braking);
+  EXPECT_TRUE(phase.reversing);
+  // Something enters the space behind before the vehicle moves: it waits again.
+  phase = kturn::AdvanceKTurnPhase(phase, kPhaseNow + 100.1, kturn::STUCK_SPEED - 0.01f, kBlocked, kFree);
+  phase = kturn::AdvanceKTurnPhase(phase, kPhaseNow + 100.2, 0.0f, kBlocked, kFree);
+  EXPECT_TRUE(phase.braking);
+  // The same with a wall behind.
+  phase = kturn::AdvanceKTurnPhase(
+      Braking(kReverse, kturn::WedgedSide::Rear), kPhaseNow, 0.0f, kFree, kBlocked);
+  EXPECT_TRUE(phase.braking);
+  phase = kturn::AdvanceKTurnPhase(phase, kPhaseNow + 1.0, 0.0f, kFree, kFree);
+  EXPECT_FALSE(phase.braking);
+  EXPECT_FALSE(phase.reversing);
+}
+
+TEST(TrafficManagerKTurnPhase, VehicleIsNoLongerWedgedOnceItMoves) {
+  // The phase away from the wall ends early because its space gets blocked. The
+  // vehicle has gained space on the side of the wall and drives there.
+  for (const bool reversing : {kForward, kReverse}) {
+    const bool rear_blocked = !reversing;
+    const bool front_blocked = reversing;
+    auto phase = Braking(reversing, reversing ? kturn::WedgedSide::Rear : kturn::WedgedSide::Front);
+    phase = kturn::AdvanceKTurnPhase(phase, kPhaseNow, 0.0f, kFree, kFree);
+    phase = kturn::AdvanceKTurnPhase(
+        phase, kPhaseNow + 1.0, kturn::STUCK_SPEED, rear_blocked, front_blocked);
+    EXPECT_TRUE(phase.braking);
+    phase = kturn::AdvanceKTurnPhase(phase, kPhaseNow + 1.5, 0.0f, rear_blocked, front_blocked);
+    EXPECT_FALSE(phase.braking);
+    EXPECT_EQ(phase.reversing, reversing);
+  }
+}
+
+TEST(TrafficManagerKTurnPhase, PhaseThatDoesNotMoveMarksItsSideAsWedged) {
+  for (const bool reversing : {kForward, kReverse}) {
+    const bool rear_blocked = !reversing;
+    const bool front_blocked = reversing;
+    // The phase ended against a wall. The other way is blocked by an actor.
+    auto phase = kturn::AdvanceKTurnPhase(
+        Driving(reversing, kPhaseNow), kPhaseNow, kturn::STUCK_SPEED - 0.01f, rear_blocked, front_blocked);
+    phase = kturn::AdvanceKTurnPhase(phase, kPhaseNow + 0.1, 0.0f, rear_blocked, front_blocked);
+    EXPECT_TRUE(phase.braking);
+    // The phase was still moving: another one follows in the same direction.
+    phase = kturn::AdvanceKTurnPhase(
+        Driving(reversing, kPhaseNow), kPhaseNow, kturn::STUCK_SPEED, rear_blocked, front_blocked);
+    phase = kturn::AdvanceKTurnPhase(phase, kPhaseNow + 0.5, 0.0f, rear_blocked, front_blocked);
+    EXPECT_FALSE(phase.braking);
+    EXPECT_EQ(phase.reversing, reversing);
+  }
+}
+
+TEST(TrafficManagerKTurnPhase, VehicleBetweenTwoWallsKeepsAlternating) {
+  // No actor is near and no phase moves the vehicle. Only the last side
+  // counts as wedged, so the vehicle never waits for good.
+  auto phase = Braking(kForward, kturn::WedgedSide::Front);
+  for (const bool reversing : {kReverse, kForward, kReverse, kForward}) {
+    phase = kturn::AdvanceKTurnPhase(phase, phase.phase_until, 0.0f, kFree, kFree);
+    ASSERT_FALSE(phase.braking);
+    EXPECT_EQ(phase.reversing, reversing);
+    phase = kturn::AdvanceKTurnPhase(phase, phase.phase_until, 0.0f, kFree, kFree);
+    ASSERT_TRUE(phase.braking);
+  }
+}

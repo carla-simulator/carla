@@ -355,6 +355,65 @@ static const float RECOVERY_STEER = 0.8f;
 static const float ALIGN_ENTER_DEVIATION = 0.6f;  // normalised angle (~108 deg)
 static const float ALIGN_EXIT_DEVIATION = 0.1f;   // normalised angle (~18 deg)
 static const float MISALIGN_MAX_SPEED = 3.5f;     // m/s
+// A phase changes direction only after braking below this speed.
+static const float PHASE_STOP_SPEED = 0.2f;       // m/s
+// A phase needs a box in front of the bumper it drives towards free of other
+// actors: PHASE_CLEARANCE long, as wide as the vehicle plus
+// PHASE_LATERAL_MARGIN on each side (the vehicle swings out at full lock),
+// and within PHASE_VERTICAL_RANGE of the vehicle's height. Only actors whose
+// centre lies within PHASE_NEIGHBOUR_RANGE (plus their radius) are considered.
+static const float PHASE_CLEARANCE = 3.0f;        // m
+static const float PHASE_LATERAL_MARGIN = 1.0f;   // m
+static const float PHASE_VERTICAL_RANGE = 3.0f;   // m
+static const float PHASE_NEIGHBOUR_RANGE = 10.0f; // m
+
+/// Side on which a vehicle is wedged: it stood still although it drove that
+/// way. The curb, wall or fence that holds it is not an actor, so no box
+/// shows it.
+enum class WedgedSide { None, Front, Rear };
+
+/// Phase of a K-turn: when it ends, whether it drives in reverse, whether the
+/// vehicle is braking to a stop before the next phase, and on which side the
+/// vehicle is wedged.
+struct KTurnPhase {
+  double phase_until;
+  bool reversing;
+  bool braking;
+  WedgedSide wedged;
+};
+
+/// Advances a K-turn phase by one tick. A phase ends when its time is up or
+/// when the space it drives into is blocked. The vehicle then brakes until
+/// its speed is below PHASE_STOP_SPEED. The next phase drives the other way,
+/// or the same way again if only that way is free. A side on which the vehicle
+/// is wedged is not free until the vehicle has moved. The vehicle keeps
+/// braking while neither way is free.
+[[nodiscard]] inline KTurnPhase AdvanceKTurnPhase(KTurnPhase phase,
+                                                  const double now,
+                                                  const float speed,
+                                                  const bool rear_blocked,
+                                                  const bool front_blocked) {
+  if (speed >= STUCK_SPEED) {
+    phase.wedged = WedgedSide::None;
+  }
+  if (phase.braking) {
+    const bool can_reverse = !rear_blocked && phase.wedged != WedgedSide::Rear;
+    const bool can_drive_forward = !front_blocked && phase.wedged != WedgedSide::Front;
+    if (speed < PHASE_STOP_SPEED && (can_reverse || can_drive_forward)) {
+      phase.braking = false;
+      phase.reversing = can_reverse && !(phase.reversing && can_drive_forward);
+      phase.phase_until = now + PHASE_DURATION;
+    }
+  } else if (now >= phase.phase_until) {
+    phase.braking = true;
+    if (speed < STUCK_SPEED) {
+      phase.wedged = phase.reversing ? WedgedSide::Rear : WedgedSide::Front;
+    }
+  } else {
+    phase.braking = phase.reversing ? rear_blocked : front_blocked;
+  }
+  return phase;
+}
 
 /// Start of a vehicle's stuck timer after this tick, or a negative value
 /// while the timer does not run. The timer runs while the vehicle stands

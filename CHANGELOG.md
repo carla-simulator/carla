@@ -279,6 +279,7 @@
 
 #### Traffic Manager and agents
 
+* Fixed the Traffic Manager's K-turn recovery driving into actors behind and ahead of the vehicle. A phase now needs free space in its direction and ends early when something enters it. The vehicle brakes to a stop between two phases and waits while neither direction is free. When the vehicle stands still at the end of a phase, for example against a wall or curb, the next phase has to drive the other way.
 * Fixed the Traffic Manager's K-turn recovery reversing on the first tick after a red light or a stop for a vehicle ahead (#10482). The stuck timer kept running through emergency stops, so a vehicle that had stood still for one tick before the stop counted the whole wait as stuck time. An emergency stop now restarts the timer.
 * Fixed autopilot vehicles accelerating hard away from stops, junctions and roundabouts, and cutting tight corners too fast; both now stay within a comfortable acceleration bound. Also fixed the Traffic Manager's asynchronous loop drifting off the server frame rate, lights flickering on vehicles the server does not report, and an unbounded command queue on a slow server.
 * Fixed a Traffic Manager segfault when reaching a vehicle that is no longer available.

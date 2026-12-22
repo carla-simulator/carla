@@ -113,5 +113,20 @@ using Buffer = std::deque<SimpleWaypointPtr>;
     float longitudinal_window,
     const std::vector<std::pair<cg::Location, float>> &neighbours);
 
+/// Returns true when a neighbour reaches into the box a vehicle driving along
+/// `direction` would sweep. The box starts at the bumper, `bumper_offset`
+/// from `ego_location` along `direction`, extends `clearance` further and
+/// `half_width` to each side. A neighbour is a {location, radius} pair and
+/// counts when its circle touches the box and its height differs from the
+/// ego height by at most `vertical_range`.
+[[nodiscard]] bool IsSpaceBlocked(
+    cg::Location ego_location,
+    cg::Vector3D direction,
+    float bumper_offset,
+    float half_width,
+    float clearance,
+    float vertical_range,
+    const std::vector<std::pair<cg::Location, float>> &neighbours);
+
 }  // namespace traffic_manager
 }  // namespace carla
