@@ -581,7 +581,7 @@ A 1920&times;1080 image is 8.3 MB, about 75 ms on a 1 Gb/s link, so a client on 
 
 * `none` (default): the images are sent as they are.
 * `lossless`: every pixel comes back exactly (alpha comes back as 255, as always). At 1920&times;1080, an RGB image gets about 3&times; smaller (2.8 MB), a depth image about 3&times; (2.6 MB) and a semantic segmentation image about 19&times; (0.44 MB), for a few milliseconds of work on each side. Use it for the depth and segmentation cameras, whose values must not change.
-* `jpeg` (RGB camera only): the pixels change slightly. At the default quality 90, a 1920&times;1080 image is about 0.5 MB (17&times; smaller), and compressing and restoring it takes about 15 ms, against about 75 ms to send it as it is on 1 Gb/s.
+* `jpeg` (RGB camera only): the pixels change slightly. At the default quality 90, a 1920&times;1080 image is about 0.5 MB (17&times; smaller), and compressing and restoring it takes about 10 ms, against about 75 ms to send it as it is on 1 Gb/s. The client needs a LibCarla built with NASM installed for that (see the build prerequisites); without it, its libjpeg has no SIMD and restoring takes about twice as long.
 
 The setting is negotiated per client: a client built before this option gets the images as they are, whatever the camera says, and a client built without JPEG support gets `jpeg` cameras' images as they are. When nothing is gained (a small, noisy image), the image is sent as it is too. On one machine sending is cheap, so leave it at `none` there.
 

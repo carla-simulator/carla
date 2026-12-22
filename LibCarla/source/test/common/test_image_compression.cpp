@@ -273,6 +273,8 @@ TEST(image_compression, client_gets_the_same_message) {
     }
   }
   std::this_thread::sleep_for(50ms);
+  // The io threads stop before the server goes, or a closing session finds it gone.
+  io.stop();
   ASSERT_GE(count, 50u);
   ASSERT_EQ(wrong, 0u);
 }
@@ -299,6 +301,8 @@ static uint32_t SizeWordFor(const std::vector<uint32_t> &extra, size_t &plain_si
   stream.WriteImage(View(data.data(), 5u), View(data.data() + 5u, data.size() - 5u), compression);
   uint32_t size = 0u;
   boost::asio::read(socket, boost::asio::buffer(&size, sizeof(size)));
+  // The io threads stop before the server goes, or a closing session finds it gone.
+  io.stop();
   return size;
 }
 

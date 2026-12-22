@@ -329,6 +329,7 @@
 
 #### Build and packaging
 
+* **libjpeg-turbo builds with its SIMD code**: the Linux toolchain's `-fms-extensions`, `-fno-math-errno` and `-fdiagnostics-absolute-paths` reached the NASM command line and failed the build when NASM was installed, so LibCarla's JPEG coding ran without SIMD, about twice as slow. They now apply to C and C++ only, `nasm` is in the Linux prerequisites (`InstallPrerequisites.sh`, the builder Dockerfile, the build docs), and configuring without it prints a warning.
 * **Packaged navigation agents**: install the documented agents package as `carla_agents`, with its runtime dependencies, in Python client wheels.
 * Fixed Windows deployment to select one `Carla-*-Win64-Shipping.zip` from `Build/Release/Package` and reject missing or ambiguous packages.
 * Fixed `carla-pack add` dropping existing OpenDRIVE, traffic-light phase, navigation and Traffic Manager sidecars when re-adding an in-pack map without sidecar flags (#9987).

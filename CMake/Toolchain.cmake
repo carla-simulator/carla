@@ -118,10 +118,13 @@ set (
 	${UE_THIRD_PARTY}/OpenSSL/1.1.1t/lib/Unix/x86_64-unknown-linux-gnu CACHE PATH ""
 )
 
+# C and C++ only: the projects built with this toolchain also assemble with
+# NASM (libjpeg-turbo's SIMD code), which reads -fms-extensions as an output
+# format and fails.
 add_compile_options (
-	-fms-extensions
-	-fno-math-errno
-	-fdiagnostics-absolute-paths
+	$<$<COMPILE_LANGUAGE:C,CXX>:-fms-extensions>
+	$<$<COMPILE_LANGUAGE:C,CXX>:-fno-math-errno>
+	$<$<COMPILE_LANGUAGE:C,CXX>:-fdiagnostics-absolute-paths>
 	$<$<COMPILE_LANGUAGE:CXX>:-stdlib=libc++>
 )
 
