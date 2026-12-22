@@ -1589,9 +1589,28 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
   AzimuthRangeEnd.Id = TEXT("azimuth_range_end");
   AzimuthRangeEnd.Type = EActorAttributeType::Float;
   AzimuthRangeEnd.RecommendedValues = {TEXT("180.0")};
+  // Ray engine: Chaos scene queries, or Embree on a copy of the query geometry (experimental).
+  FActorVariation RayBackend;
+  RayBackend.Id = TEXT("ray_backend");
+  RayBackend.Type = EActorAttributeType::String;
+  RayBackend.RecommendedValues = {TEXT("chaos"), TEXT("embree")};
+  RayBackend.bRestrictToRecommended = true;
+
+  // ROS 2 output like a lidar driver (full rotations, per-point times).
+  FActorVariation RosFullScan;
+  RosFullScan.Id = TEXT("ros_full_scan");
+  RosFullScan.Type = EActorAttributeType::Bool;
+  RosFullScan.RecommendedValues = {TEXT("false")};
+  RosFullScan.bRestrictToRecommended = false;
+  // Full scan: azimuth where a rotation starts (ROS sensor frame, degrees).
+  FActorVariation RosFullScanStartAngle;
+  RosFullScanStartAngle.Id = TEXT("ros_full_scan_start_angle");
+  RosFullScanStartAngle.Type = EActorAttributeType::Float;
+  RosFullScanStartAngle.RecommendedValues = {TEXT("180.0")};
 
   if (Id == "ray_cast")
   {
+    Definition.Variations.Append({RosFullScan, RosFullScanStartAngle});
     Definition.Variations.Append({Channels,
                                   Range,
                                   PointsPerSecond,
@@ -1607,7 +1626,8 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
                                   HorizontalFOV,
                                   AzimuthDirection,
                                   AzimuthRangeStart,
-                                  AzimuthRangeEnd});
+                                  AzimuthRangeEnd,
+                                  RayBackend});
   }
   else if (Id == "hss_lidar")
   {
@@ -1639,7 +1659,8 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
         HorizontalResolution,
         AzimuthDirection,
         AzimuthRangeStart,
-        AzimuthRangeEnd});
+        AzimuthRangeEnd,
+        RayBackend});
   }
   else if (Id == "ray_cast_semantic")
   {
@@ -1652,7 +1673,8 @@ void UActorBlueprintFunctionLibrary::MakeLidarDefinition(
                                   HorizontalFOV,
                                   AzimuthDirection,
                                   AzimuthRangeStart,
-                                  AzimuthRangeEnd});
+                                  AzimuthRangeEnd,
+                                  RayBackend});
   }
   else
   {
@@ -2620,6 +2642,7 @@ void UActorBlueprintFunctionLibrary::SetLidar(
       RetrieveActorAttributeToFloat("noise_stddev", Description.Variations, Lidar.NoiseStdDev);
   Lidar.HorizontalResolution =
       RetrieveActorAttributeToFloat("horizontal_resolution", Description.Variations, Lidar.HorizontalResolution);
+  Lidar.RayBackend = RetrieveActorAttributeToString("ray_backend", Description.Variations, Lidar.RayBackend);
   const FString AzimuthDirection =
       RetrieveActorAttributeToString("azimuth_direction", Description.Variations, TEXT("counterclockwise"));
   if (AzimuthDirection == TEXT("clockwise") || AzimuthDirection == TEXT("counterclockwise"))
@@ -2647,6 +2670,10 @@ void UActorBlueprintFunctionLibrary::SetLidar(
         TEXT("azimuth_range_start (%f) and azimuth_range_end (%f) must be 360 degrees apart; keeping [%f, %f]."),
         AzimuthRangeStart, AzimuthRangeEnd, Lidar.AzimuthRangeStart, Lidar.AzimuthRangeEnd);
   }
+  Lidar.RosFullScan =
+      RetrieveActorAttributeToBool("ros_full_scan", Description.Variations, Lidar.RosFullScan);
+  Lidar.RosFullScanStartAngle =
+      RetrieveActorAttributeToFloat("ros_full_scan_start_angle", Description.Variations, Lidar.RosFullScanStartAngle);
 }
 
 void UActorBlueprintFunctionLibrary::SetGnss(

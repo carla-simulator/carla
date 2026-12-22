@@ -1609,6 +1609,7 @@ Sensors attachable to an actor. Each one is documented in [Sensors reference](re
 | `noise_seed` | Int | `0` | `0` | yes |
 | `noise_stddev` | Float | `0` | `0.0` | yes |
 | `range` | Float | `200` | `200` | yes |
+| `ray_backend` | String | `chaos` | `chaos`, `embree` | yes |
 | `role_name` | String | `front` | `front`, `back`, `left`, `right`, `front_left`, `front_right`, `back_left`, `back_right` | yes |
 | `ros_name` | String | `sensor.lidar.hss_lidar` | `sensor.lidar.hss_lidar` | yes |
 | `ros_topic_name` | String | `sensor.lidar.hss_lidar` | `sensor.lidar.hss_lidar` | yes |
@@ -1631,6 +1632,7 @@ Sensors attachable to an actor. Each one is documented in [Sensors reference](re
 | `noise_stddev` | Float | `0` | `0.0` | yes |
 | `points_per_second` | Int | `600000` | `600000` | yes |
 | `range` | Float | `50` | `50.0` | yes |
+| `ray_backend` | String | `chaos` | `chaos`, `embree` | yes |
 | `role_name` | String | `front` | `front`, `back`, `left`, `right`, `front_left`, `front_right`, `back_left`, `back_right` | yes |
 | `ros_name` | String | `sensor.lidar.ray_cast` | `sensor.lidar.ray_cast` | yes |
 | `ros_topic_name` | String | `sensor.lidar.ray_cast` | `sensor.lidar.ray_cast` | yes |
@@ -1647,6 +1649,7 @@ Sensors attachable to an actor. Each one is documented in [Sensors reference](re
 | `lower_fov` | Float | `-30` | `-30.0` | yes |
 | `points_per_second` | Int | `600000` | `600000` | yes |
 | `range` | Float | `50` | `50.0` | yes |
+| `ray_backend` | String | `chaos` | `chaos`, `embree` | yes |
 | `role_name` | String | `front` | `front`, `back`, `left`, `right`, `front_left`, `front_right`, `back_left`, `back_right` | yes |
 | `ros_name` | String | `sensor.lidar.ray_cast_semantic` | `sensor.lidar.ray_cast_semantic` | yes |
 | `ros_topic_name` | String | `sensor.lidar.ray_cast_semantic` | `sensor.lidar.ray_cast_semantic` | yes |

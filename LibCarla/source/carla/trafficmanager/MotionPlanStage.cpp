@@ -274,15 +274,22 @@ void MotionPlanStage::Update(const unsigned long index) {
           }
         }
       }
-      if (!recovering && !emergency_stop) {
-        bool stuck_trigger = false;
-        if (dynamic_target_velocity > STUCK_SPEED && vehicle_speed < STUCK_SPEED) {
-          auto stuck_it = stuck_since.insert({actor_id, now}).first;
-          stuck_trigger = (now - stuck_it->second > STUCK_TIME);
-        } else {
+      if (!recovering) {
+        // The stuck timer advances on every tick outside a K-turn, so an
+        // emergency stop restarts it. A timer that kept running through a
+        // red light fired the K-turn on the first tick of green.
+        const auto stuck_it = stuck_since.find(actor_id);
+        const double since = UpdateStuckSince(
+            stuck_it != stuck_since.end() ? stuck_it->second : -1.0, now,
+            emergency_stop, dynamic_target_velocity, vehicle_speed);
+        if (since < 0.0) {
           stuck_since.erase(actor_id);
+        } else {
+          stuck_since[actor_id] = since;
         }
-        const bool misaligned = abs_deviation > ALIGN_ENTER_DEVIATION &&
+        const bool stuck_trigger = IsStuck(since, now);
+        const bool misaligned = !emergency_stop &&
+                                abs_deviation > ALIGN_ENTER_DEVIATION &&
                                 vehicle_speed < MISALIGN_MAX_SPEED;
         if (stuck_trigger || misaligned) {
           recovery_state[actor_id] = RecoveryState{
@@ -468,20 +475,16 @@ bool MotionPlanStage::SafeAfterJunction(const LocalizationData &localization,
     ActorIdSet passing_junction_end_point = track_traffic.GetPassingVehicles(junction_end_point->GetId());
     cg::Location mid_point = (junction_end_point->GetLocation() + safe_point->GetLocation())/2.0f;
 
-    // Only check for vehicles that have the safe point in their passing waypoint, but not
-    // the junction end point.
-    ActorIdSet difference;
-    std::set_difference(passing_safe_point.begin(), passing_safe_point.end(),
-                        passing_junction_end_point.begin(), passing_junction_end_point.end(),
-                        std::inserter(difference, difference.begin()));
-    if (difference.size() > 0) {
-      for (const ActorId &blocking_id: difference) {
-        cg::Location blocking_actor_location = simulation_state.GetLocation(blocking_id);
-        if (cg::Math::DistanceSquared(blocking_actor_location, mid_point) < SQUARE(MAX_JUNCTION_BLOCK_DISTANCE)
-            && simulation_state.GetVelocity(blocking_id).SquaredLength() < SQUARE(AFTER_JUNCTION_MIN_SPEED)) {
-          safe_after_junction = false;
-          break;
-        }
+    // Vehicles passing the safe point but not the junction end point (no std::set_difference: ActorIdSet is unordered).
+    for (const ActorId &blocking_id: passing_safe_point) {
+      if (passing_junction_end_point.count(blocking_id) > 0) {
+        continue;
+      }
+      cg::Location blocking_actor_location = simulation_state.GetLocation(blocking_id);
+      if (cg::Math::DistanceSquared(blocking_actor_location, mid_point) < SQUARE(MAX_JUNCTION_BLOCK_DISTANCE)
+          && simulation_state.GetVelocity(blocking_id).SquaredLength() < SQUARE(AFTER_JUNCTION_MIN_SPEED)) {
+        safe_after_junction = false;
+        break;
       }
     }
   }

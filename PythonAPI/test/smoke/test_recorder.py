@@ -24,6 +24,7 @@ The two test cases below cover the two regressions the PR fixes:
      event cleanly and keep going.
 """
 
+import math
 import os
 import tempfile
 import time
@@ -197,6 +198,26 @@ class TestRecorder(SyncSmokeTest):
             'stop_replayer(keep_actors=False) after the replay ended left the '
             'replayed vehicle behind')
 
+    def _drive_into_trigger_box(self, vehicle, target):
+        """Rolls @a vehicle into the trigger box before @a target, brakes it to rest, returns the ticks."""
+        ticks = 0
+        while ticks < 400 and not vehicle.is_at_traffic_light():
+            transform = vehicle.get_transform()
+            heading = transform.get_forward_vector()
+            to_target = target - transform.location
+            angle = math.atan2(heading.x * to_target.y - heading.y * to_target.x,
+                               heading.x * to_target.x + heading.y * to_target.y)
+            vehicle.apply_control(carla.VehicleControl(throttle=0.35, steer=max(-1.0, min(1.0, 2.0 * angle))))
+            self.world.tick()
+            ticks += 1
+        vehicle.apply_control(carla.VehicleControl(brake=1.0, hand_brake=True))
+        for _ in range(200):
+            self.world.tick()
+            ticks += 1
+            if vehicle.get_velocity().length() < 0.01:
+                break
+        return ticks
+
     def test_replay_end_vehicle_at_rest_reports_traffic_light(self):
         """A vehicle the replay leaves at rest still finds its trigger boxes."""
         log_path = self._log_path('replay_end_traffic_light.log')
@@ -204,33 +225,28 @@ class TestRecorder(SyncSmokeTest):
         for light in lights:
             light.set_state(carla.TrafficLightState.Red)
         self.world.freeze_all_traffic_lights(True)
-        approaches = [w for light in lights for stop in light.get_stop_waypoints()[:1]
-                      for w in stop.previous(25.0)[:1] if not w.is_junction]
+        # Driven by hand, not by the Traffic Manager, whose state on the default port outlives load_world.
+        approaches = [(w, stop) for light in lights for stop in light.get_stop_waypoints()[:1]
+                      for w in stop.previous(10.0)[:1] if not w.is_junction]
         self.assertGreater(len(approaches), 0, 'no traffic light with a straight approach')
-        start = approaches[0].transform
+        approach, stop = approaches[0]
+        start = approach.transform
         start.location.z += 0.5
+        target = stop.transform.location
         blueprint = self.world.get_blueprint_library().find('vehicle.lincoln.mkz')
-        tm = self.client.get_trafficmanager()
-        tm.set_synchronous_mode(True)
-        try:
-            self.client.start_recorder(log_path)
-            vehicle = self.world.spawn_actor(blueprint, start)
-            # The Traffic Manager stops it at the red light, inside its box.
-            vehicle.set_autopilot(True, tm.get_port())
-            ticks = 0
-            while ticks < 600 and not (vehicle.is_at_traffic_light() and vehicle.get_velocity().length() < 0.01):
-                self.world.tick()
-                ticks += 1
-            # Settle: a replayed vehicle still moving finds the box anyway.
-            for _ in range(60):
-                self.world.tick()
-            ticks += 60
-            stopped_at_light = vehicle.is_at_traffic_light()
-            self.client.stop_recorder()
-            vehicle.destroy()
-        finally:
-            tm.set_synchronous_mode(False)
-        self.assertTrue(stopped_at_light, 'the vehicle never stopped at the red light')
+        self.client.start_recorder(log_path)
+        vehicle = self.world.spawn_actor(blueprint, start)
+        ticks = self._drive_into_trigger_box(vehicle, target)
+        # Settle: a replayed vehicle still moving finds the box anyway.
+        for _ in range(60):
+            self.world.tick()
+        ticks += 60
+        stopped_at_light = vehicle.is_at_traffic_light()
+        rest = (f'distance to the stop waypoint {vehicle.get_location().distance(target):.1f} m, '
+                f'speed {vehicle.get_velocity().length():.2f} m/s after {ticks} ticks')
+        self.client.stop_recorder()
+        vehicle.destroy()
+        self.assertTrue(stopped_at_light, 'the vehicle did not stop in the light\'s trigger box: ' + rest)
 
         self.client.replay_file(log_path, 0.0, 0.0, 0)
         # Past the end of the log: the replayer stops itself and keeps actors.
