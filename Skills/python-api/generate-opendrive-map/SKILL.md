@@ -2,7 +2,7 @@
 name: generate-opendrive-map
 description: Creates a new CARLA road network as an OpenDRIVE (.xodr) file from a description in words — junctions with any number of arms, one-way roads, lane drops and tapers, motorway ramps, bridges and elevation — by writing a short Python road program and compiling it with scripts/compile_layout.py, which reports every problem by road or junction name, loads the result with CARLA's own parser and checks routes. Use when the user asks to "generate a map", "make a map with a five-way junction", "build a roundabout / an on-ramp / an overpass map", "create an OpenDRIVE file from this description", or needs a road layout that no stock town has.
 license: MIT
-compatibility: Any OS with Python 3.9+ and shapely. matplotlib draws the picture, and the carla module lets CARLA's parser check the map. No simulator is needed to generate a map, only to load it.
+compatibility: Any OS with Python 3.9+ and shapely, and a ue58-dev checkout or package that has PythonAPI/util/layout_dsl. matplotlib draws the picture, and the carla module lets CARLA's parser check the map. No simulator is needed to generate a map, only to load it.
 metadata:
   group: python-api
   prerequisites: scripts/check_env.sh
@@ -34,7 +34,7 @@ Do not write OpenDRIVE by hand. A four-way junction of roads with two lanes each
 [error] roads east & cross: roads east and cross overlap (42 m² around (50, 0)) at the same height without a joint or junction; connect them with a junction, move one, or separate them vertically (≥ 4.5 m)
 ```
 
-The DSL is described in [references/layout-dsl.md](references/layout-dsl.md), with five complete programs in `assets/examples/`.
+The DSL is described in [references/layout-dsl.md](references/layout-dsl.md), with five complete programs in `assets/examples/`. The compiler itself is the `layout_dsl` package in `PythonAPI/util/`, which `scripts/compile_layout.py` finds in the checkout it is in.
 
 ## Instructions
 
@@ -86,7 +86,7 @@ Keep road names short and unique: letters, digits, `_` and `-`.
 python3 scripts/compile_layout.py my_map.py -o my_map.xodr --png my_map.png
 ```
 
-The script runs the program, prints the report and writes the `.xodr` **only when there are no errors**. Each error and warning names a road, a joint or a junction and says what is wrong there. Fix the geometry or the profiles and run it again. Do not work around a lane error by forcing lane pairs: it nearly always means two cross-sections that do not line up.
+The script runs the program, prints the report and writes the `.xodr` **only when there are no errors**. When a run fails, it also removes the `.xodr` that an earlier run left at that path, so a file there always matches the program. Each error and warning names a road, a joint or a junction and says what is wrong there. Fix the geometry or the profiles and run it again. Do not work around a lane error by forcing lane pairs: it nearly always means two cross-sections that do not line up.
 
 Warnings describe defects you can see when driving: kinks, width steps, arms that overlap. Fix them unless the user asked for that feature.
 
@@ -101,9 +101,10 @@ With the `carla` module installed, the script also loads the result with CARLA's
 | Exit code | Meaning |
 |---|---|
 | 0 | The map compiled and passed every check asked for |
-| 1 | The program failed, or the map has errors. No file was written |
+| 1 | The program failed, or the map has errors. No file was written, and an earlier file at the output path was removed |
 | 2 | CARLA's parser could not load the map, or found no driving lanes |
 | 3 | A route check failed |
+| 4 | The `layout_dsl` package was not found. Run `scripts/check_env.sh` |
 
 ### Step 4: Check the routes
 

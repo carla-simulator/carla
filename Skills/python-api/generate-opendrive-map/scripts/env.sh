@@ -9,4 +9,18 @@
 
 export PYTHON="${PYTHON:-python3}"
 
-echo "[env] PYTHON = ${PYTHON}"
+# The compiler is the layout_dsl package in PythonAPI/util. Prefer the one that
+# ships with this skill, so both match; an exported LAYOUT_DSL_DIR wins.
+_skill_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+if [ -z "${LAYOUT_DSL_DIR:-}" ]; then
+  for _root in "${_skill_root}" "${CARLA_UE58_ROOT:-}" "${CARLA_ROOT:-}" "${PWD}"; do
+    if [ -n "${_root}" ] && [ -f "${_root}/PythonAPI/util/layout_dsl/__init__.py" ]; then
+      LAYOUT_DSL_DIR="${_root}/PythonAPI/util/layout_dsl"
+      break
+    fi
+  done
+fi
+export LAYOUT_DSL_DIR="${LAYOUT_DSL_DIR:-${_skill_root}/PythonAPI/util/layout_dsl}"
+
+echo "[env] LAYOUT_DSL_DIR = ${LAYOUT_DSL_DIR}"
+echo "[env] PYTHON         = ${PYTHON}"

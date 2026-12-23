@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prerequisite checks for generate-opendrive-map. Read-only, no sudo.
-# Exits non-zero only when Python 3 or shapely is missing.
+# Exits non-zero only when the layout_dsl package, Python 3 or shapely is missing.
 printf '\n\033[1;36m>> using skill: %s\033[0m\n' \
   "$(basename "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)")"
 
@@ -10,6 +10,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${HERE}/env.sh" >/dev/null
 
 rc=0
+if [ -f "${LAYOUT_DSL_DIR}/__init__.py" ]; then
+  echo "PASS  layout_dsl package found: ${LAYOUT_DSL_DIR}"
+else
+  echo "FAIL  no layout_dsl package at ${LAYOUT_DSL_DIR} — export LAYOUT_DSL_DIR, or run from a ue58-dev checkout that has PythonAPI/util/layout_dsl"
+  rc=1
+fi
+
 if "${PYTHON}" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' 2>/dev/null; then
   echo "PASS  ${PYTHON} is Python 3.9 or newer"
 else

@@ -9,13 +9,22 @@ line, arc, radial, ...) are already imported, and the program must end with
                       [--route FROM:LANE TO:LANE] [--no-route FROM:LANE TO:LANE]
                       [--describe NAME]
 
-The file is written only when the map has no errors. Exit code: 0 the map
-compiled and passed every check asked for, 1 the program failed or the map has
-errors, 2 CARLA could not load the result, 3 a route check failed.
+The file is written only when the map has no errors. When the program fails
+or the map has errors, a file that an earlier run left at the output path is
+removed, so the path never holds the map of a different program.
+
+The compiler is the layout_dsl package in PythonAPI/util. It is taken from the
+checkout this script is in, then from CARLA_UE58_ROOT, CARLA_ROOT and the
+working directory; LAYOUT_DSL_DIR names the package folder directly.
+
+Exit code: 0 the map compiled and passed every check asked for, 1 the program
+failed or the map has errors, 2 CARLA could not load the result, 3 a route
+check failed, 4 the layout_dsl package was not found.
 """
 
 import argparse
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -23,16 +32,49 @@ import sys
 import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-if HERE not in sys.path:
-    sys.path.insert(0, HERE)
-sys.dont_write_bytecode = True  # keep __pycache__ out of the skill library
+sys.dont_write_bytecode = True  # keep __pycache__ out of the checkout
 
-import layout_dsl  # noqa: E402  pylint: disable=wrong-import-position
-
-EXIT_OK, EXIT_COMPILE, EXIT_CARLA, EXIT_ROUTE = 0, 1, 2, 3
+EXIT_OK, EXIT_COMPILE, EXIT_CARLA, EXIT_ROUTE, EXIT_SETUP = 0, 1, 2, 3, 4
 
 
-def run_program(path):
+def find_layout_dsl():
+    """Return the folder of the layout_dsl package, or None when there is none."""
+    explicit = os.environ.get("LAYOUT_DSL_DIR")
+    if explicit:
+        folders = [explicit]
+    else:
+        roots = [os.path.join(HERE, *[os.pardir] * 4), os.environ.get("CARLA_UE58_ROOT"),
+                 os.environ.get("CARLA_ROOT"), os.getcwd()]
+        folders = [os.path.join(root, "PythonAPI", "util", "layout_dsl") for root in roots if root]
+    for folder in folders:
+        if os.path.isfile(os.path.join(folder, "__init__.py")):
+            return os.path.abspath(folder)
+    return None
+
+
+def load_layout_dsl(folder):
+    """Import the layout_dsl package from its folder, without changing sys.path."""
+    spec = importlib.util.spec_from_file_location(
+        "layout_dsl", os.path.join(folder, "__init__.py"), submodule_search_locations=[folder])
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["layout_dsl"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def discard_stale(*paths):
+    """Remove files an earlier run left at output paths this run did not write."""
+    for path in paths:
+        if not path or not os.path.isfile(path):
+            continue
+        try:
+            os.remove(path)
+            print(f"removed {path}: an earlier run wrote it, and it does not match this program")
+        except OSError as exc:
+            print(f"WARN  could not remove {path}, which an earlier run wrote: {exc}")
+
+
+def run_program(path, layout_dsl):
     """Run a road program. Returns (net, printed output, error text)."""
     with open(path, encoding="utf-8") as handle:
         code = handle.read()
@@ -120,11 +162,19 @@ def main():
     parser.add_argument("--info", action="store_true", help="include informational notes in the report")
     args = parser.parse_args()
 
-    net, printed, error = run_program(args.program)
+    folder = find_layout_dsl()
+    if folder is None:
+        print("FAIL  the layout_dsl package was not found: run this script from a ue58-dev checkout that has "
+              "PythonAPI/util/layout_dsl, or export LAYOUT_DSL_DIR to that folder")
+        return EXIT_SETUP
+    output = args.output or os.path.splitext(args.program)[0] + ".xodr"
+
+    net, printed, error = run_program(args.program, load_layout_dsl(folder))
     if printed.strip():
         print(printed.rstrip())
     if error:
         print(f"FAIL  {error}")
+        discard_stale(output, args.png)
         return EXIT_COMPILE
 
     print(net.report(include_info=args.info))
@@ -143,11 +193,12 @@ def main():
             print(f"picture: {net.render_to_file(args.png)}")
         except ImportError as exc:
             print(f"SKIP  no picture: {exc}")
+            discard_stale(args.png)
     if net.errors:
         print(f"FAIL  {len(net.errors)} error(s): no OpenDRIVE file written. Fix them and run again.")
+        discard_stale(output)
         return EXIT_COMPILE
 
-    output = args.output or os.path.splitext(args.program)[0] + ".xodr"
     net.export_xodr(output)
     print(f"wrote {output}")
     with open(output, encoding="utf-8") as handle:
