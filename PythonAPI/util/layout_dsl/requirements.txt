@@ -1,0 +1,4 @@
+# Overlap and clearance checks; without it overlapping roads go unreported.
+shapely
+# Only for render_to_file, the top-down picture.
+matplotlib
