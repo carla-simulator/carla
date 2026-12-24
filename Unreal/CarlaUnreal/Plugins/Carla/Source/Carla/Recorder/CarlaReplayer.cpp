@@ -414,9 +414,10 @@ void CarlaReplayer::ProcessToTime(double Time, bool IsFirstTime)
         ProcessDoorVehicle();
         break;
 
-      // scene lights animation
+      // Scene light changes are events. Apply them across skipped frames
+      // during a seek or playback. Stop reads ahead only to clean up actors.
       case static_cast<char>(CarlaRecorderPacketId::SceneLight):
-        if (bFrameFound)
+        if (IsFirstTime || Enabled)
           ProcessLightScene();
         else
           SkipPacket();
