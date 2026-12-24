@@ -101,8 +101,8 @@ is the only honest source:
   switched on at runtime ([[run-autoware-ue58]], [[build-carla-ue58]]).
 
 `probe` also reports tree-visible facts that decide whether a documented
-procedure can work at all: whether `Co-Simulation/` exists (it does not on
-ue58-dev), whether `RecastBuilder` sits in `Util/DockerUtils/dist` (it does not,
+procedure can work at all: what `Co-Simulation/` holds (only the Chrono
+vehicle templates on ue58-dev), whether `RecastBuilder` sits in `Util/DockerUtils/dist` (it does not,
 which is why map-import navmesh generation silently produces nothing), whether
 the Autoware integration is shipped, and whether the multi-GPU sources are there.
 
@@ -124,9 +124,10 @@ level; only Town01_Opt to Town07_Opt have them, see `matrix`).
 
 **Example 3: "set up SUMO co-simulation"**
 
-`[broken]`: ue58-dev has no `Co-Simulation/` directory at all, while UE4 ships
-Sumo, PTV-Vissim, Chrono and Carsim bridges. Do not port the UE4 instructions
-blind — say the tooling is absent and ask whether they want it investigated.
+`[broken]`: ue58-dev's `Co-Simulation/` holds only the Chrono vehicle
+templates, while UE4 ships Sumo, PTV-Vissim, Chrono and Carsim bridges. Do not
+port the UE4 instructions blind — say the SUMO bridge is absent and ask whether
+they want it investigated.
 
 **Example 4: "can I use the RSS sensor?"**
 

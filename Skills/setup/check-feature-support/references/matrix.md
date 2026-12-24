@@ -58,10 +58,13 @@ how to re-check it after an upgrade, and what promoting it would take.
   ue58. UE4's `Package.sh` ran it per package.
 
 ### Co-simulation tooling
-- **Read.** ue58-dev has **no `Co-Simulation/` directory**. UE4 ships
-  `Co-Simulation/{Sumo,PTV-Vissim,Chrono,Carsim}`.
-- **Measured.** `Vehicle.enable_chrono_physics()`, `enable_carsim()` and
-  `use_carsim_road()` are still on the 0.10.0 Python API — API without tooling.
+- **Read.** ue58-dev's `Co-Simulation/` holds only `Chrono/Vehicles/`, the
+  sedan templates `enable_chrono_physics()` defaults to. UE4 ships
+  `Co-Simulation/{Sumo,PTV-Vissim,Chrono,Carsim}`: the SUMO, PTV-Vissim and
+  CarSim bridges are absent.
+- **Read.** Chrono vehicle dynamics builds with `-DENABLE_CHRONO=ON`
+  (Chrono 10, `Docs/tuto_G_chrono.md`). `enable_carsim()` and
+  `use_carsim_road()` are API without tooling.
 
 ### `rt/carla/map`
 - **Read.** `CarlaMapPublisher` is in 0.9.x's
@@ -92,8 +95,8 @@ library" is not evidence of support. Same shape as gbuffers.
   present on 0.10.0, with `carla.TextureColor`, `carla.FloatColor`,
   `carla.MaterialParameter` (**measured**). No procedure has been vetted — in
   particular nobody here has checked how it interacts with a packaged server.
-- **CarSim / Chrono hooks.** See the co-simulation row: the calls exist, the
-  bridges do not.
+- **CarSim hooks.** See the co-simulation row: the calls exist, the bridge
+  does not. Chrono works on a server built with `-DENABLE_CHRONO=ON`.
 
 - **Map layers: Town01_Opt to Town07_Opt only.** Measured on the 1.0 weekly
   `6c726a4a3` with the AdditionalMaps pack: `unload_map_layer` removes the layer
