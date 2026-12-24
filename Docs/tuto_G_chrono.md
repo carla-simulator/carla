@@ -71,6 +71,17 @@ Chrono physics is enabled using the `enable_chrono_physics` method available thr
 
 A default implementation for a sedan is provided in `Co-Simulation/Chrono/Vehicles/sedan/`. Only its JSON templates are needed: Unreal renders the vehicle, so CARLA does not load the meshes a Chrono template references. More example templates for other vehicles are available in `Build/Release/Chrono/install/share/chrono/data/vehicle`. Read the Project Chrono [documentation](https://api.projectchrono.org/manual_vehicle.html) to find out more about their vehicle examples and how to create templates.
 
+CARLA writes the pose of the Chrono chassis to the actor with a fixed offset: 0.25 m down and 2.5° of pitch, nose up. These values suit the sedan, which settles about 2.6° nose-down with its origin about 0.22 m above the ground. For a vehicle whose template rests differently, set the offset in its vehicle template with the optional `CARLA Pose Offset` key, which Chrono ignores:
+
+```json
+"CARLA Pose Offset": {
+  "Location": [0, 0, -0.25],
+  "Pitch": 2.5
+}
+```
+
+`Location` is in metres along Chrono's world axes (z up) and `Pitch` in degrees, positive nose up. Either key can be left out, and it keeps its default. A malformed offset makes `enable_chrono_physics` raise `RuntimeError`, like any other template error.
+
 See below for an example of how to enable Chrono physics:
 
 ```python

@@ -37,6 +37,48 @@ CH_VEHICLE_API std::shared_ptr<ChTire> ReadTireJSON(const std::string& filename)
 #endif
 
 
+#ifdef WITH_CHRONO
+namespace
+{
+  // Reads the optional "CARLA Pose Offset" of a vehicle template: {"Location": [x, y, z], "Pitch": degrees}, each key optional.
+  FString ReadPoseOffset(const rapidjson::Value& Offset, FVector& LocationOffset, float& PitchOffset)
+  {
+    if (!Offset.IsObject())
+    {
+      return TEXT("\"CARLA Pose Offset\" must be an object");
+    }
+    for (auto Member = Offset.MemberBegin(); Member != Offset.MemberEnd(); ++Member)
+    {
+      const std::string Name = Member->name.GetString();
+      if (Name != "Location" && Name != "Pitch")
+      {
+        return FString::Printf(TEXT("\"CARLA Pose Offset\" has an unknown key \"%s\" (expected \"Location\" or \"Pitch\")"),
+            *carla::rpc::ToFString(Name));
+      }
+    }
+    if (Offset.HasMember("Location"))
+    {
+      const rapidjson::Value& Location = Offset["Location"];
+      if (!Location.IsArray() || Location.Size() != 3 ||
+          !Location[0].IsNumber() || !Location[1].IsNumber() || !Location[2].IsNumber())
+      {
+        return TEXT("\"CARLA Pose Offset\" \"Location\" must be three numbers [x, y, z] in metres");
+      }
+      LocationOffset = FVector(Location[0].GetDouble(), Location[1].GetDouble(), Location[2].GetDouble());
+    }
+    if (Offset.HasMember("Pitch"))
+    {
+      if (!Offset["Pitch"].IsNumber())
+      {
+        return TEXT("\"CARLA Pose Offset\" \"Pitch\" must be a number of degrees");
+      }
+      PitchOffset = Offset["Pitch"].GetDouble();
+    }
+    return FString();
+  }
+}
+#endif
+
 FString UChronoMovementComponent::CreateChronoMovementComponent(
     ACarlaWheeledVehicle* Vehicle,
     uint64_t MaxSubsteps,
@@ -138,6 +180,15 @@ FString UChronoMovementComponent::CreateChronoMovementComponent(
           *carla::rpc::ToFString(TemplatePath),
           *carla::rpc::ToFString(ExpectedType),
           *carla::rpc::ToFString(ExpectedType)));
+    }
+    if (Template == &ChronoMovementComponent->VehicleJSON && Document.HasMember("CARLA Pose Offset"))
+    {
+      const FString Error = ReadPoseOffset(Document["CARLA Pose Offset"],
+          ChronoMovementComponent->ChronoLocationOffset, ChronoMovementComponent->ChronoPitchOffset);
+      if (!Error.IsEmpty())
+      {
+        return Fail(FString::Printf(TEXT("Chrono template %s: %s"), *carla::rpc::ToFString(TemplatePath), *Error));
+      }
     }
   }
 
@@ -497,7 +548,7 @@ void UChronoMovementComponent::TickComponent(float DeltaTime,
     AdvanceChronoSimulation(DeltaTime);
   }
 
-  const auto ChronoPositionOffset = ChVector3d(0,0,-0.25f);
+  const auto ChronoPositionOffset = ChVector3d(ChronoLocationOffset.X, ChronoLocationOffset.Y, ChronoLocationOffset.Z);
   auto VehiclePos = Vehicle->GetPos() + ChronoPositionOffset;
   auto VehicleRot = Vehicle->GetRot();
   double Time = Vehicle->GetSystem()->GetChTime();
@@ -514,8 +565,7 @@ void UChronoMovementComponent::TickComponent(float DeltaTime,
   };
   const double ChronoSpeed = Vehicle->GetPointVelocity(ChVector3d(0,0,0)).Length();
   FRotator NewRotator = NewRotation.Rotator();
-  // adding small rotation to compensate chrono offset
-  const float ChronoPitchOffset = 2.5f;
+  // The template's pose offset; the default compensates the sedan, which settles nose-down with its origin above the ground.
   NewRotator.Add(ChronoPitchOffset, 0.f, 0.f);
   const double JumpSpeed = DeltaTime > 0.f ?
       CMTOM * FVector::Dist(NewLocation, CarlaVehicle->GetActorLocation()) / DeltaTime :

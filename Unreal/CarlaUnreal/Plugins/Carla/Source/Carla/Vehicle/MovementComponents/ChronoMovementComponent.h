@@ -80,6 +80,9 @@ class CARLA_API UChronoMovementComponent : public UBaseCarlaMovementComponent
   // Resolved from the powertrain template by CreateChronoMovementComponent.
   FString EngineJSON = "";
   FString TransmissionJSON = "";
+  // Added to the Chrono pose before it is written to the actor (metres along Chrono's world axes, degrees of pitch); the vehicle template's "CARLA Pose Offset" overrides them.
+  FVector ChronoLocationOffset = FVector(0.f, 0.f, -0.25f);
+  float ChronoPitchOffset = 2.5f;
   // The actor pose the last tick wrote; a different pose at the next tick means the actor was teleported.
   FVector LastActorLocation = FVector::ZeroVector;
   FQuat LastActorRotation = FQuat::Identity;
