@@ -5,11 +5,15 @@
 # For a copy, see <https://opensource.org/licenses/MIT>.
 
 """Smoke tests for the Traffic Manager control loop: pull-away and cornering
-comfort (synchronous, for an exact sampling period) and automatic vehicle lights
-(asynchronous, the only mode where the cached light states are paced).
+comfort (synchronous, for an exact sampling period), automatic vehicle lights
+(asynchronous, the only mode where the cached light states are paced) and the
+lane change settings made from a second process.
 """
 
 import math
+import subprocess
+import sys
+import textwrap
 import time
 
 from . import SmokeTest, SyncSmokeTest
@@ -52,6 +56,26 @@ MANAGED_LIGHTS = (
     int(carla.VehicleLightState.RightBlinker) |
     int(carla.VehicleLightState.LeftBlinker) |
     int(carla.VehicleLightState.Fog))
+
+# Only the process that creates the Traffic Manager calls it directly; any other
+# one reaches it through RPC, so these calls have to come from a second process.
+REMOTE_LANE_SETTINGS_SCRIPT = textwrap.dedent("""
+    import sys
+    import carla
+    client = carla.Client(sys.argv[1], int(sys.argv[2]))
+    client.set_timeout(60.0)
+    actor = client.get_world().get_actor(int(sys.argv[4]))
+    tm = client.get_trafficmanager(int(sys.argv[3]))
+    failed = []
+    for name in ("keep_slow_lane_rule_percentage",
+                 "random_left_lanechange_percentage",
+                 "random_right_lanechange_percentage"):
+        try:
+            getattr(tm, name)(actor, 50.0)
+        except Exception as error:
+            failed.append("{}: {}".format(name, error))
+    sys.exit("\\n".join(failed) or 0)
+""")
 
 
 def _magnitude(vector):
@@ -304,3 +328,37 @@ class TestTrafficManagerVehicleLights(SmokeTest):
                 int(replacement.get_light_state()) & UNMANAGED_LIGHTS, 0,
                 "a vehicle spawned after another was destroyed picked up an "
                 "unmanaged light state")
+
+
+class TestTrafficManagerRemoteClient(SmokeTest):
+
+    def setUp(self):
+        super(TestTrafficManagerRemoteClient, self).setUp()
+        self.tm = self.client.get_trafficmanager()
+        self.vehicle = None
+
+    def tearDown(self):
+        if self.vehicle is not None:
+            self.vehicle.destroy()
+        self.vehicle = None
+        # Release the port, as TestTrafficManagerComfort does.
+        self.tm.shut_down()
+        self.tm = None
+        self.load_world("Town10HD_Opt")
+        self.world = None
+        self.client = None
+
+    def test_lane_change_settings_from_another_process(self):
+        blueprint = self.world.get_blueprint_library().filter("vehicle.*")[0]
+        self.vehicle = self.world.spawn_actor(
+            blueprint, self.world.get_map().get_spawn_points()[0])
+        self.advance_frame()
+
+        result = subprocess.run(
+            [sys.executable, "-c", REMOTE_LANE_SETTINGS_SCRIPT,
+             *map(str, self.testing_address),
+             str(self.tm.get_port()), str(self.vehicle.id)],
+            capture_output=True, text=True, timeout=300)
+        self.assertEqual(
+            result.returncode, 0,
+            "a second process could not change the settings:\n" + result.stderr)
