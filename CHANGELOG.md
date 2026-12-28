@@ -372,6 +372,7 @@
 * Added `imageio` to `PythonAPI/examples/requirements.txt`: `examples/invertedai_traffic.py` imports it, but it was not listed, so the example failed with `ModuleNotFoundError` in a fresh environment.
 * Removed `psutil`, `py-cpuinfo` and `python-tr` from `PythonAPI/util/requirements.txt`. They were left over from the removed `performance_benchmark.py`, and no script in `util/` uses them.
 * Fixed `Util/Tools/RunPythonVersionTests.sh` running `sensor_synchronization.py` without `--port`, so its `examples` stage failed whenever the server was not on port 2000.
+* Fixed `PythonAPI/util/convert_xodr_traffic_side.py` leaving the `<repeat>` of an object, such as a guard rail, on a driving lane when the road has a lane offset or a different width on each side: `tStart` and `tEnd` are mirrored like the object's `t`.
 
 #### Documentation
 

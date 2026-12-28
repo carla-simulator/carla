@@ -1128,9 +1128,11 @@ class Converter:
                 for corner in elem.iter('cornerRoad'):
                     corner.set('t', fmt(road.mirror_t(attr_float(corner, 's'), attr_float(corner, 't'))))
                 for repeat in elem.findall('repeat'):
-                    for attr in ('tStart', 'tEnd'):
+                    start = attr_float(repeat, 's', s)
+                    end = min(start + attr_float(repeat, 'length'), road.length)
+                    for attr, repeat_s in (('tStart', start), ('tEnd', end)):
                         if repeat.get(attr) is not None:
-                            repeat.set(attr, fmt(-attr_float(repeat, attr)))
+                            repeat.set(attr, fmt(road.mirror_t(repeat_s, attr_float(repeat, attr))))
                 self.negate_validities(road, elem)
                 self.stats['objects mirrored'] += 1
             match = ARROW_NAME.match(name)
