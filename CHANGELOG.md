@@ -372,6 +372,7 @@
 * Added `imageio` to `PythonAPI/examples/requirements.txt`: `examples/invertedai_traffic.py` imports it, but it was not listed, so the example failed with `ModuleNotFoundError` in a fresh environment.
 * Removed `psutil`, `py-cpuinfo` and `python-tr` from `PythonAPI/util/requirements.txt`. They were left over from the removed `performance_benchmark.py`, and no script in `util/` uses them.
 * Fixed `Util/Tools/RunPythonVersionTests.sh` running `sensor_synchronization.py` without `--port`, so its `examples` stage failed whenever the server was not on port 2000.
+* Fixed `PythonAPI/util/convert_xodr_traffic_side.py` misplacing junction signals and objects on roads with a `paramPoly3` that has no `pRange`: the parameter now runs from 0 to 1 there, as in LibCarla.
 
 #### Documentation
 
