@@ -8,15 +8,16 @@
     read_results.py A.json B.json --diff         compare two runs
     read_results.py RESULTS.json --merge C.json  merge shards (like merge_statistics.py)
 
-Rescoring is exact, not an estimate: the infraction *counts* recorded in the file
-are the inputs to both formulas, so a 2.0 result can be scored as 2.1 without
-re-running the simulation. That matters because the live leaderboard switched to
-the 2.1 formula in March 2025 while `master` and `leaderboard-2.0` still use 2.0's.
+Rescoring needs no new run: the infraction counts, and the percentages in the
+min-speed and outside-route-lanes messages, are the inputs to both formulas, so a
+2.0 result can be scored as 2.1. That matters because the live leaderboard switched
+to the 2.1 formula in March 2025 while `master` and `leaderboard-2.0` still use 2.0's.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import statistics
 import sys
 from pathlib import Path
@@ -41,9 +42,11 @@ PENALTY_21 = {
     "yield_emergency_vehicle_infractions": 0.40,
     "stop_infraction": 0.25,
 }
-# Not a constant penalty in either version; handled separately.
-SPECIAL = ("min_speed_infractions", "outside_route_lanes", "route_dev",
-           "vehicle_blocked", "route_timeout")
+# Scaled by the percentage in the infraction's message; handled separately.
+# LB 2.0 multiplies by 1 - (1 - 0.7) * (1 - pct / 100), LB 2.1 adds 0.4 * (1 - pct / 100).
+MIN_SPEED_20 = 0.70
+MIN_SPEED_21 = 0.40
+PERCENTAGE = re.compile(r"(\d+(?:\.\d+)?(?:e[-+]?\d+)?)\s*%")
 
 BLOCKING = ("route_dev", "vehicle_blocked", "route_timeout")
 
@@ -70,39 +73,48 @@ def counts(rec: dict) -> dict[str, int]:
     return out
 
 
+def percentages(rec: dict, key: str, notes: list[str]) -> list[float]:
+    """Return the percentages in an infraction's messages; `notes` gets those without one.
+
+    ScenarioRunner writes "Average speed is 45.2% of the surrounding traffic's one" and
+    "... for about 12.3 meters (4.56% of the completed route)", rounded to 2 decimals.
+    """
+    value = (rec.get("infractions") or {}).get(key) or []
+    messages = value if isinstance(value, list) else [""] * int(value)
+    found = [PERCENTAGE.search(str(message)) for message in messages]
+    if None in found:
+        notes.append(f"{key} x{found.count(None)} NOT applied (no percentage in the message) "
+                     f"— this score is an upper bound")
+    return [float(m.group(1)) for m in found if m]
+
+
 def rescore(rec: dict, version: str) -> tuple[float, float, float, list[str]]:
     """Return (score_route, score_penalty, score_composed, notes) under `version`.
 
-    Mirrors StatisticsManager.compute_route_statistics for each version. The
-    percentage-scaled infractions (min speed, outside route lanes) are the one place
-    where the recorded data is lossy: the file keeps message strings, not the raw
-    percentage the formula needs, so they are left out and flagged rather than
-    approximated — which makes the result an upper bound on those routes.
+    Mirrors StatisticsManager.compute_route_statistics for each version. Min speed and
+    outside route lanes scale with a percentage, which is read from their messages. A
+    message without one is left out and flagged, which makes the result an upper bound.
     """
     c = counts(rec)
     route = float((rec.get("scores") or {}).get("score_route", 0.0))
     notes: list[str] = []
-    table = PENALTY_20 if version == "2.0" else PENALTY_21
+    speeds = percentages(rec, "min_speed_infractions", notes)
+    outside = percentages(rec, "outside_route_lanes", notes)
 
     if version == "2.0":
         penalty = 1.0
-        for key, p in table.items():
+        for key, p in PENALTY_20.items():
             penalty *= p ** c.get(key, 0)
+        for pct in speeds:
+            penalty *= 1.0 - (1.0 - MIN_SPEED_20) * (1.0 - pct / 100.0)
     else:
-        total = sum(coeff * c.get(key, 0) for key, coeff in table.items())
+        total = sum(coeff * c.get(key, 0) for key, coeff in PENALTY_21.items())
+        total += sum(MIN_SPEED_21 * (1.0 - pct / 100.0) for pct in speeds)
         penalty = 1.0 / (1.0 + total)
+    for pct in outside:
+        penalty *= 1.0 - pct / 100.0
 
-    # The two percentage-scaled infractions are recorded as message strings, not as
-    # the percentage the formula needs. Rather than invent a factor, leave them out
-    # and say so: the rescored number is then an upper bound on the true score.
-    for key, what in (("min_speed_infractions", "min speed"),
-                      ("outside_route_lanes", "outside route lanes")):
-        if c.get(key, 0):
-            notes.append(f"{what} x{c[key]} NOT applied (scales with a percentage the file "
-                         f"does not store) — this score is an upper bound")
-
-    composed = max(route * penalty, 0.0)
-    return route, penalty, composed, notes
+    return route, penalty, max(route * penalty, 0.0), notes
 
 
 def cmd_show(args) -> None:
@@ -220,8 +232,7 @@ def cmd_rescore(args) -> None:
         print(f"CAVEAT {n}")
     print("\nInfraction counts are stored exactly, so every constant-penalty infraction")
     print("rescores exactly. The percentage-scaled ones (min speed, outside route lanes)")
-    print("are stored only as messages, so they are left out and flagged above; a route")
-    print("with those flags rescores to an upper bound on its true score.")
+    print("use the percentage in their message, which is rounded to 2 decimals.")
 
 
 def cmd_diff(args) -> None:
