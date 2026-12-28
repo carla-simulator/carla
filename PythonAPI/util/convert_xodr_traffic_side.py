@@ -182,7 +182,8 @@ class RoadGeometry:
                 return (cubic(cu, p), cubic(cv, p),
                         cu[1] + 2 * cu[2] * p + 3 * cu[3] * p * p,
                         cv[1] + 2 * cv[2] * p + 3 * cv[3] * p * p)
-            p_end = 1.0 if kind.get('pRange') == 'normalized' else length
+            # Like LibCarla, take p in [0, 1] unless the file asks for arcLength.
+            p_end = length if kind.get('pRange') == 'arcLength' else 1.0
 
         points = []
         arc = 0.0
