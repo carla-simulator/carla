@@ -372,6 +372,7 @@
 * Added `imageio` to `PythonAPI/examples/requirements.txt`: `examples/invertedai_traffic.py` imports it, but it was not listed, so the example failed with `ModuleNotFoundError` in a fresh environment.
 * Removed `psutil`, `py-cpuinfo` and `python-tr` from `PythonAPI/util/requirements.txt`. They were left over from the removed `performance_benchmark.py`, and no script in `util/` uses them.
 * Fixed `Util/Tools/RunPythonVersionTests.sh` running `sensor_synchronization.py` without `--port`, so its `examples` stage failed whenever the server was not on port 2000.
+* Fixed `read-leaderboard-results --as 2.0|2.1` leaving out the min speed and outside route lanes infractions: it reads their percentage from the messages in `results.json`, so rescoring a file under its own rules gives back its stored scores.
 
 #### Documentation
 

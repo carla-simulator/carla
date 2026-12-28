@@ -69,7 +69,7 @@ Reading a score:
 | status `Agent got blocked` | `ActorBlockedTest` fired; the ego stood still too long |
 | status `Agent crashed` | an exception in `run_step`, or a watchdog timeout |
 | `eligible: false` with good scores | some route did not finish; find it and fix it |
-| `outside_route_lanes` large | driving on the wrong lane; it reduces route completion, not the penalty |
+| `outside_route_lanes` large | driving on the wrong lane; it multiplies the penalty by `1 - pct/100`, not route completion |
 
 ### Step 3: Rescore across versions
 
@@ -78,8 +78,9 @@ python3 scripts/read_results.py results.json --as 2.1   # 2.0 result, 2.1 rules
 python3 scripts/read_results.py results.json --as 2.0
 ```
 
-This is exact for constant-penalty infractions, because the infraction **counts**
-are what both formulas consume and the file stores them precisely. Verified
+Both formulas consume the infraction **counts**, plus a percentage for
+`min_speed_infractions` and `outside_route_lanes`, and the file stores both: the
+percentage is in the infraction's message, rounded to 2 decimals. Verified
 round-trip: rescoring a 2.0 file `--as 2.0` reproduces its stored scores to the
 cent.
 
@@ -96,9 +97,8 @@ are nearly free — which rewarded stopping early. 2.1 sums
 (`P = 1/(1+Σ c_j n_j)`), so every infraction costs the same absolute amount. Full
 coefficient tables in [references/scoring.md](references/scoring.md).
 
-`min_speed_infractions` and `outside_route_lanes` scale with a percentage the file
-does not store, so rescoring leaves them out and says so — those routes come out as
-an **upper bound**.
+A `min_speed_infractions` or `outside_route_lanes` message without a percentage is
+left out and flagged in the notes — that route comes out as an **upper bound**.
 
 ### Compare and merge
 

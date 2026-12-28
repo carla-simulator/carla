@@ -34,7 +34,7 @@ for event in criteria_events:
 | yield to emergency vehicle | 0.70 |
 | stop sign | 0.80 |
 | min speed | `[0.70, 'decreases']` |
-| outside route lanes | `[0, 'increases']` — coefficient 0, i.e. absorbed by route completion |
+| outside route lanes | `[0, 'increases']` — a multiplier of `(1 - pct/100)` |
 
 ### Leaderboard 2.1 — additive
 
@@ -159,6 +159,9 @@ Key details:
 
 - **Per-route `infractions` values are lists of message strings**; their length is
   the count. Global `infractions` values are floats — **per kilometre**, not counts.
+- The `pct` of min speed and outside route lanes is in their messages, rounded to 2
+  decimals: `Average speed is 45.2% of the surrounding traffic's one`, `Agent went
+  outside its route lanes for about 12.3 meters (4.56% of the completed route)`.
 - Records with `index == -1` (a route in progress) are **not** written, so a live
   file lags by one route.
 - `sensors` uses the icon names from `sensors_to_icons` in the evaluator
